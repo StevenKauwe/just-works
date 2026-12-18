@@ -107,10 +107,14 @@ fn unescape(value: &str) -> String {
 }
 
 impl Schema {
-    /// One record per line: `target`, each `label`, then each column as `num` or `cat` with its categories, fields
+    /// Changes to the CSV fit format or validation must not reuse the old fit cache key.
+    pub const FIT_EPOCH: &str = "priorworks-csv-schema-1";
+
+    /// An epoch line followed by one record per line: `target`, each `label`, then each column as `num` or `cat` with its categories, fields
     /// separated by tabs and escaped by `escape`.
     pub fn to_text(&self) -> String {
-        let mut out = String::new();
+        let mut out = String::from(Self::FIT_EPOCH);
+        out.push('\n');
         let mut record = |kind: &str, fields: &mut dyn Iterator<Item = &String>| {
             out.push_str(kind);
             for f in fields {
@@ -132,9 +136,16 @@ impl Schema {
         out
     }
 
-    pub fn from_text(text: &str) -> Schema {
+    /// Read a schema written by `to_text`. A schema without the current epoch line (one fitted before it, whose
+    /// fields may be cut or read differently) is refused: refit it from its CSV.
+    pub fn from_text(text: &str) -> io::Result<Self> {
+        let body = text
+            .strip_prefix(Self::FIT_EPOCH)
+            .and_then(|rest| rest.strip_prefix('\n'))
+            .filter(|body| body.starts_with("target\t"))
+            .ok_or_else(|| bad("this model was fitted with an older CSV schema; refit it from the original CSV".into()))?;
         let mut s = Schema::default();
-        for line in text.lines() {
+        for line in body.lines() {
             let mut p = line.split('\t').map(unescape);
             match (p.next().as_deref(), p.next()) {
                 (Some("target"), Some(t)) => s.target = t,
@@ -144,7 +155,7 @@ impl Schema {
                 _ => {}
             }
         }
-        s
+        Ok(s)
     }
 
     /// Learn the schema from training rows (first row is the header) and return it with the features
@@ -264,7 +275,7 @@ mod tests {
 
     #[test]
     fn malformed_inputs_stop_before_predicting() {
-        let schema = Schema::from_text("num\ta\ncat\tb\tone\n");
+        let schema = Schema::from_text(&format!("{}\ntarget\ty\nnum\ta\ncat\tb\tone\n", Schema::FIT_EPOCH)).unwrap();
         let bad_quote = "a,b\n1,\"two\nlines\"\n\n2,\"open";
         assert_eq!(parse(bad_quote).unwrap_err().to_string(), "row 3: unclosed quoted CSV field");
         assert_eq!(parse("\"").unwrap_err().to_string(), "row 1: unclosed quoted CSV field");
@@ -281,6 +292,17 @@ mod tests {
     }
 
     #[test]
+    fn a_schema_without_the_current_epoch_asks_for_a_refit() {
+        let plain = "target\ty\nlabel\t0\nlabel\t1\ncat\tsite\tnorth\tsouth\nnum\tsize\n";
+        let schema = Schema::from_text(&format!("{}\n{plain}", Schema::FIT_EPOCH)).unwrap();
+        assert_eq!(schema.features(&parse("site,size\nnorth,12\n").unwrap()).unwrap(), [0.0, 12.0]);
+        assert_eq!(Schema::from_text(&schema.to_text()).unwrap(), schema);
+        for text in [plain, "target\ty\ncat\tsite\tnorth\\north\tsouth\n", "priorworks-csv-schema-99\ntarget\ty\nnum\tsize\n", Schema::FIT_EPOCH] {
+            assert!(Schema::from_text(text).unwrap_err().to_string().contains("refit"), "{text:?}");
+        }
+    }
+
+    #[test]
     fn learn_and_reuse() {
         let rows = parse("a,kind,y\n1.5,red,yes\n,\"blue, dark\",no\n3,red,yes\n").unwrap();
         let (s, x, y) = Schema::learn(&rows, "y").unwrap();
@@ -290,7 +312,7 @@ mod tests {
         assert_eq!(x[0], 1.0);
         assert_eq!(x[2], 0.0);
         assert!(x[3].is_nan());
-        assert_eq!(Schema::from_text(&s.to_text()), s);
+        assert_eq!(Schema::from_text(&s.to_text()).unwrap(), s);
         let t = s.features(&parse("kind,a\ngreen,2\n").unwrap()).unwrap();
         assert_eq!(t, [-1.0, 2.0]);
         let d = describe(&rows).unwrap();

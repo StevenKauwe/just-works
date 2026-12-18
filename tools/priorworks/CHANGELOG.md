@@ -27,8 +27,11 @@ All notable changes to this project are documented here. The format follows
 
 - A saved model kept a column name, category or label that held a tab or line break (quoted in the CSV) cut at that
   character, so prediction ranked those categories wrongly. Schema fields are now escaped (`\\`, `\t`, `\n`, `\r`);
-  the CLI quotes labels in its classification CSV and the page shows the decoded column names. Remove and refit a
-  stored model fitted on such a file: the store would otherwise return the old one.
+  the CLI quotes labels in its classification CSV and the page shows the decoded column names.
+- Saved CSV schemas start with an epoch line (`priorworks-csv-schema-1`), which is also part of the fit's cache key,
+  so a fit never reuses an older one. A model fitted before it is refused with a message to refit it from its CSV,
+  in the CLI and on the page (before any weights download): reading it in the wrong format could silently change
+  predictions.
 
 - Regression variance now uses squared target units, without changing means, medians or quantiles.
 

@@ -1278,8 +1278,8 @@ function startPage() {
     $("results").hidden = true;
     try {
       say(status, "Getting the model ready.");
-      const weightsBlob = await getWeights(m.kind);
       const { x } = await state.engine.call(await state.engine.first(), "features", { schema: m.schema, text });
+      const weightsBlob = await getWeights(m.kind);
       const rows = m.features ? x.length / m.features : 0;
       if (!rows) throw new Error("there are no rows under the header line");
       const workers = inPage() ? 1 : planWorkers({ members: m.members, cores, deviceMemoryGB, perWorkerBytes: 176e6 + 2 * m.bytes / m.members });
