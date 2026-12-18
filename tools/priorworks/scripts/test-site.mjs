@@ -139,6 +139,27 @@ check(await ask("describe", { text: "a,b\n1\n" }).then(() => false, (e) => /row 
     "features: reordered columns, extra columns, quoted multiline cells and explicit blanks still work");
 }
 
+// A quoted tab, line feed or carriage return in a category survives the saved schema.
+for (const sep of ["\n", "\t", "\r"]) {
+  for (const regression of [false, true]) {
+    const t = await ask("table", { text: 'y,site\n0,"north' + sep + 'annex"\n1,south\n', target: "y", regression, estimators: 2 });
+    const { x } = await ask("features", { schema: t.schema, text: 'site\n"north' + sep + 'annex"\nsouth\nnorth\nwest\n' });
+    const kind = regression ? "regression" : "classification";
+    check(t.x.join() === "0,1" && x.join() === "0,1,-1,-1", "quoted " + JSON.stringify(sep) + " category ranks survive the saved schema (" + kind + ")");
+    check(app.schemaFeatureNames(t.schema).join() === "site", "Predict lists site when only a category holds " + JSON.stringify(sep) + " (" + kind + ")");
+  }
+}
+{
+  // The names the page shows must also make a header the Worker that made the schema accepts.
+  const site = 'room, "east"\nwall', path = "path\\nsize", floor = "floor\tcode", tag = "tag\rvalue", end = "end\\";
+  const { text } = app.rowsToPredict(["y", path, site, floor, tag, end], [[0, "10", "north", "21", "31", "41"], [1, "11", "south", "22", "32", "42"]], -1);
+  const t = await ask("table", { text, target: "y", regression: false, estimators: 1 });
+  const columns = app.schemaFeatureNames(t.schema);
+  check(JSON.stringify(columns) === JSON.stringify([site, path, floor, tag, end]), "Predict's names unescape the schema in model order, quotes and literal backslashes included");
+  const { x } = await ask("features", { schema: t.schema, text: app.rowsToPredict(columns, [["south", "11", "22", "32", "42"]], -1).text });
+  check(x.join() === "1,11,22,32,42", "the names round-trip through the page's CSV quoting and the Worker");
+}
+
 // 3a. a table with text columns and empty cells: the page's path against the command line on the same file
 {
   let s = 7;

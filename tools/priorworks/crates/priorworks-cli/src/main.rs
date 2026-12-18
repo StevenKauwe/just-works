@@ -259,6 +259,11 @@ impl Reading {
     }
 }
 
+/// A CSV field, quoted when it holds a comma, a quote or a line break (as the web page's `csvCell` writes it).
+fn csv_cell(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) { format!("\"{}\"", value.replace('"', "\"\"")) } else { value.to_string() }
+}
+
 /// Peak and current resident memory of this process in MB, from the kernel's own accounting (Linux).
 fn rss_mb() -> (f64, f64) {
     let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
@@ -507,9 +512,9 @@ fn run(command: Command, device: Choice) -> std::io::Result<()> {
                     println!("{}", json!({ "device": ran, "kind": "classifier", "labels": schema.labels, "rows": rows }));
                 } else {
                     let mut out = String::from("prediction");
-                    schema.labels.iter().for_each(|l| out += &format!(",p({l})"));
+                    schema.labels.iter().for_each(|l| out += &format!(",{}", csv_cell(&format!("p({l})"))));
                     for row in proba.chunks_exact(clf.classes) {
-                        out += &format!("\n{}", schema.labels[best(row)]);
+                        out += &format!("\n{}", csv_cell(&schema.labels[best(row)]));
                         row.iter().for_each(|p| out += &format!(",{p:.6}"));
                     }
                     println!("{out}");
