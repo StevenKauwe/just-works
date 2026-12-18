@@ -259,6 +259,22 @@ impl Reading {
     }
 }
 
+/// Quote a classification field only when needed, preserving the existing ordinary CSV bytes.
+fn write_csv_field(out: &mut String, value: &str) {
+    if !value.contains([',', '"', '\r', '\n']) {
+        out.push_str(value);
+        return;
+    }
+    out.push('"');
+    for ch in value.chars() {
+        if ch == '"' {
+            out.push('"');
+        }
+        out.push(ch);
+    }
+    out.push('"');
+}
+
 /// Peak and current resident memory of this process in MB, from the kernel's own accounting (Linux).
 fn rss_mb() -> (f64, f64) {
     let s = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
@@ -382,13 +398,25 @@ fn run(command: Command, device: Choice) -> std::io::Result<()> {
             let t0 = Instant::now();
             let (weights, wi) = input(&weights, "weights")?;
             let (train, ti) = input(&train, "train")?;
-            let params = json!({ "target": target, "estimators": estimators, "kv": format!("{:?}", fit.kv).to_lowercase(), "chunk": fit.chunk });
+            let text = std::fs::read_to_string(&train)?;
+            // Ordinary cached fits need no CSV allocation here. A quoted field or tab may
+            // contain a character the legacy line/tab schema cannot represent.
+            let mut parsed = text.contains(['"', '\t']).then(|| parse_checked(&text)).transpose()?;
+            let mut params = json!({ "target": target, "estimators": estimators, "kv": format!("{:?}", fit.kv).to_lowercase(), "chunk": fit.chunk });
+            if parsed.as_ref().is_some_and(|rows| rows.iter().flatten().any(|cell| cell.trim().contains(['\n', '\r', '\t']))) {
+                // Do not reuse an old fit that cannot preserve these names, categories or labels.
+                // All unaffected fits keep exactly the old artifact identity and schema bytes.
+                params["schema_format"] = json!(2);
+            }
             let mut summary = json!({});
             let saved = save
                 .file(Spec::new("priorworks.model", priorworks::VERSION, params).input(wi).input(ti), "model.tirs", |output| {
                     let mut fit_into = || -> std::io::Result<()> {
                         let m = Model::load(&Bundle::open(&weights)?, Load::Fit)?;
-                        let table = parse_checked(&std::fs::read_to_string(&train)?)?;
+                        let table = match parsed.take() {
+                            Some(table) => table,
+                            None => parse_checked(&text)?,
+                        };
                         let mut opts = ClassifierOpts { n_estimators: estimators, fit: fit.opts(), ..Default::default() };
                         let mut card = open_card(device)?;
                         if let Ok(g) = &card {
@@ -507,9 +535,13 @@ fn run(command: Command, device: Choice) -> std::io::Result<()> {
                     println!("{}", json!({ "device": ran, "kind": "classifier", "labels": schema.labels, "rows": rows }));
                 } else {
                     let mut out = String::from("prediction");
-                    schema.labels.iter().for_each(|l| out += &format!(",p({l})"));
+                    for label in &schema.labels {
+                        out.push(',');
+                        write_csv_field(&mut out, &format!("p({label})"));
+                    }
                     for row in proba.chunks_exact(clf.classes) {
-                        out += &format!("\n{}", schema.labels[best(row)]);
+                        out.push('\n');
+                        write_csv_field(&mut out, &schema.labels[best(row)]);
                         row.iter().for_each(|p| out += &format!(",{p:.6}"));
                     }
                     println!("{out}");

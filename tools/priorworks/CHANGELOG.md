@@ -25,6 +25,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Saved CSV schemas now preserve quoted line breaks and tabs, so categorical values keep their original codes
+  during prediction. Refitting affected CSVs creates a new artifact rather than reusing the older
+  schema. Existing unaffected models and their cache IDs are unchanged.
+
 - The web page would not start in Safari, and so in any browser on an iPhone or iPad: the engine file held
   WebAssembly relaxed-SIMD instructions (from `pulp`'s default `relaxed-simd` feature, compiled in though never
   run), which Safari refuses. The engine now comes in three builds (relaxed SIMD, plain SIMD, no SIMD); each
