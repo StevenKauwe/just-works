@@ -3,6 +3,12 @@
 Start with [README.md](README.md); the tool contract is [docs/adding-a-tool.md](docs/adding-a-tool.md) and what is
 coming is [ROADMAP.md](ROADMAP.md).
 
+**Generic tooling only.** Everything here is a general-purpose tool anyone could use for their own work. Whatever
+project a tool was first built for, nothing in this repository names that project, its customers, its domain words
+or its data: no product names, no customer names, no examples, tests, comments or docs drawn from it. Examples and
+test data are made up and neutral. If a change only makes sense for one product, it belongs in that product's
+repository, not here.
+
 - `just hooks` once per clone. The privacy hook refuses secrets, personal data, home-folder paths, private names and
   meta-documents (handoffs, session notes); never bypass it with `--no-verify`.
 - `just ci` before you push or merge: it runs `just <tool> check` for every tool the change reaches and `just check-cli`

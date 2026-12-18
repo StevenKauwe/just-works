@@ -11,6 +11,7 @@ mod inversedesignworks 'tools/inversedesignworks'
 mod latticeworks 'tools/latticeworks'
 mod photoworks 'tools/photoworks'
 mod priorworks 'tools/priorworks'
+mod sheetworks 'tools/sheetworks'
 mod speechworks 'tools/speechworks'
 
 default:

@@ -1,6 +1,8 @@
 # Adding a tool
 
-just-works holds library tools, not apps. Every tool has the same shape:
+just-works holds generic library tools, not apps. A tool is general-purpose: it names no product, customer or
+domain it was first built for, and its examples, tests and docs use made-up, neutral data. Every tool has the same
+shape:
 
 - a library crate that is the tool (`crates/<tool>`), usable natively and on `wasm32-unknown-unknown`;
 - a thin CLI over it (`crates/<tool>-cli`, binary `<tool>`), with JSON output for scripts and agents, which saves

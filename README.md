@@ -4,6 +4,9 @@ Open tools that just work: Rust, compiled to WebAssembly so they run in your bro
 faster. One command sets up a machine, one builds or tests any tool, and every tool builds, tests and ships on its
 own.
 
+Every tool here is **generic**: a general-purpose building block with no product, customer or domain of its own.
+Apps and products that use these tools live in their own repositories and depend on them.
+
 ```sh
 brew install just rustup    # or: https://rustup.rs, then cargo install just
 just setup                  # Rust targets and the matching wasm-bindgen CLI
@@ -15,7 +18,8 @@ just hooks                  # once per clone: refuse commits that leak secrets, 
 
 The hooks (`.githooks/`, needs [uv](https://docs.astral.sh/uv/)) run `scripts/privacy-check.py` on every commit's added
 lines and message: path and email rules, private names you list in `.git/info/privacy-terms` (untracked), and OpenAI's
-local [Privacy Filter](https://github.com/openai/privacy-filter) model. `just privacy` scans the whole tree. A finding
+local [Privacy Filter](https://github.com/openai/privacy-filter) model (on your own machine only, on the GPU on a Mac;
+cloud agent sessions skip it). `just privacy` scans the whole tree. A finding
 that is meant to be public goes in `.privacy-allow`.
 
 `just doctor` says what is missing and how to fix it. `jw` (in `cli/`) is the command line behind the recipes;
@@ -40,6 +44,7 @@ shows it, and `jw queue run gpu -- <command>` puts any command in it: [docs/queu
 | [LatticeWorks](tools/latticeworks) | Solve integer and Boolean models with ranked objectives and named conflicts. Independent LPs run in parallel on CPU cores natively and in WebAssembly. |
 | [PhotoWorks](tools/photoworks) | Photos safe to share: strips location, camera and editing details from JPEG, PNG and WebP without re-encoding a pixel, natively or in the browser (50 KB of WebAssembly). |
 | [PriorWorks](tools/priorworks) | TabICL v2 tabular prediction in safe Rust: fit and predict natively or entirely in the browser ([try it](https://stevenkauwe.github.io/tabicl-anywhere/)) |
+| [SheetWorks](tools/sheetworks) | Workbooks as the way in: a reviewed JSON mapping, with Starlark for what a mapping can't say, reads a sheet into typed rows, makes every assumption a visible knob column and plans the exact cells to write back, natively or in the browser. |
 | [SpeechWorks](tools/speechworks) | Local speech in Rust, natively and in the browser: live dictation and word-timed file transcription with Moonshine, and long-form text to speech with Kokoro. |
 
 Each tool lives in `tools/<tool>/`, with a `tool.toml`, a `justfile` and its crates in `crates/`.
