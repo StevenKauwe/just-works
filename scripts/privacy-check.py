@@ -11,7 +11,9 @@ Three layers, all local:
   2. Private terms: one case-insensitive term per line in `.git/info/privacy-terms` (untracked, so the list of
      what is private never becomes public itself), such as private repository and customer names.
   3. OpenAI Privacy Filter (openai/privacy-filter, Apache-2.0, runs on this machine): names, addresses, emails,
-     phone and account numbers, private URLs and dates, and secrets.
+     phone and account numbers, private URLs and dates, and secrets. On a Mac it runs on the GPU (MPS); it runs only
+     on a person's own machine, never in a cloud agent session (CLAUDE_CODE_REMOTE=true), where layers 1 and 2 still
+     run.
 
 A finding that is meant to be public goes in `.privacy-allow`: one regular expression per line, matched against the
 whole flagged text, case-insensitive.
@@ -23,6 +25,7 @@ whole flagged text, case-insensitive.
 """
 
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -114,9 +117,15 @@ def check(files, terms, allow):
 
 
 def model_check(files, allow):
+    if os.environ.get('CLAUDE_CODE_REMOTE') == 'true':
+        print('privacy-check: cloud session, so the Privacy Filter model is left to local commits', file=sys.stderr)
+        return []
+    import torch
     from opf import OPF
 
-    redactor = OPF(device='cpu')
+    os.environ.setdefault('OPF_MOE_TRITON', '0')  # Triton does not run on a Mac; opf turns it on for any GPU
+    device = 'mps' if torch.backends.mps.is_available() else 'cpu'
+    redactor = OPF(device=device, context_window_length=4096)
     findings = []
     for path, lines in files:
         if SKIP.search(path) or not lines:

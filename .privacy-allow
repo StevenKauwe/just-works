@@ -1,0 +1,7 @@
+# Made-up dates in SheetWorks parser tests.
+2030-12-31(T00:00:00)?
+12/31/2030
+# Claude Code's attribution trailers on commits and pull requests.
+noreply@anthropic\.com
+Claude (Opus|Sonnet|Haiku|Fable) [0-9.]+
+https://claude\.ai/code/session_\w+
