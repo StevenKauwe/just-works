@@ -475,18 +475,19 @@ fn unsupported_or_incomplete_weights_are_refused() {
 
 #[test]
 fn csv_parsing() {
-    assert_eq!(parse("a,b\r\n1,2\r\n"), [["a", "b"], ["1", "2"]], "Windows line ends");
-    assert_eq!(parse("a,b\n1,2"), [["a", "b"], ["1", "2"]], "no final line end");
-    assert_eq!(parse("a\n\n1\n\n"), [["a"], ["1"]], "blank lines skipped");
-    assert_eq!(parse("\"x,\"\"y\"\"\nz\",2\n"), [["x,\"y\"\nz", "2"]], "quotes, doubled quotes, a line break inside");
-    assert_eq!(parse("a,,c\n"), [["a", "", "c"]]);
-    assert_eq!(parse("a,\n"), [["a", ""]]);
-    assert!(parse("").is_empty());
+    assert_eq!(parse("a,b\r\n1,2\r\n").unwrap(), [["a", "b"], ["1", "2"]], "Windows line ends");
+    assert_eq!(parse("a,b\n1,2").unwrap(), [["a", "b"], ["1", "2"]], "no final line end");
+    assert_eq!(parse("a\n\n1\n\n").unwrap(), [["a"], ["1"]], "blank lines skipped");
+    assert_eq!(parse("\"x,\"\"y\"\"\nz\",2\n").unwrap(), [["x,\"y\"\nz", "2"]], "quotes, doubled quotes, a line break inside");
+    assert_eq!(parse("a,,c\n").unwrap(), [["a", "", "c"]]);
+    assert_eq!(parse("a,\n").unwrap(), [["a", ""]]);
+    assert!(parse("").unwrap().is_empty());
+    assert!(parse("a\n\"open").unwrap_err().to_string().contains("row 2: unclosed quoted CSV field"));
 }
 
 #[test]
 fn csv_schema_edges() {
-    let rows = parse("y,n,t,gone\n10,1,b,\n9,NA,a,?\n10,3,b,null\n2, 4 ,c,nan\n");
+    let rows = parse("y,n,t,gone\n10,1,b,\n9,NA,a,?\n10,3,b,null\n2, 4 ,c,nan\n").unwrap();
     let (s, x, y) = Schema::learn(&rows, "y").unwrap();
     assert_eq!(s.labels, ["2", "9", "10"], "numeric labels sort as numbers");
     assert_eq!(y, [2, 1, 2, 0]);
@@ -495,45 +496,45 @@ fn csv_schema_edges() {
     assert_eq!(s.columns[2], ("gone".to_string(), None), "an all-missing column is numeric (all NaN)");
     assert_eq!(&x[..2], [1.0, 1.0], "row 1: t = b (index 1), n = 1");
     assert!(x[2].is_nan() && x[4].is_nan() && x[9] == 2.0 && x[10] == 4.0, "{x:?}");
-    let (s2, _, _) = Schema::learn(&parse("y,v\nb,1\na,2\n"), "y").unwrap();
+    let (s2, _, _) = Schema::learn(&parse("y,v\nb,1\na,2\n").unwrap(), "y").unwrap();
     assert_eq!(s2.labels, ["a", "b"], "text labels sort as text");
     assert_eq!(Schema::from_text(&s.to_text()), s);
     // errors
     let e = |r: io::Result<(Schema, Vec<f64>, Vec<usize>)>| r.unwrap_err().to_string();
     assert!(e(Schema::learn(&[], "y")).contains("empty"));
-    assert!(e(Schema::learn(&parse("a,b\n1,2\n"), "y")).contains("no column named y"));
-    assert!(e(Schema::learn(&parse("a,y\n1,2\n3\n"), "y")).contains("row 3 has 1 fields"));
-    assert!(e(Schema::learn(&parse("a,y\n1,\n"), "y")).contains("missing values"));
+    assert!(e(Schema::learn(&parse("a,b\n1,2\n").unwrap(), "y")).contains("no column named y"));
+    assert!(e(Schema::learn(&parse("a,y\n1,2\n3\n").unwrap(), "y")).contains("row 3 has 1 fields"));
+    assert!(e(Schema::learn(&parse("a,y\n1,\n").unwrap(), "y")).contains("missing values"));
     // features of new tables
-    assert!(s.features(&parse("t,n\nb,1\n")).unwrap_err().to_string().contains("no column named gone"));
-    assert!(s.features(&parse("t,n,gone\nb,one,1\n")).unwrap_err().to_string().contains("'one' is not a number"));
-    let f = s.features(&parse("gone,n,t,extra\n,,zzz,1\n \n")).unwrap();
+    assert!(s.features(&parse("t,n\nb,1\n").unwrap()).unwrap_err().to_string().contains("no column named gone"));
+    assert!(s.features(&parse("t,n,gone\nb,one,1\n").unwrap()).unwrap_err().to_string().contains("'one' is not a number"));
+    let f = s.features(&parse("gone,n,t,extra\n,,zzz,1\n").unwrap()).unwrap();
     assert_eq!(f[0], -1.0, "an unseen category");
     assert!(f[1].is_nan() && f[2].is_nan());
-    assert!(f[3..].iter().all(|v| v.is_nan() || *v == -1.0), "a short row: its missing cells are missing");
+    assert!(s.features(&parse("gone,n,t,extra\n,,zzz,1\n \n").unwrap()).unwrap_err().to_string().contains("row 3 has 1 fields"), "a short row is refused");
     assert!(s.features(&[]).is_err());
 }
 
 #[test]
 fn csv_numeric_target() {
-    let (s, x, y) = Schema::learn_numeric(&parse("a,y\n1,2.5\n2,-1e3\n"), "y").unwrap();
+    let (s, x, y) = Schema::learn_numeric(&parse("a,y\n1,2.5\n2,-1e3\n").unwrap(), "y").unwrap();
     assert!(s.labels.is_empty());
     assert_eq!((x, y), (vec![1.0, 2.0], vec![2.5, -1000.0]));
     for bad in ["a,y\n1,x\n", "a,y\n1,\n", "a,y\n1,inf\n", "a,y\n1\n"] {
-        assert!(Schema::learn_numeric(&parse(bad), "y").unwrap_err().to_string().contains("not a number"), "{bad}");
+        assert!(Schema::learn_numeric(&parse(bad).unwrap(), "y").unwrap_err().to_string().contains("not a number"), "{bad}");
     }
-    assert!(Schema::learn_numeric(&parse("a,b\n1,2\n"), "y").is_err());
+    assert!(Schema::learn_numeric(&parse("a,b\n1,2\n").unwrap(), "y").is_err());
     assert!(Schema::learn_numeric(&[], "y").is_err());
 }
 
 #[test]
 fn csv_describe() {
-    let d = describe(&parse("a,b\n1,x\n2,y\n,x\n3,z\n4,w\n5,v\n")).unwrap();
+    let d = describe(&parse("a,b\n1,x\n2,y\n,x\n3,z\n4,w\n5,v\n").unwrap()).unwrap();
     assert_eq!(d[0], priorworks::csv::ColumnInfo { name: "a".into(), numeric: true, distinct: 5, missing: 1, examples: vec!["1".into(), "2".into(), "3".into(), "4".into()] });
     assert!(!d[1].numeric && d[1].distinct == 5 && d[1].examples.len() == 4);
     assert!(describe(&[]).is_err());
-    assert!(describe(&parse("a,b\n1\n")).is_err());
-    assert!(describe(&parse("a, a\n1,2\n")).unwrap_err().to_string().contains("both named 'a'"));
+    assert!(describe(&parse("a,b\n1\n").unwrap()).is_err());
+    assert!(describe(&parse("a, a\n1,2\n").unwrap()).unwrap_err().to_string().contains("both named 'a'"));
 }
 
 proptest! {
@@ -542,7 +543,7 @@ proptest! {
     fn csv_round_trip(rows in prop::collection::vec(prop::collection::vec("[a-z0-9 ,\"\n]{0,6}", 3), 1..8)) {
         let quote = |f: &String| if f.contains([',', '"', '\n']) || f.is_empty() { format!("\"{}\"", f.replace('"', "\"\"")) } else { f.clone() };
         let text: String = rows.iter().map(|r| r.iter().map(quote).collect::<Vec<_>>().join(",") + "\n").collect();
-        prop_assert_eq!(parse(&text), rows);
+        prop_assert_eq!(parse(&text).unwrap(), rows);
     }
 }
 
