@@ -15,21 +15,29 @@ SheetWorks one pure function, the same natively and in WebAssembly, byte for byt
 ## The pieces
 
 - **Cells** (`sheetworks.cells/1`): every sheet's name and its rows of cells, each `null`, a bool, a number or text.
-  Dates and times come as whatever the reader gives: a spreadsheet serial number or text.
+  Dates and times come as whatever the reader gives: a spreadsheet serial number or text. A whole number past 2^53
+  is refused rather than rounded: send it as text. `written` lists the cells SheetWorks wrote that the holder
+  applied (the writes of the plans it applied, newest per cell), so a cell that still holds the engine's value is
+  never mistaken for a person's edit.
 - **Plugin** (`sheetworks.plugin/1`): for each table, which sheet (by name or pattern), how to find the header row,
   which columns mean which fields and how to parse each one, which rows to skip, the key, and:
   - **knobs**: an assumption made visible. A knob has a rule (`if` a condition, `then` one value, `else` another)
     and a sentence saying what it assumes. Its column shows the guess; a person who disagrees types over it. A blank
-    cell, or one equal to the guess, reads back as `assumed`; anything else reads back as `set`.
-  - **results**: columns that show what a program or an agent decided (a venue, a start time). A value a person types
-    there reads back as a **pin**.
+    cell, one equal to the guess, or one still holding the guess SheetWorks wrote reads back as `assumed` (so a
+    guess follows its rule when the data changes); anything else a person typed reads back as `set`, and a value
+    that does not parse as `invalid`, kept as it is and named in the problems. Overlays only ever write `assumed`
+    knobs.
+  - **results**: columns that show what a program or an agent decided (a venue, a start time). A value SheetWorks
+    wrote reads back as `written`; one a person typed reads back as `pinned`, a decision to keep.
   - **script** (optional): Starlark for what a mapping can't say. It defines `transform(row)`, gets a row's parsed
     fields and returns fields to add or replace. Starlark has no files, network, clock, randomness, `load`, `while`
     or recursion, so a script is a pure function of its rows.
 - **Extract** (`sheetworks.extract/1`): the rows with their fields, the cell each came from, knob values and states,
-  pins, the rows skipped, and every cell that could not be read, named by its address (`'Events 2027'!D7`).
+  result values and states, the rows skipped, and every cell that could not be read, named by its address (`'Events 2027'!D7`).
 - **Writes** (`sheetworks.writes/1`): updates in (`{entity, key, field, value}`), cells out. Missing knob and result
-  columns are added after the sheet's last column with their labels. Values are written in the form the column
+  columns are added after the sheet's last column with their labels, each sheet's new columns shared out so two
+  tables never claim one. An update is refused and named, never guessed at, when its row's key is empty or on more
+  than one row, or when another update wants a different value in the same cell. Values are written in the form the column
   reads back, so a written value reads back as itself.
 
 Parsers and formatters come in pairs: `text`, `integer`, `number`, `bool`, `days` (canonical `MTWRFSU`, from `MWF`,

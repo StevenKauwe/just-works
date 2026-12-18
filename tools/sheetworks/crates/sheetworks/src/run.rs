@@ -42,7 +42,8 @@ pub struct TableOut {
 pub struct Row {
     /// The spreadsheet row number.
     pub row: usize,
-    /// The key fields' values joined with `|`.
+    /// The key fields' values joined with `|`; empty when a key field is empty. Write-back refuses an empty key and
+    /// a key that more than one row has.
     pub key: String,
     pub fields: BTreeMap<String, Value>,
     /// Where each field read from a cell came from (`'Q1 2026'!C5`).
@@ -51,9 +52,9 @@ pub struct Row {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub derived: Vec<String>,
     pub knobs: BTreeMap<String, KnobValue>,
-    /// Values a person typed in a result column: decisions to keep.
+    /// What each result column holds, for the result cells that are not blank.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub pins: BTreeMap<String, Pin>,
+    pub results: BTreeMap<String, ResultValue>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -74,14 +75,30 @@ pub enum KnobState {
     /// The plugin's rule chose it: the cell is blank or holds the same value. Whether a person has looked at it
     /// is the cell's history, which the holder of the workbook keeps.
     Assumed,
-    /// The cell holds a value the rule would not choose: a person set it.
+    /// The cell holds a value the rule would not choose, and not one SheetWorks wrote: a person set it.
     Set,
+    /// The cell holds something that does not parse. `value` is the cell as it is; the extract's problems name
+    /// it, and no overlay writes over it.
+    Invalid,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Pin {
+pub struct ResultValue {
+    /// The parsed value, or the cell as it is when it is `invalid`.
     pub value: Value,
+    pub state: ResultState,
     pub cell: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultState {
+    /// The cell still holds what SheetWorks wrote (the workbook's `written`).
+    Written,
+    /// A person typed it: a decision to keep.
+    Pinned,
+    /// It does not parse; the extract's problems name it.
+    Invalid,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -232,7 +249,7 @@ fn run_table(
             cells: BTreeMap::new(),
             derived: Vec::new(),
             knobs: BTreeMap::new(),
-            pins: BTreeMap::new(),
+            results: BTreeMap::new(),
         };
         for (field, column) in &table.columns {
             let Some(&c) = layout.cols.get(field) else {
@@ -287,8 +304,12 @@ fn run_table(
                 Some(v) => parts.push(v.to_string()),
             }
         }
-        row.key = parts.join("|");
-        if parts.len() == table.key.len()
+        row.key = if parts.len() == table.key.len() {
+            parts.join("|")
+        } else {
+            String::new()
+        };
+        if !row.key.is_empty()
             && let Some(first) = seen.insert(row.key.clone(), row.row)
         {
             problems.push(problem(
@@ -302,23 +323,31 @@ fn run_table(
                 .cols
                 .get(&knob.field)
                 .map(|&c| (c, address(&sheet.name, r, c)));
-            let typed = cell.as_ref().and_then(|(c, at)| {
-                let v = sheet.get(r, *c)?;
-                match parse::parse(knob.parse, v) {
-                    Ok(v) => Some(v),
-                    Err(e) => {
-                        problems.push(problem(Some(at.clone()), Some(&knob.field), e));
-                        None
-                    }
-                }
-            });
             let guess = if knob.rule.cond.holds(&row.fields) {
                 &knob.rule.then
             } else {
                 &knob.rule.otherwise
             };
+            // A blank cell, or one that still holds what SheetWorks wrote, shows the guess; anything else a person
+            // typed is theirs, and a value that does not parse is kept as it is, never written over.
+            let typed = cell.as_ref().and_then(|&(c, ref at)| {
+                let v = sheet.get(r, c)?;
+                if wb.still_written(sheet, r, c) {
+                    return None;
+                }
+                Some(parse::parse(knob.parse, v).map_err(|e| {
+                    problems.push(problem(Some(at.clone()), Some(&knob.field), e));
+                    raw(v)
+                }))
+            });
             let value = match typed {
-                Some(value) if !same_value(&value, guess) => KnobValue {
+                Some(Err(value)) => KnobValue {
+                    value,
+                    state: KnobState::Invalid,
+                    assumption: None,
+                    cell: cell.map(|c| c.1),
+                },
+                Some(Ok(value)) if !same_value(&value, guess) => KnobValue {
                     value,
                     state: KnobState::Set,
                     assumption: None,
@@ -338,15 +367,25 @@ fn run_table(
                 continue;
             };
             let at = address(&sheet.name, r, c);
-            if let Some(v) = sheet.get(r, c) {
-                match parse::parse(result.parse, v) {
-                    Ok(value) => {
-                        row.pins
-                            .insert(result.field.clone(), Pin { value, cell: at });
-                    }
-                    Err(e) => problems.push(problem(Some(at), Some(&result.field), e)),
+            let Some(v) = sheet.get(r, c) else {
+                continue;
+            };
+            let (value, state) = match parse::parse(result.parse, v) {
+                Ok(value) if wb.still_written(sheet, r, c) => (value, ResultState::Written),
+                Ok(value) => (value, ResultState::Pinned),
+                Err(e) => {
+                    problems.push(problem(Some(at.clone()), Some(&result.field), e));
+                    (raw(v), ResultState::Invalid)
                 }
-            }
+            };
+            row.results.insert(
+                result.field.clone(),
+                ResultValue {
+                    value,
+                    state,
+                    cell: at,
+                },
+            );
         }
     }
     Ok(TableOut {
@@ -361,6 +400,11 @@ fn run_table(
         rows,
         skipped,
     })
+}
+
+/// A cell as it is, for a value that does not parse.
+fn raw(cell: &crate::cells::Cell) -> Value {
+    serde_json::to_value(cell).unwrap_or(Value::Null)
 }
 
 fn same_value(a: &Value, b: &Value) -> bool {

@@ -1,13 +1,14 @@
 //! Planning write-back: which cells to set so the workbook shows new values. Only cells a plugin maps are ever
 //! written, plus the headers of knob and result columns it adds after the table's last column. The plan is a list
-//! of cells; whatever holds the workbook (a spreadsheet engine) applies it.
+//! of cells; whatever holds the workbook (a spreadsheet engine) applies it, and passes the cells it applied back in
+//! the workbook's `written` next time, so the engine can tell its own values from a person's edits.
 use crate::cells::{Cell, Workbook, a1, address};
 use crate::parse;
 use crate::plugin::Plugin;
 use crate::run::{KnobState, Problem, kind_of, locate, run};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The format tag of a write plan.
 pub const PLAN_FORMAT: &str = "sheetworks.writes/1";
@@ -43,13 +44,38 @@ pub struct CellWrite {
     pub value: Option<Cell>,
 }
 
-/// Plan the cells that make the workbook show `updates`.
+/// Plan the cells that make the workbook show `updates`. An update is refused, and named in the plan's problems,
+/// when its row cannot be told apart (an empty key, or a key more than one row has), when its field has no column
+/// or its value does not fit, or when another update in the same plan wants a different value in the same cell.
+/// The rest are still planned.
 pub fn plan(plugin_json: &str, wb: &Workbook, updates: &[Update]) -> Result<Plan, String> {
     let plugin = Plugin::from_json(plugin_json)?;
     let extract = run(plugin_json, wb)?;
     let mut problems = Vec::new();
     // (sheet, row, col) -> value; a BTreeMap keeps the plan in sheet, row, column order.
     let mut cells: BTreeMap<(String, usize, usize), Option<Cell>> = BTreeMap::new();
+    let mut clashes: BTreeSet<(String, usize, usize)> = BTreeSet::new();
+    let mut put = |at: (String, usize, usize),
+                   value: Option<Cell>,
+                   problems: &mut Vec<Problem>,
+                   who: Problem| {
+        match cells.get(&at) {
+            Some(old) if *old != value => {
+                problems.push(Problem {
+                    cell: Some(address(&at.0, at.1, at.2)),
+                    message: "two updates want different values in this cell; neither is planned"
+                        .into(),
+                    ..who
+                });
+                clashes.insert(at);
+            }
+            _ => {
+                cells.insert(at, value);
+            }
+        }
+    };
+    // The next free column of each sheet, shared by every table on it, so two tables never claim the same one.
+    let mut next_free: BTreeMap<String, usize> = BTreeMap::new();
     for table in &plugin.tables {
         let mine: Vec<&Update> = updates
             .iter()
@@ -58,28 +84,32 @@ pub fn plan(plugin_json: &str, wb: &Workbook, updates: &[Update]) -> Result<Plan
         if mine.is_empty() {
             continue;
         }
+        let table_problem = |message: String| Problem {
+            entity: table.entity.clone(),
+            cell: None,
+            field: None,
+            message,
+        };
         let layout = match locate(table, wb) {
             Ok(l) => l,
             Err(message) => {
-                problems.push(Problem {
-                    entity: table.entity.clone(),
-                    cell: None,
-                    field: None,
-                    message,
-                });
+                problems.push(table_problem(message));
                 continue;
             }
         };
         let sheet = &layout.sheet.name;
-        let rows: BTreeMap<&str, usize> = extract
-            .tables
-            .iter()
-            .filter(|t| t.entity == table.entity)
-            .flat_map(|t| t.rows.iter().map(|r| (r.key.as_str(), r.row - 1)))
-            .collect();
-        // Knob and result columns the workbook lacks go after its last column, in the plugin's order.
+        // Key -> every row that has it.
+        let mut rows: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for t in extract.tables.iter().filter(|t| t.entity == table.entity) {
+            for r in t.rows.iter().filter(|r| !r.key.is_empty()) {
+                rows.entry(r.key.as_str()).or_default().push(r.row);
+            }
+        }
+        // Knob and result columns the workbook lacks go after the sheet's last used column, in the plugin's order.
         let mut cols = layout.cols.clone();
-        let mut next = layout.sheet.width();
+        let next = next_free
+            .entry(sheet.clone())
+            .or_insert_with(|| layout.sheet.width());
         for (field, label) in table
             .knobs
             .iter()
@@ -87,12 +117,17 @@ pub fn plan(plugin_json: &str, wb: &Workbook, updates: &[Update]) -> Result<Plan
             .chain(table.results.iter().map(|r| (&r.field, &r.label)))
         {
             if !cols.contains_key(field) && mine.iter().any(|u| &u.field == field) {
-                cols.insert(field.clone(), next);
-                cells.insert(
-                    (sheet.clone(), layout.header, next),
+                cols.insert(field.clone(), *next);
+                put(
+                    (sheet.clone(), layout.header, *next),
                     Some(Cell::Text(label.clone())),
+                    &mut problems,
+                    Problem {
+                        field: Some(field.clone()),
+                        ..table_problem(String::new())
+                    },
                 );
-                next += 1;
+                *next += 1;
             }
         }
         for u in mine {
@@ -109,19 +144,42 @@ pub fn plan(plugin_json: &str, wb: &Workbook, updates: &[Update]) -> Result<Plan
                 )));
                 continue;
             };
-            let Some(&row) = rows.get(u.key.as_str()) else {
-                problems.push(problem(format!("no row with key {:?}", u.key)));
-                continue;
+            let row = match rows.get(u.key.as_str()).map(Vec::as_slice) {
+                Some(&[row]) => row - 1,
+                Some(many) => {
+                    let list: Vec<String> = many.iter().map(usize::to_string).collect();
+                    problems.push(problem(format!(
+                        "key {:?} is on rows {}: make the key unique before writing back",
+                        u.key,
+                        list.join(", ")
+                    )));
+                    continue;
+                }
+                None if u.key.is_empty() => {
+                    problems.push(problem("an update needs a key".into()));
+                    continue;
+                }
+                None => {
+                    problems.push(problem(format!("no row with key {:?}", u.key)));
+                    continue;
+                }
             };
             match parse::format(kind, &u.value) {
-                Ok(cell) => {
-                    cells.insert((sheet.clone(), row, col), cell);
-                }
+                Ok(cell) => put(
+                    (sheet.clone(), row, col),
+                    cell,
+                    &mut problems,
+                    problem(String::new()),
+                ),
                 Err(e) => problems.push(problem(e)),
             }
         }
     }
+    for at in &clashes {
+        cells.remove(at);
+    }
     problems.sort();
+    problems.dedup();
     Ok(Plan {
         format: PLAN_FORMAT.into(),
         writes: cells

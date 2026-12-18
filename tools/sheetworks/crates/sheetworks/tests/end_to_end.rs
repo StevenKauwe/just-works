@@ -2,7 +2,7 @@
 //! a person changes cells, read again.
 use serde_json::{Value, json};
 use sheetworks::cells::{Cell, Workbook};
-use sheetworks::run::KnobState;
+use sheetworks::run::{KnobState, ResultState};
 use sheetworks::{Update, plan, run};
 
 const PLUGIN: &str = include_str!("../../../examples/events.plugin.json");
@@ -37,6 +37,8 @@ fn apply(wb: &mut Workbook, plan: &sheetworks::Plan) {
         }
         r[col] = w.value.clone();
     }
+    // The holder passes back what it applied, so the engine knows its own values from a person's.
+    wb.written.extend(plan.writes.iter().cloned());
 }
 
 fn set(wb: &mut Workbook, sheet: &str, row: usize, col: usize, v: Cell) {
@@ -157,9 +159,16 @@ fn a_round_with_a_person_in_it() {
     let t = &x.tables[0];
     assert_eq!(t.rows[1].knobs["needs_venue"].state, KnobState::Set);
     assert_eq!(t.rows[1].knobs["needs_venue"].value, json!(true));
-    assert_eq!(t.rows[0].pins["assigned_start"].value, json!("09:00"));
-    assert_eq!(t.rows[2].pins["assigned_start"].value, json!("10:00"));
-    assert_eq!(t.rows[2].pins["assigned_start"].cell, "'Events 2027'!J5");
+    let start = |i: usize| &t.rows[i].results["assigned_start"];
+    assert_eq!(
+        (&start(0).value, start(0).state),
+        (&json!("09:00"), ResultState::Written)
+    );
+    assert_eq!(
+        (&start(2).value, start(2).state),
+        (&json!("10:00"), ResultState::Pinned)
+    );
+    assert_eq!(start(2).cell, "'Events 2027'!J5");
 }
 
 #[test]
@@ -226,4 +235,121 @@ fn a_missing_sheet_or_column_is_a_problem_not_a_crash() {
     wb.sheets.remove(1);
     let x = run(PLUGIN, &wb).unwrap();
     assert_eq!(x.problems[0].message, "no sheet matches");
+}
+
+fn overlay(plugin: &str, wb: &Workbook) -> sheetworks::Plan {
+    plan(
+        plugin,
+        wb,
+        &sheetworks::write::assumed_knobs(plugin, wb).unwrap(),
+    )
+    .unwrap()
+}
+
+fn written(p: &sheetworks::Plan) -> Vec<(&str, Option<&Cell>)> {
+    p.writes
+        .iter()
+        .map(|w| (w.address.as_str(), w.value.as_ref()))
+        .collect()
+}
+
+#[test]
+fn rows_that_cannot_be_told_apart_are_never_written() {
+    let mut wb = workbook();
+    set(&mut wb, "Events 2027", 6, 0, Cell::Number(1001.0)); // 1005 becomes a second 1001
+    wb.sheets[1].rows[3][0] = None; // 1002 loses its key
+    let p = overlay(PLUGIN, &wb);
+    let cells: Vec<&str> = written(&p).iter().map(|w| w.0).collect();
+    // Only 1003 (row 5) is told apart; the header and its knob are all that is written.
+    assert_eq!(cells, ["'Events 2027'!H2", "'Events 2027'!H5"]);
+    let messages: Vec<&str> = p.problems.iter().map(|p| p.message.as_str()).collect();
+    assert!(
+        messages.contains(&"key \"1001\" is on rows 3, 7: make the key unique before writing back"),
+        "{messages:?}"
+    );
+    assert!(messages.contains(&"an update needs a key"), "{messages:?}");
+}
+
+#[test]
+fn two_tables_on_one_sheet_get_their_own_new_columns() {
+    let mut plugin: Value = serde_json::from_str(PLUGIN).unwrap();
+    let mut second = plugin["tables"][0].clone();
+    second["entity"] = json!("staffing");
+    second["knobs"][0]["field"] = json!("needs_staff");
+    second["knobs"][0]["label"] = json!("Plan: staff?");
+    plugin["tables"].as_array_mut().unwrap().push(second);
+    let plugin = plugin.to_string();
+    let p = overlay(&plugin, &workbook());
+    assert!(p.problems.is_empty(), "{:?}", p.problems);
+    let shown = written(&p);
+    assert!(shown.contains(&(
+        "'Events 2027'!H2",
+        Some(&Cell::Text("Plan: needs a venue?".into()))
+    )));
+    assert!(shown.contains(&("'Events 2027'!I2", Some(&Cell::Text("Plan: staff?".into())))));
+    assert_eq!(shown.len(), 2 + 2 * 4); // two headers, two knobs on each of four rows
+}
+
+#[test]
+fn two_updates_for_one_cell_plan_neither() {
+    let update = |v: &str| Update {
+        entity: "bookings".into(),
+        key: "1001".into(),
+        field: "location".into(),
+        value: json!(v),
+    };
+    let p = plan(PLUGIN, &workbook(), &[update("Hall A"), update("Studio 2")]).unwrap();
+    assert!(p.writes.is_empty(), "{:?}", p.writes);
+    assert_eq!(p.problems.len(), 1);
+    assert_eq!(p.problems[0].cell.as_deref(), Some("'Events 2027'!F3"));
+    // The same value twice is one write, not a clash.
+    let p = plan(PLUGIN, &workbook(), &[update("Hall A"), update("Hall A")]).unwrap();
+    assert_eq!(p.writes.len(), 1);
+}
+
+#[test]
+fn a_bad_edit_is_kept_and_named_never_written_over() {
+    let mut wb = workbook();
+    let first = overlay(PLUGIN, &wb);
+    apply(&mut wb, &first);
+    set(&mut wb, "Events 2027", 2, 7, Cell::Text("maybe".into()));
+    let x = run(PLUGIN, &wb).unwrap();
+    let knob = &x.tables[0].rows[0].knobs["needs_venue"];
+    assert_eq!(
+        (&knob.value, knob.state),
+        (&json!("maybe"), KnobState::Invalid)
+    );
+    assert_eq!(x.problems.len(), 2, "{:?}", x.problems); // "about nine", and this one
+    assert!(
+        x.problems
+            .iter()
+            .any(|p| p.cell.as_deref() == Some("'Events 2027'!H3"))
+    );
+    let again = overlay(PLUGIN, &wb);
+    assert!(
+        again.writes.iter().all(|w| w.address != "'Events 2027'!H3"),
+        "{:?}",
+        again.writes
+    );
+}
+
+#[test]
+fn a_guess_follows_its_rule_until_a_person_changes_it() {
+    let mut wb = workbook();
+    let first = overlay(PLUGIN, &wb);
+    apply(&mut wb, &first);
+    // 1001 loses its location: the guess changes, and the written "Yes" is still the engine's, so it is updated.
+    wb.sheets[1].rows[2][5] = None;
+    let x = run(PLUGIN, &wb).unwrap();
+    let knob = &x.tables[0].rows[0].knobs["needs_venue"];
+    assert_eq!(
+        (&knob.value, knob.state),
+        (&json!(false), KnobState::Assumed)
+    );
+    assert_eq!(
+        written(&overlay(PLUGIN, &wb))
+            .into_iter()
+            .find(|w| w.0 == "'Events 2027'!H3"),
+        Some(("'Events 2027'!H3", Some(&Cell::Text("No".into()))))
+    );
 }

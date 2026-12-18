@@ -23,6 +23,9 @@ pub enum Kind {
     Date,
 }
 
+/// The largest whole number a spreadsheet (a 64-bit float) holds exactly: 2^53 - 1.
+pub const MAX_EXACT: i64 = 9_007_199_254_740_991;
+
 const DAY_ORDER: &str = "MTWRFSU";
 
 /// Read one cell as `kind`. A blank cell is never passed here.
@@ -30,13 +33,17 @@ pub fn parse(kind: Kind, cell: &Cell) -> Result<Value, String> {
     match kind {
         Kind::Text => Ok(json!(cell.text().trim())),
         Kind::Integer => match cell {
-            Cell::Number(n) if n.fract() == 0.0 && n.abs() < 9e15 => Ok(json!(*n as i64)),
-            _ => cell
-                .text()
-                .trim()
-                .parse::<i64>()
-                .map(|n| json!(n))
-                .map_err(|_| format!("{:?} is not a whole number", cell.text())),
+            Cell::Number(n) if n.fract() == 0.0 && n.abs() <= MAX_EXACT as f64 => {
+                Ok(json!(*n as i64))
+            }
+            _ => match cell.text().trim().parse::<i64>() {
+                Ok(n) if n.abs() <= MAX_EXACT => Ok(json!(n)),
+                Ok(_) => Err(format!(
+                    "{:?} is too large to hold exactly; read it as text",
+                    cell.text()
+                )),
+                Err(_) => Err(format!("{:?} is not a whole number", cell.text())),
+            },
         },
         Kind::Number => match cell {
             Cell::Number(n) => Ok(json!(n)),
@@ -76,7 +83,14 @@ pub fn format(kind: Kind, value: &Value) -> Result<Option<Cell>, String> {
             Value::Bool(b) => b.to_string(),
             _ => return Err(bad()),
         }),
-        Kind::Integer => Cell::Number(value.as_i64().ok_or_else(bad)? as f64),
+        Kind::Integer => match value.as_i64().ok_or_else(bad)? {
+            n if n.abs() <= MAX_EXACT => Cell::Number(n as f64),
+            n => {
+                return Err(format!(
+                    "{n} is too large to write exactly; write it as text"
+                ));
+            }
+        },
         Kind::Number => Cell::Number(value.as_f64().ok_or_else(bad)?),
         Kind::Bool => Cell::Text(
             if value.as_bool().ok_or_else(bad)? {
@@ -305,6 +319,26 @@ mod tests {
         );
         assert!(parse(Kind::Time, &text("13:00 PM")).is_err());
         assert!(parse(Kind::Time, &text("noonish")).is_err());
+    }
+
+    #[test]
+    fn whole_numbers_stay_exact() {
+        let max = MAX_EXACT as f64;
+        assert_eq!(
+            parse(Kind::Integer, &Cell::Number(max)).unwrap(),
+            json!(MAX_EXACT)
+        );
+        assert!(parse(Kind::Integer, &Cell::Number(max + 1.0)).is_err());
+        assert!(parse(Kind::Integer, &text("9007199254740993")).is_err());
+        assert!(format(Kind::Integer, &json!(MAX_EXACT + 1)).is_err());
+        let cells = |n: &str| {
+            crate::cells::Workbook::from_json(&format!(
+                r#"{{"sheets": [{{"name": "A", "rows": [[{n}]]}}]}}"#
+            ))
+        };
+        assert!(cells("9007199254740991").is_ok());
+        assert!(cells("12345678901234567890").is_err());
+        assert!(cells("-9007199254740993").is_err());
     }
 
     #[test]

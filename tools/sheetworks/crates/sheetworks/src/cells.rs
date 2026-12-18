@@ -21,6 +21,15 @@ impl<'de> Deserialize<'de> for Cell {
         use serde::de::Error;
         match serde_json::Value::deserialize(deserializer)? {
             serde_json::Value::Bool(b) => Ok(Cell::Bool(b)),
+            serde_json::Value::Number(n)
+                if (n.is_i64() || n.is_u64())
+                    && n.as_i64()
+                        .is_none_or(|i| i.unsigned_abs() > crate::parse::MAX_EXACT as u64) =>
+            {
+                Err(D::Error::custom(format!(
+                    "cell number {n} is too large to hold exactly; send it as text"
+                )))
+            }
             serde_json::Value::Number(n) => n
                 .as_f64()
                 .filter(|f| f.is_finite())
@@ -66,6 +75,11 @@ pub struct Workbook {
     #[serde(default)]
     pub format: Option<String>,
     pub sheets: Vec<Sheet>,
+    /// The cells SheetWorks last wrote that the holder applied, newest value per cell (the writes of every plan it
+    /// applied). A cell that still holds what was written reads back as the engine's own value, not a person's
+    /// edit: a guess stays a guess and a planned result is not a pin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub written: Vec<crate::write::CellWrite>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -92,6 +106,16 @@ impl Sheet {
 }
 
 impl Workbook {
+    /// Whether the cell at a zero-based row and column still holds what SheetWorks last wrote there.
+    pub fn still_written(&self, sheet: &Sheet, row: usize, col: usize) -> bool {
+        let cell = a1(row, col);
+        self.written
+            .iter()
+            .rev()
+            .find(|w| w.sheet == sheet.name && w.cell == cell)
+            .is_some_and(|w| w.value.as_ref().filter(|c| !c.is_blank()) == sheet.get(row, col))
+    }
+
     /// Read a cells document; a `format` other than [`CELLS_FORMAT`] is refused.
     pub fn from_json(json: &str) -> Result<Workbook, String> {
         let wb: Workbook = serde_json::from_str(json).map_err(|e| format!("cells: {e}"))?;

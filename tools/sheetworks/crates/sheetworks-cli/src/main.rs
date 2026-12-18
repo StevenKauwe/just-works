@@ -22,7 +22,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run a plugin over a workbook's cells: the rows, knobs, pins and every cell that could not be read.
+    /// Run a plugin over a workbook's cells: the rows, knobs, results and every cell that could not be read.
     Run {
         /// The plugin (sheetworks.plugin/1): a file, id or @name.
         #[arg(long)]
