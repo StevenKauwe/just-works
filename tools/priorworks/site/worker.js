@@ -152,8 +152,7 @@ const ops = {
   /** Features of new rows, using the schema stored with a fitted model. */
   features({ schema, text }) {
     const x = engine.featuresFromCsv(schema, text);
-    // After successful validation, only an accepted unmarked import has "target" as its first record.
-    return { result: { x, unmarkedSchema: schema.startsWith("target\t") }, transfer: [x.buffer] };
+    return { result: { x }, transfer: [x.buffer] };
   },
 
   /** Turn a downloaded checkpoint into the half-size weight file this page stores. */

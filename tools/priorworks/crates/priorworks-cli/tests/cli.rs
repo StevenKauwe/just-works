@@ -161,7 +161,7 @@ fn predict_from_a_saved_quoted_csv_schema() {
     std::fs::write(d.p("query.csv"), query).unwrap();
     let fitted: serde_json::Value =
         serde_json::from_str(&d.ok(&["--device", "cpu", "fit", &d.p("w.tirs"), &d.p("quoted.csv"), "--target", "y", "--out", &d.p("q.tirs"), "--estimators", "2", "--json"])).unwrap();
-    let (restored, _) = Schema::from_text(&String::from_utf8(Bundle::open(d.p("q.tirs")).unwrap().bytes("table/schema").unwrap()).unwrap()).unwrap();
+    let restored = Schema::from_text(&String::from_utf8(Bundle::open(d.p("q.tirs")).unwrap().bytes("table/schema").unwrap()).unwrap()).unwrap();
     assert_eq!(restored.labels, ["stay\nlate", "visit,\"early\""]);
     assert_eq!(restored.features(&parse(query).unwrap()).unwrap(), [0.0, 1.05, 1.0, 2.05, -1.0, 1.5]);
     let out = parse(&d.ok(&["--device", "cpu", "predict", fitted["id"].as_str().unwrap(), &d.p("query.csv")])).unwrap();

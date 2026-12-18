@@ -126,7 +126,7 @@ check(await ask("fit", { kind: "classifier" }).then(() => false, (e) => /not loa
 check(await ask("describe", { text: "a,b\n1\n" }).then(() => false, (e) => /row 2 has 1 fields/.test(e.message)), "a ragged CSV is refused with the row number");
 
 {
-  const schema = "target\ty\nnum\ta\ncat\tb\tone\n";
+  const schema = "priorworks-csv-schema-1\ntarget\ty\nnum\ta\ncat\tb\tone\n";
   for (const [op, args] of [["describe", {}], ["table", { target: "a" }], ["features", { schema }]]) {
     const text = 'a,b\n1,"multi\nline"\n\n2,"open';
     check(await ask(op, { ...args, text }).then(() => false, (e) => /row 3: unclosed quoted CSV field/.test(e.message)),
@@ -139,18 +139,15 @@ check(await ask("describe", { text: "a,b\n1\n" }).then(() => false, (e) => /row 
     "features: reordered columns, extra columns, quoted multiline cells and explicit blanks still work");
 }
 
-// Old result caches and explicit CSV model imports are different: neutral unmarked text has an explicit warning flag.
+// A model fitted before the schema epoch is refused with a refit message, never read in a guessed format.
 {
-  const schema = "target\ty\ncat\tsite\tnorth\tsouth\n";
   const args = { text: "site\nnorth\nsouth\n" };
-  const old = await ask("features", { ...args, schema });
-  check(old.unmarkedSchema && old.x.join() === "0,1", "decoder-neutral unmarked import predicts and reports unverified provenance");
-  const ambiguous = "target\ty\ncat\tsite\tnorth\\north\tsouth\n";
-  check(await ask("features", { ...args, schema: ambiguous }).then(() => false, (e) => /schema.*refit/.test(e.message) && !e.fatal),
-    "unmarked schema could be a literal backslash or an escaped newline: reject, do not guess");
+  for (const old of ["target\ty\ncat\tsite\tnorth\tsouth\n", "target\ty\ncat\tsite\tnorth\\north\tsouth\n"]) {
+    check(await ask("features", { ...args, schema: old }).then(() => false, (e) => /older CSV schema; refit/.test(e.message) && !e.fatal),
+      "a pre-epoch schema asks for a refit: " + JSON.stringify(old));
+  }
   const t = await ask("table", { text: "y,site\n0,north\n1,south\n", target: "y", regression: false, estimators: 1 });
-  const now = await ask("features", { ...args, schema: t.schema });
-  check(!now.unmarkedSchema && now.x.join() === "0,1", "new marked fit preserves features without the old-fit warning");
+  check((await ask("features", { ...args, schema: t.schema })).x.join() === "0,1", "a new fit's schema reads back");
 }
 
 // A quoted tab, line feed or carriage return in a category survives the saved schema.

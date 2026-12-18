@@ -251,8 +251,7 @@ impl Table {
 /// Features (`rows * columns`, row by row) of new CSV rows, by column name, using a stored schema.
 #[wasm_bindgen(js_name = featuresFromCsv)]
 pub fn features_from_csv(schema: &str, csv: &str) -> Result<Vec<f64>, JsError> {
-    let (schema, _) = Schema::from_text(schema).map_err(err)?;
-    schema.features(&parse(csv).map_err(err)?).map_err(err)
+    Schema::from_text(schema).map_err(err)?.features(&parse(csv).map_err(err)?).map_err(err)
 }
 
 /// The temperature class scores are divided by before they become probabilities.
