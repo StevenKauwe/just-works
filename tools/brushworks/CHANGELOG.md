@@ -4,6 +4,11 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- `brushworks studio start | apply | branch` keeps a painting as revisions in the just-works store
+  (`brushworks.studio`), one pass at a time, each with its whole program ([docs/studio.md](docs/studio.md)).
+  `brushworks render` paints a revision like any program and takes `--thumbnail` (fit in 320 px) or
+  `--crop x0,y0,x1,y1` (as `figure --sheet` does).
+
 - A frame painted on the GPU is lit there too (in the same submission; only the lit pixels come back), within the
   GPU tolerance, and the GPU reuses each canvas size's buffers from frame to frame: CueWorks' `pulse` at 1080p went
   from 136 to 35 ms a frame on an M2 Max. The CPU lights on every core, with the same pixels (165 to 95 ms).

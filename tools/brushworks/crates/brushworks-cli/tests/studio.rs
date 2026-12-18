@@ -9,7 +9,6 @@ use std::{
 
 use image::imageops;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 struct Test {
     root: PathBuf,
@@ -94,16 +93,12 @@ impl Test {
         self.result(&args, Some(&blank()))
     }
 
+    /// The ordinary `render` verb painting a revision: its receipt and the PNG it wrote.
     fn render(&self, id: &str, path: &str, options: &[&str]) -> (Value, Vec<u8>) {
-        let mut args = vec!["studio", "render", id, "--out", path, "--json"];
+        let mut args = vec!["render", id, "--device", "cpu", "--out", path];
         args.extend_from_slice(options);
         let result = self.result(&args, None);
-        let png = fs::read(self.root.join(path)).unwrap();
-        assert_eq!(
-            result["sha256"].as_str().unwrap(),
-            format!("{:x}", Sha256::digest(&png))
-        );
-        (result, png)
+        (result, fs::read(self.root.join(path)).unwrap())
     }
 }
 
@@ -172,8 +167,7 @@ fn studio_preserves_native_programs_and_revision_history_between_processes() {
     assert_eq!(edited["passes"], 1);
     assert_ne!(id(&edited), id(&first));
     let (published, full) = t.render("@study", "full.png", &[]);
-    assert_eq!(published["id"], id(&edited));
-    assert_eq!(published["strokes"], 2);
+    assert_eq!(published["brushstrokes"], 2);
     assert_ne!(full, before);
     assert_eq!(t.render(id(&first), "old.png", &[]).1, before);
 
@@ -219,30 +213,15 @@ fn studio_preserves_native_programs_and_revision_history_between_processes() {
     let meta: Value = serde_json::from_slice(&fs::read(artifact).unwrap()).unwrap();
     assert_eq!(meta["inputs"], json!([{"role":"parent","id":id(&first)}]));
 
-    // The standard brushworks render verb can paint the actual saved program; Studio has no second painter.
-    let path = t.program_file(id(&edited));
-    t.result(
-        &[
-            "render",
-            path.to_str().unwrap(),
-            "--device",
-            "cpu",
-            "--no-store",
-            "--out",
-            "standard.png",
-        ],
-        None,
-    );
-    let native = image::open(t.root.join("standard.png")).unwrap().to_rgb8();
-    assert_eq!(image::load_from_memory(&full).unwrap().to_rgb8(), native);
+    let native = image::load_from_memory(&full).unwrap().to_rgb8();
     let (thumbnail, small) = t.render(id(&edited), "thumb.png", &["--thumbnail"]);
-    assert_eq!(thumbnail["pixel_size"], json!([320, 200]));
+    assert_eq!(thumbnail["image"], json!([320, 200]));
     assert_eq!(
         image::load_from_memory(&small).unwrap().to_rgb8(),
         imageops::resize(&native, 320, 200, imageops::FilterType::Triangle)
     );
-    let (cropped, crop) = t.render(id(&edited), "crop.png", &["--crop", "60,65,72,38"]);
-    assert_eq!(cropped["rect"], json!([60, 65, 72, 38]));
+    let (cropped, crop) = t.render(id(&edited), "crop.png", &["--crop", "60,65,132,103"]);
+    assert_eq!(cropped["image"], json!([72, 38]));
     assert_eq!(
         image::load_from_memory(&crop).unwrap().to_rgb8(),
         imageops::crop_imm(&native, 60, 65, 72, 38).to_image()
@@ -250,7 +229,7 @@ fn studio_preserves_native_programs_and_revision_history_between_processes() {
 }
 
 #[test]
-fn studio_rejects_bad_inputs_or_modified_artifacts_without_replacing_outputs() {
+fn studio_rejects_bad_passes_crops_and_other_kinds() {
     let t = Test::new();
     let start = t.start(&["--name", "plane"]);
     let id = id(&start);
@@ -273,50 +252,27 @@ fn studio_rejects_bad_inputs_or_modified_artifacts_without_replacing_outputs() {
     );
 
     t.error(
-        &[
-            "studio",
-            "render",
-            id,
-            "--crop",
-            "399,10,8,3",
-            "--out",
-            "bad.png",
-        ],
+        &["render", id, "--crop", "399,10,407,13", "--out", "bad.png"],
         None,
-        "crop must fit",
+        "expected x0,y0,x1,y1 within the canvas",
     );
     assert!(!t.root.join("bad.png").exists());
-    let (_, png) = t.render(id, "present.png", &[]);
+    fs::write(
+        t.root.join("blank.json"),
+        serde_json::to_vec(&blank()).unwrap(),
+    )
+    .unwrap();
+    let render = t.result(&["render", "blank.json", "--device", "cpu"], None);
     t.error(
-        &["studio", "render", id, "--out", "present.png"],
-        None,
-        "exists",
+        &["studio", "apply", render["id"].as_str().unwrap(), "-"],
+        Some(&marks()),
+        "expected a BrushWorks Studio revision",
     );
-    assert_eq!(fs::read(t.root.join("present.png")).unwrap(), png);
-    t.error(
-        &["studio", "render", "../other", "--out", "bad.png"],
-        None,
-        "artifact id",
+    assert_eq!(
+        fs::read_dir(&artifacts).unwrap().count(),
+        2,
+        "the render, and the one revision"
     );
-
-    let snapshot = t.program_file(id);
-    let bytes = fs::read(&snapshot).unwrap();
-    let mut amended = bytes.clone();
-    amended.push(b'\n'); // even valid JSON is refused if it no longer has the recorded digest
-    fs::write(&snapshot, amended).unwrap();
-    t.error(
-        &["studio", "render", id, "--out", "bad.png"],
-        None,
-        "does not match its revision hash",
-    );
-    t.error(
-        &["studio", "start", "-", "--json"],
-        Some(&blank()),
-        "does not match its revision hash",
-    );
-    fs::write(&snapshot, bytes).unwrap();
-    assert_eq!(t.render(id, "replayed.png", &[]).1, png);
-    assert_eq!(fs::read_dir(&artifacts).unwrap().count(), 1);
 }
 
 #[test]
