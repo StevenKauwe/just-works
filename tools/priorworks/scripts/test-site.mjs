@@ -125,6 +125,41 @@ const rate = hello.rate;
 check(await ask("fit", { kind: "classifier" }).then(() => false, (e) => /not loaded/.test(e.message) && !e.fatal), "asking for a fit before the weights are loaded is an ordinary error, not a crash");
 check(await ask("describe", { text: "a,b\n1\n" }).then(() => false, (e) => /row 2 has 1 fields/.test(e.message)), "a ragged CSV is refused with the row number");
 
+{
+  const schema = "target\ty\nnum\ta\ncat\tb\tone\n";
+  for (const [op, args] of [["describe", {}], ["table", { target: "a" }], ["features", { schema }]]) {
+    const text = 'a,b\n1,"multi\nline"\n\n2,"open';
+    check(await ask(op, { ...args, text }).then(() => false, (e) => /row 3: unclosed quoted CSV field/.test(e.message)),
+      op + ": refuse an unclosed quote after a multiline record");
+  }
+  check(await ask("features", { schema, text: "a,b\n1,one\n\n2" }).then(() => false, (e) => /row 3 has 1 fields/.test(e.message)),
+    "features: refuse a short prediction row before converting any data");
+  const { x } = await ask("features", { schema, text: 'b,extra,a\n"multi\nline",x,1\none,x,\n' });
+  check(x.length === 4 && x[0] === 1 && x[1] === -1 && Number.isNaN(x[2]) && x[3] === 0,
+    "features: reordered columns, extra columns, quoted multiline cells and explicit blanks still work");
+}
+
+// A quoted tab, line feed or carriage return in a category survives the saved schema.
+for (const sep of ["\n", "\t", "\r"]) {
+  for (const regression of [false, true]) {
+    const t = await ask("table", { text: 'y,site\n0,"north' + sep + 'annex"\n1,south\n', target: "y", regression, estimators: 2 });
+    const { x } = await ask("features", { schema: t.schema, text: 'site\n"north' + sep + 'annex"\nsouth\nnorth\nwest\n' });
+    const kind = regression ? "regression" : "classification";
+    check(t.x.join() === "0,1" && x.join() === "0,1,-1,-1", "quoted " + JSON.stringify(sep) + " category ranks survive the saved schema (" + kind + ")");
+    check(app.schemaFeatureNames(t.schema).join() === "site", "Predict lists site when only a category holds " + JSON.stringify(sep) + " (" + kind + ")");
+  }
+}
+{
+  // The names the page shows must also make a header the Worker that made the schema accepts.
+  const site = 'room, "east"\nwall', path = "path\\nsize", floor = "floor\tcode", tag = "tag\rvalue", end = "end\\";
+  const { text } = app.rowsToPredict(["y", path, site, floor, tag, end], [[0, "10", "north", "21", "31", "41"], [1, "11", "south", "22", "32", "42"]], -1);
+  const t = await ask("table", { text, target: "y", regression: false, estimators: 1 });
+  const columns = app.schemaFeatureNames(t.schema);
+  check(JSON.stringify(columns) === JSON.stringify([site, path, floor, tag, end]), "Predict's names unescape the schema in model order, quotes and literal backslashes included");
+  const { x } = await ask("features", { schema: t.schema, text: app.rowsToPredict(columns, [["south", "11", "22", "32", "42"]], -1).text });
+  check(x.join() === "1,11,22,32,42", "the names round-trip through the page's CSV quoting and the Worker");
+}
+
 // 3a. a table with text columns and empty cells: the page's path against the command line on the same file
 {
   let s = 7;

@@ -130,10 +130,44 @@ fn convert_fit_predict_seal() {
     d.ok(&["keygen", &d.p("other.txt")]);
     let e = d.fails(&["predict", &d.p("m.sealed"), &d.p("new.csv"), "--weights", &d.p("w.tirs"), "--key", &d.p("other.txt")]);
     assert!(e.contains("wrong key"), "{e}");
+    let header = std::fs::read_to_string(d.p("new.csv")).unwrap();
+    let header = header.lines().next().unwrap();
+    let wide = header.split(',').count();
+    let numeric = ["1"].repeat(wide - 1).join(",");
+    let blank = format!("{header}\n{numeric},\"multi\nline\"\n\n");
+    for (tail, message) in [("2".to_string(), "row 3 has 1 fields, the header has"), (format!("{numeric},\"open"), "row 3: unclosed quoted CSV field")] {
+        std::fs::write(d.p("bad.csv"), format!("{blank}{tail}")).unwrap();
+        let out = d.run(&["predict", m_id, &d.p("bad.csv")]);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains(message), "{out:?}");
+    }
+    std::fs::write(d.p("bad.csv"), "f0,colour,y\n1,red,\"open").unwrap();
+    assert!(d.fails(&["fit", &d.p("w.tirs"), &d.p("bad.csv"), "--target", "y"]).contains("row 2: unclosed quoted CSV field"));
     // a table missing a column the model was fitted on
     std::fs::write(d.p("bad.csv"), "f0,colour\n1,red\n").unwrap();
     assert!(d.fails(&["predict", m_id, &d.p("bad.csv")]).contains("no column named"));
     assert!(d.fails(&["fit", &d.p("w.tirs"), &d.p("train.csv"), "--target", "nope"]).contains("no column named nope"));
+}
+
+#[test]
+fn predict_from_a_saved_quoted_csv_schema() {
+    use priorworks::csv::{Schema, parse};
+    use priorworks::store::Bundle;
+    let d = Dir::new();
+    d.ok(&["convert", root().join("tests/data/tiny-clf.ckpt").to_str().unwrap(), "--out", &d.p("w.tirs"), "--no-store"]);
+    let train = "y,site,size\n\"stay\nlate\",\"north\nannex\",1\n\"visit,\"\"early\"\"\",\"south\tannex\",2\n\"stay\nlate\",\"north\nannex\",1.1\n\"visit,\"\"early\"\"\",\"south\tannex\",2.1\n";
+    let query = "site,size\n\"north\nannex\",1.05\n\"south\tannex\",2.05\nunknown,1.5\n";
+    std::fs::write(d.p("quoted.csv"), train).unwrap();
+    std::fs::write(d.p("query.csv"), query).unwrap();
+    let fitted: serde_json::Value =
+        serde_json::from_str(&d.ok(&["--device", "cpu", "fit", &d.p("w.tirs"), &d.p("quoted.csv"), "--target", "y", "--out", &d.p("q.tirs"), "--estimators", "2", "--json"])).unwrap();
+    let restored = Schema::from_text(&String::from_utf8(Bundle::open(d.p("q.tirs")).unwrap().bytes("table/schema").unwrap()).unwrap());
+    assert_eq!(restored.labels, ["stay\nlate", "visit,\"early\""]);
+    assert_eq!(restored.features(&parse(query).unwrap()).unwrap(), [0.0, 1.05, 1.0, 2.05, -1.0, 1.5]);
+    let out = parse(&d.ok(&["--device", "cpu", "predict", fitted["id"].as_str().unwrap(), &d.p("query.csv")])).unwrap();
+    assert_eq!(out[0], ["prediction", "p(stay\nlate)", "p(visit,\"early\")"]);
+    assert_eq!(out.len(), 4);
+    assert!(out[1..].iter().all(|r| r.len() == 3 && restored.labels.contains(&r[0])));
 }
 
 #[test]

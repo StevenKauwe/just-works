@@ -722,6 +722,12 @@ export function rowsToPredict(header, rows, target) {
   return { text: [keep(header), ...rows.map(keep)].join("\n") + "\n", actual: rows.map((r) => r[target] ?? "") };
 }
 
+/** Feature names in model order from a fitted schema, unescaped as `Schema::from_text` in the Rust CSV module does. */
+export function schemaFeatureNames(schema) {
+  const unescape = (f) => f.replace(/\\(.?)/g, (_, c) => ({ t: "\t", n: "\n", r: "\r", "": "\\" })[c] ?? c);
+  return schema.split(/\r?\n/).map((l) => l.split("\t")).filter((p) => (p[0] === "num" || p[0] === "cat") && p.length > 1).map((p) => unescape(p[1]));
+}
+
 // =====================================================================================================
 // The page
 // =====================================================================================================
@@ -1229,7 +1235,7 @@ function startPage() {
   function showPredictTarget() {
     const m = chosenModel();
     $("predict-with").textContent = m ? `Using "${m.name}".` : "Choose a fitted model above, or fit one first.";
-    const cols = m ? m.schema.split("\n").filter((l) => /^(num|cat)\t/.test(l)).map((l) => l.split("\t")[1]) : [];
+    const cols = m ? schemaFeatureNames(m.schema).map(csvCell) : [];
     $("predict-columns").textContent = m ? `The rows need a header line and these columns, in any order: ${cols.join(", ")}. Extra columns are ignored.` : "";
     $("new-rows").placeholder = m ? `${cols.join(",")}\n(one row per line)` : "Paste rows here, header line first";
     $("predict").disabled = state.busy || !m;

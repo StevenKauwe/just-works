@@ -162,7 +162,7 @@ pub fn memory_bytes() -> f64 {
 /// `{"rows": N, "columns": [{"name", "numeric", "distinct", "missing", "examples": [..]}]}`.
 #[wasm_bindgen(js_name = describeCsv)]
 pub fn describe_csv(text: &str) -> Result<String, JsError> {
-    let rows = parse(text);
+    let rows = parse(text).map_err(err)?;
     let cols = describe(&rows).map_err(err)?;
     let list: Vec<String> = cols
         .iter()
@@ -195,7 +195,7 @@ impl Table {
     /// Read `csv` (header row first). `regression`: the target is a number to predict; otherwise a class.
     #[wasm_bindgen(constructor)]
     pub fn new(csv: &str, target: &str, regression: bool) -> Result<Table, JsError> {
-        let rows = parse(csv);
+        let rows = parse(csv).map_err(err)?;
         if regression {
             let (schema, x, numbers) = Schema::learn_numeric(&rows, target).map_err(err)?;
             Ok(Table { schema, x, classes: Vec::new(), numbers })
@@ -251,7 +251,7 @@ impl Table {
 /// Features (`rows * columns`, row by row) of new CSV rows, by column name, using a stored schema.
 #[wasm_bindgen(js_name = featuresFromCsv)]
 pub fn features_from_csv(schema: &str, csv: &str) -> Result<Vec<f64>, JsError> {
-    Schema::from_text(schema).features(&parse(csv)).map_err(err)
+    Schema::from_text(schema).features(&parse(csv).map_err(err)?).map_err(err)
 }
 
 /// The temperature class scores are divided by before they become probabilities.

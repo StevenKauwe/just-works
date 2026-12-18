@@ -25,6 +25,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A saved model kept a column name, category or label that held a tab or line break (quoted in the CSV) cut at that
+  character, so prediction ranked those categories wrongly. Schema fields are now escaped (`\\`, `\t`, `\n`, `\r`);
+  the CLI quotes labels in its classification CSV and the page shows the decoded column names. Remove and refit a
+  stored model fitted on such a file: the store would otherwise return the old one.
+
+- Regression variance now uses squared target units, without changing means, medians or quantiles.
+
 - The web page would not start in Safari, and so in any browser on an iPhone or iPad: the engine file held
   WebAssembly relaxed-SIMD instructions (from `pulp`'s default `relaxed-simd` feature, compiled in though never
   run), which Safari refuses. The engine now comes in three builds (relaxed SIMD, plain SIMD, no SIMD); each
