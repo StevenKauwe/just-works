@@ -15,6 +15,8 @@ processor (`CPU`; `?backend=cpu` asks for it). On a desktop the 1024 x 576 canva
 1 s on the CPU. A drawn outline is calmed before it is painted: the hand's jitter comes out, while its size, its ends
 and any corner the hand paused on stay where they were.
 
+**Paint and revise with a local agent:** [BrushWorks Studio](docs/studio-mcp.md) lets a local MCP client apply a batch of marks, receive real PNG previews, and branch from an earlier revision. It is opt-in.
+
 **Paint from a reference:** a painting is a JSON program that `brushworks` renders and `impression`
 scores against the reference. Start at [docs/quick-start.md](docs/quick-start.md).
 
