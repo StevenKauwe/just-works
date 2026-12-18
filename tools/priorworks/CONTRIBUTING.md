@@ -112,3 +112,7 @@ cargo llvm-cov --release -p priorworks -p priorworks-cli --html
 ## Releases
 
 Versions follow [Semantic Versioning](https://semver.org); changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Regression fixture variance
+
+Use [the upstream TabICL variance fix](https://github.com/soda-inria/tabicl/pull/189) when generating new regression fixtures. In the four committed table fixtures, only the saved variance values changed. The earlier output was `scale * standardized_variance + mean`; `(old - mean) * scale` converts it to squared target units using the original float32 training targets. Other tensors are identical.

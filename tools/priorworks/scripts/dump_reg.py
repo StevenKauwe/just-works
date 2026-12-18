@@ -1,4 +1,7 @@
-"""Run the reference's table-level regressor and save inputs and outputs."""
+"""Run the reference's table-level regressor and save inputs and outputs.
+
+Use upstream TabICL f8bfc761 (PR #189) or later for squared target variance.
+"""
 import sys, numpy as np, torch
 sys.path.insert(0, sys.argv[0].rsplit("/", 1)[0])
 import bundle
