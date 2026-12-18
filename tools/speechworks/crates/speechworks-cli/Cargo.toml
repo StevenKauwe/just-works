@@ -1,0 +1,29 @@
+[package]
+name = "speechworks-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "SpeechWorks on the command line: transcribe audio files, speak text, install and verify the pinned models"
+publish = false
+
+[[bin]]
+name = "speechworks"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+jw-device = { path = "../../../../shared/jw-device", features = ["cli"] }
+jw-store = { path = "../../../../shared/jw-store" }
+pollster = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+speechworks = { path = "../speechworks" }
+speechworks-inference = { path = "../inference" }
+speechworks-tts = { path = "../tts" }
+symphonia = { version = "0.6.1", default-features = false, features = ["aac", "flac", "isomp4", "mkv", "mp3", "ogg", "pcm", "vorbis", "wav"] }
+
+[lints]
+workspace = true

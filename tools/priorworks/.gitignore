@@ -1,0 +1,14 @@
+# The engine built by `just priorworks wasm` (dist/ and models/ are ignored for the whole repository).
+/pkg/
+# Third-party reference source, Python environments, downloaded checkpoints, and the generated test data
+# (over 1 GB; scripts/dump_*.py regenerate it): never commit.
+/ref/
+/fixtures/
+# Weight files and fitted bundles anywhere...
+*.tirs
+*.ckpt
+*.sealed
+# ...except the small purpose-made test data that CI uses (crates/priorworks/tests/common/mod.rs says what each is)
+!/crates/priorworks/tests/data/*.tirs
+!/crates/priorworks/tests/data/*.ckpt
+__pycache__/

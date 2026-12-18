@@ -1,0 +1,7 @@
+{"notes": ["loomis-bust: the Loomis head on a neck and chest. Chest origin at the pit of the neck (suprasternal notch); the neck pivots at the base of the neck behind it; the head joint sits at the ball centre, 0.96 above the pit.", "Proportions in head units: shoulders 1.56 wide, the rib cage 1.24 wide and 1.8 tall from the pit down, the neck 0.42 thick."],
+ "joints": [{"name": "chest"}, {"name": "neck", "parent": "chest", "at": [0, 0.04, -0.14]}, {"name": "head", "parent": "neck", "at": [0, 0.92, 0.16]}],
+ "solids": [
+  {"name": "ribcage", "joint": "chest", "ellipsoid": {"centre": [0, -0.8, -0.12], "radii": [0.62, 0.9, 0.42]}},
+  {"name": "shoulders", "joint": "chest", "capsule": {"from": [-0.78, -0.14, -0.16], "to": [0.78, -0.14, -0.16], "radius": 0.16}},
+  {"name": "neck", "joint": "neck", "capsule": {"from": [0, 0, 0], "to": [0, 0.72, 0.06], "radius": 0.21}}],
+ "landmarks": {"pit": {"joint": "chest", "at": [0, 0, 0.05]}, "shoulder-l": {"joint": "chest", "at": [0.86, -0.14, -0.16]}}}

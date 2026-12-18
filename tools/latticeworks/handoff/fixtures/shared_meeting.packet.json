@@ -1,0 +1,103 @@
+{
+ "calendar": {
+  "end": "2031-01-17",
+  "mode": "dated",
+  "pointer": "fixture",
+  "skip_dates": [],
+  "source": "synthetic",
+  "start": "2031-01-06",
+  "timezone": "Pacific/Honolulu"
+ },
+ "closures": [],
+ "rooms": [
+  {
+   "capacity": 25,
+   "features": [
+    "projector",
+    "venue:lecture"
+   ],
+   "pointer": "fixture",
+   "room": "small",
+   "source": "synthetic"
+  },
+  {
+   "capacity": 40,
+   "features": [
+    "projector",
+    "venue:lecture"
+   ],
+   "pointer": "fixture",
+   "room": "big",
+   "source": "synthetic"
+  }
+ ],
+ "schema": "roomdesk/1",
+ "sections": [
+  {
+   "days": "M",
+   "department": "SYN",
+   "end": "10:00",
+   "locked": false,
+   "pointer": "fixture",
+   "required": [
+    "venue:lecture"
+   ],
+   "room_demand": "required",
+   "seats": 10,
+   "section": "X1",
+   "source": "synthetic",
+   "start": "09:00"
+  },
+  {
+   "days": "M",
+   "department": "SYN",
+   "end": "10:00",
+   "locked": false,
+   "pointer": "fixture",
+   "required": [
+    "venue:lecture"
+   ],
+   "room_demand": "required",
+   "seats": 10,
+   "section": "X2",
+   "source": "synthetic",
+   "start": "09:00"
+  },
+  {
+   "days": "M",
+   "department": "SYN",
+   "end": "10:00",
+   "locked": false,
+   "pointer": "fixture",
+   "required": [
+    "venue:lecture"
+   ],
+   "room_demand": "required",
+   "seats": 20,
+   "section": "Y",
+   "source": "synthetic",
+   "start": "09:00"
+  }
+ ],
+ "shared_meetings": [
+  {
+   "approved_by": "registrar",
+   "approved_seats": 35,
+   "id": "X",
+   "members": [
+    "X1",
+    "X2"
+   ],
+   "pointer": "fixture",
+   "source": "synthetic"
+  }
+ ],
+ "sources": [
+  {
+   "id": "synthetic",
+   "kind": "owner",
+   "location": "not real campus",
+   "retrieved": "2031-01-05"
+  }
+ ]
+}

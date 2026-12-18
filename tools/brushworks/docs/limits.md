@@ -1,0 +1,17 @@
+# Known limits
+
+What the engine cannot do yet, as a painter meets it: one line for the limit, one for the workaround. Ids are the
+open items in the project's ledger. Fixed items are not listed; check here before spending revisions on a look the
+engine cannot give. Techniques that do work are in [principles.md](principles.md).
+
+| Limit | Workaround |
+| --- | --- |
+| **Fine surface** (C10, with C8b and sargent-C3). The master's fine tooth, crust and weave showing through thin paint have no counterpart: the paint's relief is broad (5-20 px) and along each stroke, and at the viewing distance it lays a soft sheen with white specks. Thin or semi-opaque paint shows no weave through it. | `canvas.weave` up to about 0.12 is the only fine tooth; leave the ground bare where the weave must show. A crossing scumble (`tooth` about 0.3) gives some dry break. Expect `handling` to read "texture" low on fine-grained passages and don't chase it with smaller strokes. |
+| **Square dab ends** (C11c, not yet measured). Small, short dabs end in square ends and corners and read as little rectangular steps when enlarged: a 10 px flat or filbert on an 8 px path prints a rounded square. | A `round` gives the roundest small dab. Check small touches at 1:1 and 4x. |
+| **Clipped slabs side by side** (C12). Short wide strokes clipped to a traced shape leave their straight cut ends in a row: square-cornered slabs with parallel jagged edges. | Vary the strokes' lengths and angles so the ends don't line up, let ends fall inside the shape rather than at the clip, or feather the region (`feather`, `edge: "lost"`). |
+| **Bands step across bristle lanes** (C11b). Colour that changes inside a stroke (`carry`, `alt`, wet pick-up) steps from bristle to bristle; at shallow angles the lanes reach the side as stairs. A 2 px colour fade softens it; it is not gone. | Keep `carry` steps small (points 1-3 px apart) and look at grading strokes at 1:1. |
+| **One coat per sweep only with `keep_wet`** (C11d). Programs are unaffected: the renderer always calls `keep_wet`. Rust callers that lay strokes on a bare `Painting` without it get overlapping pieces of one sweep stacking coats, so the stroke's sides harden. | Call `keep_wet` before laying, as the program renderer does. |
+| **Ridged thickness differs on the GPU** (found in #54). Ridged loaded strokes (load 4, flat, 30 px) lay thickness that differs between the CPU and GPU backends, by up to 0.74 at the stroke's side. Programs render on the CPU, the reference. | Where the GPU must match (the canvas page), use level paint (`ridges` 0) for the thick lights. |
+| **No dry brush or wet blend on the GPU** (shapes-C4). The GPU path refuses a canvas with any stroke using `tooth`, `wet` or a non-default `alt_share`, or one that calls `keep_wet`, and says to paint it on the CPU. Programs always render on the CPU. | On the canvas page, say a scumble with broken colour touches instead. |
+| **The dark floor** (C9). A mixture paints no darker than its darkest pigment's swatch: bone black stops near L* 7. | Use the profile's `(masstone)` pigments, and `lamp black (masstone)` (L* 2.8) for the very deepest notes, in profiles that allow black. |
+| **No scraping or wiping out** (C6b). A light can't be thinned or lifted off a dark. | Lay the revealed paint back as paint: a semi-opaque film over the dried dark, or a veil carrying the dark on alternate bristles (see [Courbet](handling/courbet.md)). |

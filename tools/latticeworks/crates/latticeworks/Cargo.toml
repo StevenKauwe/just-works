@@ -1,0 +1,25 @@
+[package]
+name = "latticeworks"
+version = "0.1.0"
+description = "Bounded integer constraint optimization and independent solution checking"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+jw-device = { path = "../../../../shared/jw-device" }
+pollster = "0.4"
+jw-queue = { path = "../../../../shared/jw-queue" }
+serde_json = "1"
+
+[lints]
+workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"

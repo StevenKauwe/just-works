@@ -1,0 +1,70 @@
+{
+  "comp01.ctt": {
+    "url": "https://raw.githubusercontent.com/walacesrocha/Timetabling/master/instancias/comp01.ctt",
+    "sha256": "4b50e0777c3f09d60e4265d72857ce82cfa2a4de4faff344ebdfe66d783ef0ba"
+  },
+  "comp11.ctt": {
+    "url": "https://raw.githubusercontent.com/walacesrocha/Timetabling/master/instancias/comp11.ctt",
+    "sha256": "ff1f4d56a494f59e6733770558bf0fd2ea4cf4de8df6c780c0a637fa333455d2"
+  },
+  "enigma.mps.gz": {
+    "url": "https://miplib2010.zib.de/miplib3/miplib3/enigma.mps.gz",
+    "sha256": "eeae727af2ec40bf6cf330f254b91186c852fb63f0e13ffca1f232f69a10aa1c"
+  },
+  "gap1.txt": {
+    "url": "https://people.brunel.ac.uk/~mastjjb/jeb/orlib/files/gap1.txt",
+    "sha256": "3395ba9f775d5a608ad107e946021a89688bc0d62b5a5c07585744ea98b1d706"
+  },
+  "gap4.txt": {
+    "url": "https://people.brunel.ac.uk/~mastjjb/jeb/orlib/files/gap4.txt",
+    "sha256": "5dd459ffba5bd9230ca4564eed60a15e969b40425980fcd86d1179fe57a6c0a4"
+  },
+  "lseu.mps.gz": {
+    "url": "https://miplib2010.zib.de/miplib3/miplib3/lseu.mps.gz",
+    "sha256": "230eab07c9e1c7b6f4e827b0343b8aca3d3d1ad39da445b18562e22737a1e1b8"
+  },
+  "mknap1.txt": {
+    "url": "https://people.brunel.ac.uk/~mastjjb/jeb/orlib/files/mknap1.txt",
+    "sha256": "727c5f90b6acafa0896ce4b5b5559e2995303b735ee083a07e9b724738fac283"
+  },
+  "mod008.mps.gz": {
+    "url": "https://miplib2010.zib.de/miplib3/miplib3/mod008.mps.gz",
+    "sha256": "b2b19ab9cb0917dd81608e2ebda83521f71544c3c43c17b8827a30432e684ba7"
+  },
+  "p0033.mps.gz": {
+    "url": "https://miplib2010.zib.de/miplib3/miplib3/p0033.mps.gz",
+    "sha256": "d606d733c9c7165d4e6ed621b20870e2b0dbce3c3dfd42f0f8e5b35d418f6a5e"
+  },
+  "p0201.mps.gz": {
+    "url": "https://miplib2010.zib.de/miplib3/miplib3/p0201.mps.gz",
+    "sha256": "3df3dac32b6e096db1a7b136eca8bf8c4bc901203b5f4959f4c9e0ccc0c20204"
+  },
+  "p0282.mps.gz": {
+    "url": "https://miplib2010.zib.de/miplib3/miplib3/p0282.mps.gz",
+    "sha256": "f2784a9fa3c0436ac20c93e09dbc3d64cd350b09acb7ab3a205e20f072b0cd92"
+  },
+  "p0548.mps.gz": {
+    "url": "https://miplib2010.zib.de/miplib3/miplib3/p0548.mps.gz",
+    "sha256": "4ddd28f1f29f582d642a43a695a06a8692ae3efc7fa24abb0eb39fbb27f974f6"
+  },
+  "scp41.txt": {
+    "url": "https://people.brunel.ac.uk/~mastjjb/jeb/orlib/files/scp41.txt",
+    "sha256": "85788fe18b2af8034fea25619a8ce0e8db1c870935854f73d9be4bb721ae445e"
+  },
+  "scp42.txt": {
+    "url": "https://people.brunel.ac.uk/~mastjjb/jeb/orlib/files/scp42.txt",
+    "sha256": "08094a5dda03cdc4975e5750978131f45462645ff1f44abd0816c05cf706edd7"
+  },
+  "scp43.txt": {
+    "url": "https://people.brunel.ac.uk/~mastjjb/jeb/orlib/files/scp43.txt",
+    "sha256": "19e94d9825584b00fb795af2bd3cd17d1e21966ad75c563c8b936da8b83c4105"
+  },
+  "stein27.mps.gz": {
+    "url": "https://miplib2010.zib.de/miplib3/miplib3/stein27.mps.gz",
+    "sha256": "559caf031adb6e3536d47b39325c82e52dc60507487e73ff046e6a43268c4abb"
+  },
+  "stein45.mps.gz": {
+    "url": "https://miplib2010.zib.de/miplib3/miplib3/stein45.mps.gz",
+    "sha256": "a94080bbd95388abdbf89eeb8454e9f8d6dd674ae45795bcb0897c59c466321c"
+  }
+}

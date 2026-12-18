@@ -1,0 +1,23 @@
+# Notes for Claude
+
+Start with [README.md](README.md); the tool contract is [docs/adding-a-tool.md](docs/adding-a-tool.md) and what is
+coming is [ROADMAP.md](ROADMAP.md).
+
+- `just hooks` once per clone. The privacy hook refuses secrets, personal data, home-folder paths, private names and
+  meta-documents (handoffs, session notes); never bypass it with `--no-verify`.
+- `just ci` before you push or merge: it runs `just <tool> check` for every tool the change reaches and `just check-cli`
+  when it touches `cli/` or `shared/`.
+- Library tools only: a library crate, a thin CLI and a thin WASM binding. Apps live in their own repositories.
+- Rust and WebAssembly first. A tool that needs a server is not done: find the client-side way.
+- Keep it simple: one way to do each thing, no compatibility paths, delete what a change replaces.
+- Best hardware by default ([docs/devices.md](docs/devices.md)): every CLI and WASM build runs its heavy work on the
+  GPU (wgpu: Metal, Vulkan, DirectX 12; the browser's WebGPU) when there is a real one and the job gains from it, else
+  on every CPU core, and reports which ran. `--device auto|cpu|gpu` (default `auto`) through `jw-device`, nothing else.
+- No heavy dependencies: no CUDA, ROCm or vendor SDK, nothing a user installs besides the tool. wgpu and Rust.
+- Accelerated paths are tested against the CPU path with a measured tolerance, never for bit-exact equality.
+- Profile before optimising, and put before-and-after numbers (machine, inputs, times, load) in the pull request.
+- Never fix a flaky test by retrying, loosening or backing out: find why it flakes and redesign so it can't.
+- GitHub Actions is off for now (both workflows disabled; the files stay in `.github/workflows/`). Merge to `main`
+  only after `just ci` passes locally on the exact commit you merge, with `main` merged in; never `gh pr merge --auto`.
+- New tools arrive through a pull request that adds `tools/<tool>/` and its line in the root justfile and README
+  table, never as a new repository.

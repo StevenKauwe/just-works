@@ -1,0 +1,7 @@
+/target
+/_site
+dist/
+node_modules/
+models/
+.DS_Store
+__pycache__/

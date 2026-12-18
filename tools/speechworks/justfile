@@ -1,0 +1,52 @@
+# speechworks: local dictation in Rust, natively and in the browser. Recipes run in tools/speechworks.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+crates := "-p speechworks -p speechworks-cli -p speechworks-inference -p speechworks-gpu -p speechworks-tts -p speechworks-vad -p speechworks-wasm"
+
+default:
+    @just --list speechworks
+
+# Tests that need the pinned models, the JFK sample or a GPU are #[ignore]d; docs/validation.md runs them.
+# What CI runs: fmt, clippy (native and wasm32), the Rust tests and the Node tests of the web/ bridge.
+check:
+    cargo fmt {{crates}} --check
+    cargo clippy {{crates}} --all-targets --locked -- -D warnings
+    cargo clippy -p speechworks-wasm -p speechworks-gpu -p speechworks-tts --target wasm32-unknown-unknown --locked -- -D warnings
+    cargo test {{crates}} --locked
+    npm ci --no-audit --no-fund
+    node --test tests/*.test.mjs
+
+# The command line, e.g. `just speechworks cli models install` or `just speechworks cli transcribe talk.wav --json`.
+cli *args:
+    cargo run -q --release --locked -p speechworks-cli -- {{args}}
+
+# Every model in models.lock.json is downloaded into the just-works store once and checked by size and SHA-256.
+# The playground in dist/: demo/, the serial WASM runtime, the pinned models and the public-domain JFK sample.
+web:
+    rm -rf dist
+    node scripts/build-demo.mjs --dest dist --model-dir models
+
+# Serve dist/ on http://127.0.0.1:8080.
+serve:
+    python3 -m http.server 8080 --bind 127.0.0.1 --directory dist
+
+# The playground in a real browser against real models: sample, microphone stop/cancel, errors, phone layout.
+test-demo: web
+    npm ci --no-audit --no-fund
+    npx playwright install chromium
+    node tests/demo-browser.mjs --root dist
+
+# The plain and guarded relaxed-SIMD kernels' numbers and bounds, in Node and a real browser.
+test-kernels:
+    npm ci --no-audit --no-fund
+    npx playwright install chromium
+    node tests/wasm-kernels.mjs --browser
+    node tests/wasm-kernels.mjs --relaxed --browser
+
+# Verified models, audio and reference transcripts in DIR (an absolute path) for the ignored streaming tests (docs/moonshine-streaming.md).
+fixtures dir:
+    node scripts/prepare-streaming-fixtures.mjs {{dir}}
+
+# The threaded package for cross-origin-isolated pages (CI's threads job).
+threads:
+    scripts/build-web-threaded.sh

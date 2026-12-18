@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuse staged secrets, personal data, private paths and names, and meta-documents (scripts/privacy-check.py).
+exec scripts/privacy-check.py --staged

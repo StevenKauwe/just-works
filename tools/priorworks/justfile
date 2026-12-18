@@ -1,0 +1,104 @@
+# priorworks: TabICL v2 in safe Rust, natively and in the browser. Recipes run in tools/priorworks.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+crates := "-p priorworks -p priorworks-cli -p priorworks-wasm"
+target := env("CARGO_TARGET_DIR", "../../target")
+# Tests do not need the shipped program's link-time optimisation; without it each test binary links in seconds.
+fast := "CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
+
+default:
+    @just --list priorworks
+
+# What CI runs: formatting, lints, the tests (with and without the graphics-card code), the docs, and the engine
+# and the page under Node. Builds the page first: the Node tests use it and the weights.
+check: web
+    cargo fmt {{crates}} --check
+    cargo clippy {{crates}} --all-targets --locked -- -D warnings
+    cargo clippy -p priorworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+    {{fast}} cargo test -p priorworks -p priorworks-cli --release --locked
+    RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
+    for b in simd relaxed scalar; do node scripts/test-wasm.cjs $b; done
+    for b in simd relaxed scalar fallback; do node scripts/test-wasm-loader.mjs $b; done
+    {{fast}} cargo build -p priorworks-cli --release --locked
+    node scripts/test-site.mjs
+
+# The command line, e.g. `just priorworks cli predict @model new.csv --json`.
+cli *args:
+    {{fast}} cargo run -q --release --locked -p priorworks-cli -- {{args}}
+
+# The engine for the browser (pkg/web-*) and for Node (pkg/node-*), three builds of the same code, because a
+# browser refuses a whole engine file if it holds one instruction it does not know (site/worker.js asks which
+# it accepts and loads only that file):
+#   relaxed   SIMD plus relaxed SIMD (fused multiply-add): Chrome and Edge among others. About 15% quicker to fit.
+#   simd      plain 128-bit SIMD: every current browser, including Safari (all browsers on iPhone and iPad).
+#   scalar    no SIMD at all: browsers from before 2021-2023. About 3 times slower.
+# Each build has its own wasm-bindgen glue (generated imports can differ) and its own target folder.
+wasm:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    build() { # name, target folder, rustflags, extra cargo arguments
+      RUSTFLAGS="$3" cargo build --locked --release -p priorworks-wasm --target wasm32-unknown-unknown --target-dir "$2" $4
+      w="$2/wasm32-unknown-unknown/release/priorworks_wasm.wasm"
+      rm -rf "pkg/web-$1" "pkg/node-$1"
+      # (function names are left out of the browser build: 0.5 MB that only a debugger uses)
+      wasm-bindgen --target web --remove-name-section --out-dir "pkg/web-$1" "$w"
+      wasm-bindgen --target nodejs --out-dir "pkg/node-$1" "$w"
+    }
+    build simd "{{target}}" "-C target-feature=+simd128" ""
+    build relaxed "{{target}}/wasm-relaxed" "-C target-feature=+simd128,+relaxed-simd" "--features relaxed-simd"
+    build scalar "{{target}}/wasm-scalar" "" ""
+
+# The web page's 16-bit weights in models/: the published TabICL v2 checkpoints from Hugging Face, converted and
+# cut into parts of at most 14 MB by our own command line, then checked against weights.sha256.
+weights:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    pinned() {
+      grep -v '^#' weights.sha256 | while read -r sha size file; do
+        [ -f "models/$file" ] && [ "$(wc -c < "models/$file" | tr -d ' ')" = "$size" ] \
+          && [ "$(shasum -a 256 "models/$file" | cut -d' ' -f1)" = "$sha" ] || { echo "models/$file"; return 1; }
+      done
+    }
+    if pinned > /dev/null; then echo "models/: every weight file matches weights.sha256"; exit 0; fi
+    cargo build --locked --release -p priorworks-cli
+    mkdir -p models
+    for kind in classifier regressor; do
+      ckpt="models/tabicl-$kind-v2-20260212.ckpt"
+      curl -fL --retry 4 -o "$ckpt" "https://huggingface.co/jingang/TabICL/resolve/main/tabicl-$kind-v2-20260212.ckpt"
+      rm -f "models/$kind-v2-half".*
+      "{{target}}/release/priorworks" convert "$ckpt" --half --out "models/$kind-v2-half.tirs" --no-store
+      "{{target}}/release/priorworks" split "models/$kind-v2-half.tirs" "models/$kind-v2-half"
+      rm "$ckpt" "models/$kind-v2-half.tirs"
+    done
+    bad=$(pinned) || { echo "$bad does not match weights.sha256: have the published checkpoints changed?" >&2; exit 1; }
+
+# The page in dist/: site/ with the engine and the weights beside it. Serve dist/ from any static host.
+web: wasm weights
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rm -rf dist
+    mkdir -p dist/pkg dist/weights
+    cp site/page.html site/app.js site/worker.js dist/
+    # page.html is the page without <html>/<head>/<body> (hosts such as Claude artifacts add their own)
+    { cat <<'HEAD'
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <title>BrowserTabICL</title>
+    <link rel="icon" href="data:,">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    </head>
+    <body>
+    HEAD
+      cat site/page.html
+      printf '</body>\n</html>\n'
+    } > dist/index.html
+    # three matched glue/engine pairs; a visitor downloads only the one site/worker.js picks
+    cp pkg/web-simd/priorworks_wasm.js pkg/web-simd/priorworks_wasm_bg.wasm dist/pkg/
+    for b in relaxed scalar; do
+      cp "pkg/web-$b/priorworks_wasm.js" "dist/pkg/priorworks_wasm_$b.js"
+      cp "pkg/web-$b/priorworks_wasm_bg.wasm" "dist/pkg/priorworks_wasm_$b.wasm"
+    done
+    cp models/*-v2-half.json models/*-v2-half.*.bin licenses/LICENSE-TabICL.txt dist/weights/
+    du -ah dist | sort -k2

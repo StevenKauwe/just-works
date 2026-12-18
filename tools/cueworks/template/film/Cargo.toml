@@ -1,0 +1,15 @@
+[package]
+name = "film-__SLUG__"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# A film is its own small workspace, built against just-works' cueworks crate.
+[workspace]
+
+[dependencies]
+cueworks = { path = "__CUEWORKS__" }
+
+# The oil painter is slow unoptimised: even debug builds of the film optimise it.
+[profile.dev.package.brushworks]
+opt-level = 3

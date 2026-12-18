@@ -1,0 +1,26 @@
+[package]
+name = "inversedesignworks-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "The inversedesignworks decision engine on the command line"
+publish = false
+
+[[bin]]
+name = "inversedesignworks"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+inversedesignworks = { path = "../inversedesignworks" }
+jw-device = { path = "../../../../shared/jw-device", features = ["cli"] }
+jw-store = { path = "../../../../shared/jw-store" }
+priorworks = { path = "../../../priorworks/crates/priorworks" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[lints]
+workspace = true

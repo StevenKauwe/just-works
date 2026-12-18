@@ -1,0 +1,31 @@
+[package]
+name = "brushworks-wasm"
+description = "BrushWorks in a browser: flat shapes and strokes, a painting program or a photo painted in oil, to RGBA (on the GPU through WebGPU where the browser has one, else on the CPU)."
+version = "0.6.2"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+brushworks = { path = "../brushworks" }
+brushworks-paint = { path = "../brushworks-paint" }
+brushworks-kit = { path = "../brushworks-kit" }
+brushworks-program = { path = "../brushworks-program" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+image = { version = "0.25", default-features = false }
+js-sys = "0.3"
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = "0.4"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+pollster = "0.4"
+
+[lints]
+workspace = true

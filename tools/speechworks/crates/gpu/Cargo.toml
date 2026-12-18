@@ -1,0 +1,22 @@
+[package]
+name = "speechworks-gpu"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "SpeechWorks' GPU runtime: one wgpu device (from jw-device), buffers, and the portable and cooperative-matrix WGSL kernels the speech models run on"
+
+[dependencies]
+bytemuck = "1.25"
+half = "2.7"
+jw-device = { path = "../../../../shared/jw-device" }
+thiserror = "2"
+futures-channel = "0.3"
+
+# Omit unsafe_code = "forbid" for one unsafe call to wgpu::ExperimentalFeatures::enabled()
+# to enable experimental features for the cooperative-matrix GEMM.
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"

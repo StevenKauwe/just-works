@@ -1,0 +1,335 @@
+{
+  "format": "handling-profile/1",
+  "painter": "Johannes Vermeer (1632-1675)",
+  "lesson": "vermeer.md",
+  "view_deg": 16,
+  "view_note": "No source gives the distance at which Vermeer meant his pictures to be seen. They are small cabinet pictures (The Milkmaid is 45.5 x 41 cm) made for a few collectors (Liedtke: 'the intended viewer of this painting (and those by Dou) was not a servant but a man of society and a connoisseur'). This profile assumes about 1.45 m from a picture 41 cm wide: a view about 16 degrees wide, at which the bread's pointille dots (0.5-1.2 mm) are 1-3 arcminutes and read as glitter rather than as separate dots. Judge there (impression compare --view-deg 16); then look close (about 40 degrees, 55 cm, where a collector would hold his face), where the dots, the white contour line and the wall's specks must be there as marks.",
+  "periods": {
+    "1654-1656 history pictures": "Christ in the House of Martha and Mary, Diana: large canvases, a double ground with a red earth upper layer left showing through very thin brown glazes in the background and shadowed flesh; drapery highlights in impasto with square-tipped brushes about 1 cm wide; much wet-in-wet; smalt and indigo rather than ultramarine",
+    "1657-1660 illusionistic interiors": "The Milkmaid, The Girl with the Wineglass: a pale ground; the picture first laid in with a black sketch and a dead-colouring in light and dark tones; opaque body colour over it, ultramarine mixed with lead white and glazed with ultramarine; impasto in the lights; the pointille dots at their most profuse (the bread and basket); wet-in-wet in cap, bodice and glazing bars",
+    "1662-1675 mature interiors": "Woman Holding a Balance to A Lady Seated at the Virginal: warm grey or buff grounds, often double; few, thin final layers over brown, red-brown or grey-green underlayers; cool half-tones from a thin light scumble over a dark underlayer; green earth laid over pink for the flesh shadows; soft edges that overlap a little or leave a gap where the layer below shows; dots of thick paint for the highlights"
+  },
+  "grounds": {
+    "red earth over chalk": {
+      "color": "#ac5c3a",
+      "periods": [
+        "1654-1656 history pictures"
+      ],
+      "note": "Christ in the House of Martha and Mary: 'a layer of white chalk bound with a protein medium followed by a red earth layer' (Costaras, in Wheelock 1995). Its colour is not reported: this is red ochre 3, lead white 1, chalk 1 resolved by the engine, an assumption"
+    },
+    "pale brown-grey": {
+      "color": "#bfaf92",
+      "periods": [
+        "1657-1660 illusionistic interiors"
+      ],
+      "note": "The Milkmaid: 'The ground is a pale brown/gray, containing chalk, lead white, and umber' (Costaras, in Wheelock 1995, p. 108). The colour is chalk 6, lead white 2, raw umber 0.5 resolved by the engine; the ground is not visible in the photograph, so this is an assumption. The Girl with the Wineglass has instead a white ground 'followed by a reddish brown layer', left uncovered along outlines"
+    },
+    "warm grey": {
+      "color": "#a0927d",
+      "periods": [
+        "1662-1675 mature interiors"
+      ],
+      "note": "Girl with a Pearl Earring: a 'warm grey ground' of 'chalk, lead white, earth pigments and fine carbon black' (van Loon et al. 2019); Woman Holding a Balance 'a warm buff color'; A Lady Seated at the Virginal 'a warm, gray buff over a pale gray layer' (Costaras, in Wheelock 1995). Colour: chalk 4, lead white 2, red ochre 0.3, raw umber 0.2, charcoal black 0.12 resolved by the engine, an assumption"
+    }
+  },
+  "canvas": {
+    "weave": 0.02,
+    "varnish": 1.1,
+    "body_by_period": {
+      "1654-1656 history pictures": 0.5,
+      "1657-1660 illusionistic interiors": 0.3,
+      "1662-1675 mature interiors": 0.35
+    },
+    "body_note": "Fine plain-weave linen, 14 x 14.5 threads per cm in The Milkmaid; the paint covers the weave except where thin. The Milkmaid's relief is in its lights (the cap, the forehead, the bread, the dots) against a smooth wall; the later pictures are smoother still ('few individual brushstrokes discernible', The Love Letter). Tested on The Milkmaid (s1): at body 0.45 the lit wall printed ridges; 0.3 reads as plaster and the lights still stand up. The handling score falls a little (the photographed wall's craquelure reads as texture): judge by eye."
+  },
+  "pigments": {
+    "lead white": "#f2eee3",
+    "chalk": "#ebe8de",
+    "lead-tin yellow": "#eed771",
+    "yellow ochre": "#c8963e",
+    "red ochre": "#9a4a2c",
+    "raw umber": "#5e4b32",
+    "charcoal black": "#25272a",
+    "bone black": "#161515",
+    "lamp black (masstone)": "#0a0a0b",
+    "natural ultramarine": "#1b4a8c",
+    "natural ultramarine (masstone)": "#152a5c",
+    "madder lake": "#a8243e",
+    "vermilion": "#d6402b",
+    "green earth": "#7d8a63",
+    "yellow lake": "#c9a136",
+    "smalt": "#5d6fa6",
+    "indigo": "#2b3447"
+  },
+  "pigments_note": "Swatch colours are this profile's choices, set so that the mixtures in vermeer.md resolve near the reference; none is a measured Vermeer pigment. lead white, bone black, yellow ochre and vermilion are sargent.json's. natural ultramarine is set less violet than a pure pigment drawdown because the apron in the Rijksmuseum's photograph is less violet (a* 1-5) than ultramarine with white resolves; use the masstone for glazes and the deepest folds. charcoal black is set a little bluer and weaker than bone black: the dark corner, the skirt's underlayer and the floor of The Milkmaid are charcoal black in the sources. No source opened here reports bone black in The Milkmaid (it is in the shadow underlayer of Girl with a Pearl Earring); it is in that period's palette because the engine cannot mix darker than its darkest pigment and the photograph's deepest darks (tablecloth, apron folds) reach L* 2-9, below charcoal black's mixtures (L* about 16). Use it only in those darks. chalk is for grounds only. lamp black (masstone) is set for the very deepest darks the photograph shows (the tablecloth's darkest half L* 2-3, C* about 4): it renders at L* 2.8, and with natural ultramarine (masstone) 3:1 at L* 3.7, 1:1 at L* 5.0, C* under 2 (format-small C9 probe). Fine carbon black is documented in his grounds; no source opened here reports lamp black in The Milkmaid, and no measured oil drawdown opened here is this dark (Williamsburg ivory black is L* 18.9, see courbet.json): it is an assumption for the deepest note, as bone black is for the next darks.",
+  "palettes": {
+    "1654-1656 history pictures": [
+      "lead white",
+      "yellow ochre",
+      "red ochre",
+      "raw umber",
+      "bone black",
+      "lamp black (masstone)",
+      "charcoal black",
+      "vermilion",
+      "madder lake",
+      "smalt",
+      "indigo",
+      "lead-tin yellow"
+    ],
+    "1657-1660 illusionistic interiors": [
+      "lead white",
+      "lead-tin yellow",
+      "yellow ochre",
+      "red ochre",
+      "raw umber",
+      "charcoal black",
+      "bone black",
+      "lamp black (masstone)",
+      "natural ultramarine",
+      "natural ultramarine (masstone)",
+      "madder lake",
+      "vermilion"
+    ],
+    "1662-1675 mature interiors": [
+      "lead white",
+      "lead-tin yellow",
+      "yellow ochre",
+      "yellow lake",
+      "red ochre",
+      "raw umber",
+      "charcoal black",
+      "bone black",
+      "lamp black (masstone)",
+      "natural ultramarine",
+      "natural ultramarine (masstone)",
+      "madder lake",
+      "vermilion",
+      "green earth",
+      "indigo"
+    ]
+  },
+  "mixing": "Few pigments, most mixed with lead white, laid in few layers, each with one job. Mix each passage's dead colour (its light and dark tones, in black, umber and ochre with white) separately from its body colour. Write mixtures as {\"mix\": [[pigment, parts], ...]} named for what they paint ('wall light', 'apron dark'). The Milkmaid: the wall 'a mixture of umber, black, and lead white'; the apron 'natural ultramarine mixed with lead white and overglazed with ultramarine'; the bodice lead-tin yellow; the sleeves' lights lead-tin yellow with ultramarine, their darks ultramarine with white glazed with ultramarine; the red skirt 'madder lake and lead white over charcoal black'; the floor 'red ochre, charcoal black and lead white'; the dark corner 'umber and charcoal black and a little lead white' (ColourLex, after Kuehn 1968 and Costaras 1998). Greys and greens come from ultramarine with earths and yellows, not from a green pigment, until the mature pictures add green earth. Lead white in K-M mixing is weak against umber and ultramarine: the lit wall needs about 40 parts white to 1 of umber and black.",
+  "marks": {
+    "note": "share of canvas width, measured on the Rijksmuseum's full image of The Milkmaid (4649 px across 41 cm, 113 px to the cm): the pointille dots on the bread 0.5-1.2 mm; the white contour line along the shoulder 0.5-1 mm; nail heads, eyelids, the milk's stream 1-3 mm; apron folds and bodice planes 5-10 mm; the wall and the dead-colouring masses 2-4 cm (the profile's choice: the lit wall shows no strokes at all)",
+    "dot": [
+      0.0012,
+      0.003
+    ],
+    "accent": [
+      0.002,
+      0.007
+    ],
+    "fold": [
+      0.012,
+      0.025
+    ],
+    "mass": [
+      0.05,
+      0.1
+    ]
+  },
+  "brushes": {
+    "sketch": {
+      "tool": "round",
+      "load": 0.5,
+      "opacity": 1.0,
+      "wet": 0.0
+    },
+    "dead colour": {
+      "tool": "flat",
+      "load": 0.6,
+      "opacity": 1.0,
+      "pickup": 0.2,
+      "wet": 0.25
+    },
+    "dead colour thick": {
+      "tool": "flat",
+      "load": 1.4,
+      "opacity": 1.0,
+      "wet": 0.15
+    },
+    "wall": {
+      "tool": "round",
+      "load": 1.2,
+      "opacity": 1.0,
+      "pickup": 0.1,
+      "wet": 0.9
+    },
+    "body": {
+      "tool": "flat",
+      "load": 0.9,
+      "opacity": 1.0,
+      "pickup": 0.15,
+      "wet": 0.3
+    },
+    "wet blend": {
+      "tool": "filbert",
+      "load": 0.5,
+      "opacity": 1.0,
+      "pickup": 0.6,
+      "wet": 0.75
+    },
+    "glaze into wet": {
+      "tool": "flat",
+      "load": 0.45,
+      "opacity": 0.6,
+      "wet": 0.85
+    },
+    "veil": {
+      "tool": "flat",
+      "load": 0.35,
+      "opacity": 0.4,
+      "wet": 0.0
+    },
+    "scumble": {
+      "tool": "filbert",
+      "load": 0.4,
+      "opacity": 0.45,
+      "wet": 0.0
+    },
+    "impasto": {
+      "tool": "filbert",
+      "load": 2.2,
+      "opacity": 1.0,
+      "wet": 0.1
+    },
+    "pointille": {
+      "tool": "round",
+      "load": 1.8,
+      "opacity": 1.0,
+      "wet": 0.0
+    },
+    "accent": {
+      "tool": "round",
+      "load": 1.2,
+      "opacity": 1.0,
+      "wet": 0.15
+    }
+  },
+  "brush_notes": {
+    "sketch": "thin black lines and patches placing the figure and the shadows ('a hastily applied thick line of black paint ... beneath the milkmaid's left arm', Rijksmuseum 2022); charcoal black. Mostly covered later; keep it under the dark passages, out from under the lit wall",
+    "dead colour": "the underpainting 'in light and dark tones': broad, rapid strokes in black and umber for the shadows (the dark background, the black undermodelling of the apron's shadows) and in ochre or white for the lights; no detail. A dry pass follows it",
+    "dead colour thick": "the light underlayer under the lit flesh and the apron's bright edge: thick, so the lights stand up physically ('applying the light cream-coloured underlayer(s) more thickly beneath the light parts of her face', van Loon et al. 2019)",
+    "wall": "the whitewash: successive opaque layers of lead white with a little umber and black, laid wet into each other so no stroke shows; the lit far wall is smooth (L* spread under 2 in the photograph). Over the dead-colouring, the jug holder and fire basket were 'painted ... out by applying successive layers of lead white-rich paint'. Laid as a round at load 1.2, wet 0.9, with the canvas body 0.3, it reads as plaster at 1:1; a flat at body 0.45 prints bristle streaks (Milkmaid s1)",
+    "body": "the opaque middle layer of each passage (ultramarine and white, lead-tin yellow, flesh), modelled wet-in-wet; under its glaze it must be lighter than the finished colour",
+    "wet blend": "a soft brush drawing the slightly wet paint from light into shadow ('softly dragged the (slightly) wet paint from one area to another with a dry brush', van Loon et al. 2019): the mature flesh. Lay it after the body colour in the same pass",
+    "glaze into wet": "the engine's nearest to a transparent glaze: a thin stroke of the glaze colour (ultramarine masstone, madder lake) laid wet into the still-open body colour, so it mixes by Kubelka-Munk instead of veiling. His glazes went on dried paint; see 'Where the engine may fall short'",
+    "veil": "a dry pass at low opacity over set paint: a linear blend toward its colour. Use it only where the veil is darker than what it covers (an ultramarine glaze over ultramarine and white): over darks it lightens them. The apron's glaze: natural ultramarine (masstone) at opacity about 0.2, low load, over the set, modelled apron (black undermodelling, opaque lights at wet 0): measured best on The Milkmaid",
+    "scumble": "thin light paint over a dark underlayer, the dark showing through: the cool half-tones of the mature flesh, the iris, the pearl, the brown shadow of the neck. A dry pass. The engine's blend is neutral; mix a little ultramarine or black into the scumble for the cool cast he got from scattering",
+    "impasto": "the lights in thick paint, last: the cap's lit ridges, the forehead ('densely painted', Wheelock), the bread's lit faces, the drapery highlights of the early pictures",
+    "pointille": "the dots: single short touches on a path no longer than their width, in clusters (scatter with clump and size_bias), cream on the bread and basket, pale blue on the apron's fold ridges, a few white crumbs round the nail holes; some laid twice, a second dot overlapping the first. Last, on a dry pass",
+    "accent": "the nails and their cast shadows, the eyelids, the stream of milk, the white contour line along the figure's right side (thin, 0.5-1 mm)"
+  },
+  "passes": {
+    "1654-1656 history pictures": [
+      {
+        "name": "ground",
+        "job": "red earth over chalk; nothing laid"
+      },
+      {
+        "name": "lay-in",
+        "job": "the figures' masses and the darks, broad, leaving the red ground in the background and the shadowed flesh (dead colour)"
+      },
+      {
+        "name": "body",
+        "job": "drapery and flesh in loaded strokes about 1 cm wide with a square-tipped brush, wet-in-wet, edges splashy and broken (body, wet blend)"
+      },
+      {
+        "name": "glazes and lights",
+        "job": "very thin brown over the red ground in the background and shadowed flesh (veil, darker than the ground only); the drapery highlights in impasto (impasto)",
+        "dry": true
+      }
+    ],
+    "1657-1660 illusionistic interiors": [
+      {
+        "name": "ground",
+        "job": "pale brown-grey; nothing laid"
+      },
+      {
+        "name": "sketch",
+        "job": "the figure, the table and the shadows placed in black paint: lines and a few patches (sketch)"
+      },
+      {
+        "name": "dead-colouring",
+        "job": "the whole picture quickly in light and dark tones: the dark background and the shadowed corner in umber and black (leave the strip above the head and the lit wall light); black undermodelling in the apron's shadows; a light underlayer under the apron's bright edge and under the lit flesh (dead colour, dead colour thick; fill and broad strokes)"
+      },
+      {
+        "name": "wall",
+        "job": "on the dried dead-colouring: the whitewash in successive opaque layers, darker toward the window corner and brightest behind the figure's shadow side, no stroke showing (wall; fills wet into each other)",
+        "dry": true
+      },
+      {
+        "name": "body colour",
+        "job": "same session: each passage's opaque layer, lighter than it will stay wherever a glaze will cover it: the apron ultramarine and white, the bodice lead-tin yellow, the sleeves, the skirt's madder and white over the black, the tablecloth, the bread, the vessels; flesh in ochre for the shadows, white then pink for the lights; the cap and bodice details wet-in-wet (body, wet blend)"
+      },
+      {
+        "name": "glazes",
+        "job": "still in the open paint: ultramarine masstone into the apron's and sleeves' darker parts and folds, madder into the skirt, thin darks into the still life's shadows (glaze into wet); keep it off the lights"
+      },
+      {
+        "name": "lights and texture",
+        "job": "on the dried picture: impasto lights on the cap, forehead and bread; the white contour line along the figure's right side; the nails, nail holes and stains in the wall; the milk (impasto, accent)",
+        "dry": true
+      },
+      {
+        "name": "pointille",
+        "job": "last: the dot clusters on the bread and basket, pale blue dots on the apron's fold ridges, a few crumbs at the nail holes; some doubled (pointille; scatter with clump)"
+      }
+    ],
+    "1662-1675 mature interiors": [
+      {
+        "name": "ground",
+        "job": "warm grey; nothing laid"
+      },
+      {
+        "name": "underlayers",
+        "job": "light and shadow fixed at once in distinct areas: a thick cream layer under the lights, grey or brown under the cool midtones, reddish brown under the deep shadows; the background's dark underlayer in vigorous strokes, more careful near the figure; contours in fine dark lines (dead colour thick, dead colour, sketch)"
+      },
+      {
+        "name": "upper layers",
+        "job": "on the dried underlayers: thick in the lights, very thin in the half-tones and shadows so the layer below shows; light paint softly dragged into the shadow (body, wet blend); green earth over pink for the flesh shadows",
+        "dry": true
+      },
+      {
+        "name": "scumbles and veils",
+        "job": "on dried paint: thin light scumbles over dark for the cool half-tones, the iris, the pearl (scumble); darker veils where a blue or green glaze lies over lighter paint (veil)",
+        "dry": true
+      },
+      {
+        "name": "highlights",
+        "job": "last: dots of thick paint for the highlights, some doubled; the catchlights (pointille, accent)",
+        "dry": true
+      }
+    ]
+  },
+  "rules": [
+    "Fix the light first: the dead-colouring states light and shadow in light and dark tones over the whole picture before any colour or detail.",
+    "Each layer has one job: dead colour for value, body colour for opaque colour, glaze for depth and saturation, dots for glitter. Let each set (dry: true) before the next unless the profile lays it wet.",
+    "Keep the lights thick and the shadows thin: in the lights the top layer covers; in the half-tones and shadows it is thin enough for the layer below to count.",
+    "Lay the body colour lighter than the finished colour where a glaze will go over it, and keep the glaze off the lights.",
+    "No outlines: edges are lost by a slight overlap or by a narrow gap where the layer below shows; the one drawn line is the light contour along the figure's shadow side.",
+    "The lit wall shows no strokes: lay it in layers that melt into each other, then put its incidents (nails, holes, stains, specks) on top.",
+    "Set the figure's light side against the darker wall and her shadow side against the lightest wall.",
+    "Dots only where light glitters on a rough or raised surface (bread, wicker, fold ridges, nail holes), in clusters, never spread evenly.",
+    "Leave out what does not serve the figure: he painted out the jug holder, the fire basket and a wall hanging rather than finish them.",
+    "Lay every light at wet 0 or on a dry pass: a light laid wet into open darker paint dissolves (L* 71 at wet 0.25 into L* 33 lands at 55). Wet 0.3 holds only a dark laid into a middle tone.",
+    "The apron's glaze is a veil: black undermodelling, opaque blue-and-white lights at wet 0, dry, then one ultramarine masstone veil at opacity about 0.2. The sleeves' darks are olive-black, not a blue glaze.",
+    "Flesh: key shade, half-tone and light to his clusters; dry shadow base, half-tones at wet 0.5, lights inside them at wet 0.35, features at wet 0. Most of the face stays the shadow colour.",
+    "A soft turn takes three strokes: a half-tone laid open over the set dark, the light into it at wet about 0.35, then a narrow crest of the light at wet 0. No single stroke softens its own side on dried paint."
+  ],
+  "sources": [
+    "Rijksmuseum, press release 'Rijksmuseum reveals major discoveries on Vermeer's painting The Milkmaid' (8 September 2022): https://www.rijksmuseum.nl/en/press/press-releases/rijksmuseum-reveals-major-discoveries-on-vermeer-s-painting-the-milkmaid",
+    "Rijksmuseum, The Milkmaid, SK-A-2344 (object page; full image through the museum's IIIF service, https://iiif.micr.io/QkOGy/info.json): https://www.rijksmuseum.nl/en/collection/SK-A-2344",
+    "Wheelock (ed.), Johannes Vermeer (National Gallery of Art, Washington / Mauritshuis, 1995): technical descriptions compiled by Nicola Costaras (The Milkmaid, cat. 5, p. 108; also cats. 2, 6, 10, 11, 14, 15, 18, 21, 22); Wheelock, 'Vermeer of Delft: His Life and His Artistry', pp. 23-27; Wadum, 'Vermeer in Perspective': https://www.nga.gov/content/dam/ngaweb/research/publications/pdfs/johannes-vermeer.pdf",
+    "Liedtke, The Milkmaid by Johannes Vermeer (Metropolitan Museum of Art, 2009), pp. 5-8, 20-21 (scanned PDF, read by OCR): https://cdn.sanity.io/files/cctd4ker/production/d789aab3b5f580d925252eb462b7d5754356532b.pdf",
+    "Liedtke, 'Johannes Vermeer (1632-1675) and The Milkmaid', Heilbrunn Timeline of Art History (Met, 2009; read through the Internet Archive's copy): http://www.metmuseum.org/toah/hd/milk/hd_milk.htm",
+    "van Loon, Vandivere, Delaney, Dooley et al., 'Beauty is skin deep: the skin tones of Vermeer's Girl with a Pearl Earring', Heritage Science 7, 102 (2019): https://www.nature.com/articles/s40494-019-0344-0",
+    "Vandivere, Wadum and Leonhardt, 'The Girl in the Spotlight: Vermeer at work, his materials and techniques in Girl with a Pearl Earring', Heritage Science 8, 20 (2020): https://www.nature.com/articles/s40494-020-0359-6",
+    "Howard, 'Vermeer's palette' (National Gallery, London, 2013): https://www.nationalgallery.org.uk/research/about-research/the-meaning-of-making/vermeer-and-technique/vermeer-s-palette",
+    "ColourLex, 'Vermeer, The Milkmaid' (pigments by area, after Kuehn 1968 and Costaras 1998; a secondary summary): https://colourlex.com/project/vermeer-the-milkmaid/",
+    "Bracke, 'Vermeer Through the Scanner' (The Low Countries, 2023), quoting Frederik Vanmeert (University of Antwerp) on the MA-XRPD scans: https://www.the-low-countries.com/article/vermeer-through-the-scanner-the-serene-painter-constantly-modified-his-work/",
+    "Icon Paintings Group, event review 'Johannes Vermeer Up Close' (talks by Gabrieli, van Loon, Krekeler, Verslype of the Rijksmuseum team): https://www.icon.org.uk/resource/event-review-paintings-group-johannes-vermeer-up-close.html",
+    "Janson, Essential Vermeer, 'Missing Pieces' (summarising Krekeler, Gabrieli, van Loon and Verslype, 'Composition in the Making', in Roelofs and Weber (eds.), Vermeer, Rijksmuseum 2023, pp. 62-69; a secondary summary): https://www.essentialvermeer.com/details/details_milkmaid.html"
+  ]
+}

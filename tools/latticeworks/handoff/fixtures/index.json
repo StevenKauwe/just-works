@@ -1,0 +1,464 @@
+[
+ {
+  "name": "locked_closure",
+  "review_instructors": false,
+  "status": "INFEASIBLE",
+  "incumbent": null,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "locked_closure",
+  "review_instructors": true,
+  "status": "INFEASIBLE",
+  "incumbent": null,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "disjoint_dates",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "disjoint_dates",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "exact_boundary",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "exact_boundary",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "must_fit_every_occurrence",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 0,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "must_fit_every_occurrence",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 0,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "authorized_pool_only",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 1,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "authorized_pool_only",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 1,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "overlap_fixed_instructor",
+  "review_instructors": false,
+  "status": "INFEASIBLE",
+  "incumbent": null,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "overlap_fixed_instructor",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 1,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "unknown_never_booked",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 0,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "unknown_never_booked",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 0,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "holiday_removed_not_copied",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 1,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "holiday_removed_not_copied",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 1,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "cross_list_combined_once",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 1,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "cross_list_combined_once",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 1,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_0",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 1,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_0",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 1,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_1",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 3,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_1",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 3,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_2",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 3,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_2",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 3,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_3",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_3",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_4",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_4",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_5",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_5",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_6",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 3,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_6",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 3,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_7",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_7",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_8",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_8",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_9",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 3,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_9",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 3,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_10",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 4,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_10",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 4,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_11",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_11",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_12",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_12",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_13",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 3,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_13",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 3,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_14",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 1,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_14",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 1,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_15",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_15",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_16",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_16",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_17",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "seed145_17",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "campus",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 632,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "campus",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 632,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "preferred_tiebreak",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed_then_preferred_venues"
+ },
+ {
+  "name": "preferred_tiebreak",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed_then_preferred_venues"
+ },
+ {
+  "name": "provisional_room_last",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "confirmed_meetings_then_total_meetings"
+ },
+ {
+  "name": "provisional_room_last",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "confirmed_meetings_then_total_meetings"
+ },
+ {
+  "name": "provisional_section",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 1,
+  "objective": "confirmed_meetings_then_total_meetings"
+ },
+ {
+  "name": "provisional_section",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 1,
+  "objective": "confirmed_meetings_then_total_meetings"
+ },
+ {
+  "name": "shared_meeting",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "shared_meeting",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 2,
+  "objective": "maximize_room_required_groups_placed"
+ },
+ {
+  "name": "campus_preferred",
+  "review_instructors": false,
+  "status": "OPTIMAL",
+  "incumbent": 632,
+  "objective": "maximize_room_required_groups_placed_then_preferred_venues"
+ },
+ {
+  "name": "campus_preferred",
+  "review_instructors": true,
+  "status": "OPTIMAL",
+  "incumbent": 632,
+  "objective": "maximize_room_required_groups_placed_then_preferred_venues"
+ }
+]

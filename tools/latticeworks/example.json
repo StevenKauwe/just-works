@@ -1,0 +1,8 @@
+{
+  "vars": [{"lo": 0, "hi": 1}, {"lo": 0, "hi": 1}, {"lo": 0, "hi": 1}],
+  "constraints": [
+    {"name": "pick", "kind": {"exactly_one": [0, 1]}},
+    {"name": "limit", "kind": {"at_most_one": [1, 2]}}
+  ],
+  "minimize": [[[0, -1], [1, -1], [2, -1]], [[1, -10]]]
+}

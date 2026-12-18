@@ -1,0 +1,31 @@
+# cueworks: songs in, music videos out. Recipes run in tools/cueworks.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+crates := "-p cueworks-timing -p cueworks -p cueworks-cli -p cueworks-wasm"
+target := env("CARGO_TARGET_DIR", source_directory() / "../../target")
+
+default:
+    @just --list cueworks
+
+# What CI runs: fmt, clippy (native, and wasm32 for the libraries and the binding), the tests (they render small),
+# and the browser build under Node.
+check: wasm
+    cargo fmt {{crates}} --check
+    cargo clippy {{crates}} --all-targets --locked -- -D warnings
+    cargo clippy --locked --target wasm32-unknown-unknown -p cueworks-timing -p cueworks -p cueworks-wasm -- -D warnings
+    cargo test {{crates}} --locked --release
+    node --test tests/wasm.test.mjs
+
+# The cueworks command line, run where you are: `just cueworks cueworks analyze song.m4a --out timing.json`.
+[no-cd]
+cueworks *args:
+    cargo run --release --locked -q -p cueworks-cli -- {{args}}
+
+# The browser build into pkg/: cueworks_wasm.js (an ES module: `await init()`, then `analyze`, `align_lyrics`,
+# `render_frame`) and its engine, plain 128-bit SIMD, which every current browser runs (never relaxed SIMD: Safari
+# refuses it).
+wasm:
+    RUSTFLAGS="-C target-feature=+simd128" cargo build --release --locked --target wasm32-unknown-unknown -p cueworks-wasm --target-dir {{target}}/wasm-simd
+    rm -rf pkg
+    wasm-bindgen --target web --no-typescript --out-dir pkg {{target}}/wasm-simd/wasm32-unknown-unknown/release/cueworks_wasm.wasm
+    ls -l pkg

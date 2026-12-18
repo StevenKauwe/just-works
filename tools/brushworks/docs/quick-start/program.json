@@ -1,0 +1,54 @@
+{
+  "format": "brushworks-program/1",
+  "title": "Quick start: Stacks of Wheat, a small study",
+  "notes": [
+    "First read: two warm stacks at sunset against a cool band of hills; the eye goes to the big stack's sunlit cone.",
+    "Value plan: light sky (L* 75), middle field (L* 55), darker hills and stacks (L* 45-50). The stacks sit on the hills' value: warm against cool.",
+    "Colour families: pale green-pink sky; violet-blue hills; rose-orange stacks; pink-grey field with green.",
+    "Handling (Monet 1880s-1890s): thin lay-in, then woven touches close in value; stacks thick in their light."
+  ],
+  "canvas": {"width": 600, "height": 386, "ground": "cream", "weave": 0.03, "varnish": 1.05, "body": 0.8},
+  "palette": {
+    "cream": "#e6dbbf",
+    "lead white": "#f2eee3",
+    "cadmium yellow": "#f6c51e",
+    "vermilion": "#d6402b",
+    "deep madder": "#8c2236",
+    "cobalt blue": "#1f4fa8",
+    "viridian": "#1d6b5a",
+    "sky green": {"mix": [["lead white", 24], ["viridian", 0.6], ["cadmium yellow", 1.5], ["deep madder", 0.25]]},
+    "sky pink": {"mix": [["lead white", 24], ["vermilion", 1], ["cadmium yellow", 0.8], ["viridian", 0.25]]},
+    "hill violet": {"mix": [["lead white", 5], ["cobalt blue", 1], ["deep madder", 0.4], ["cadmium yellow", 0.4]]},
+    "hill green": {"mix": [["lead white", 5], ["viridian", 1], ["deep madder", 0.35], ["cadmium yellow", 0.3]]},
+    "field pink": {"mix": [["lead white", 10], ["deep madder", 1], ["viridian", 0.35], ["cadmium yellow", 0.4]]},
+    "field green": {"mix": [["lead white", 7], ["viridian", 0.8], ["cadmium yellow", 1.2], ["deep madder", 0.4]]},
+    "stack light": {"mix": [["lead white", 5], ["vermilion", 1], ["deep madder", 0.3], ["viridian", 0.2]]},
+    "stack shadow": {"mix": [["lead white", 4], ["deep madder", 1], ["vermilion", 0.6], ["viridian", 0.25]]}
+  },
+  "brushes": {
+    "lay-in flat": {"tool": "flat", "load": 0.6, "pickup": 0.2, "wet": 0.25},
+    "tache": {"tool": "filbert", "load": 1.25, "wet": 0.15, "alt_share": 0.3},
+    "crust touch": {"tool": "filbert", "load": 2.5, "alt_share": 0.45}
+  },
+  "regions": {
+    "sky": {"points": [[-10, -10], [610, -10], [610, 140], [-10, 130]], "feather": 4},
+    "hills": {"points": [[-10, 120], [150, 115], [380, 125], [610, 135], [610, 215], [-10, 215]], "feather": 6},
+    "field": {"points": [[-10, 205], [610, 205], [610, 396], [-10, 396]], "feather": 6},
+    "big stack": {"points": [[435, 115], [480, 150], [540, 220], [555, 280], [535, 305], [345, 305], [325, 250], [360, 190]], "smooth": true, "feather": 2},
+    "small stack": {"points": [[100, 180], [140, 205], [160, 255], [150, 280], [55, 280], [45, 240], [65, 205]], "smooth": true, "feather": 2}
+  },
+  "passes": [
+    {"name": "lay-in", "items": [
+      {"fill": {"seed": 101, "region": "sky", "brush": "lay-in flat", "width": 26, "spacing": 12, "angle": 175, "angle_jitter": 6, "colors": [["sky green", 1], ["sky pink", 1]], "edge": "lost"}},
+      {"fill": {"seed": 102, "region": "hills", "brush": "lay-in flat", "width": 22, "spacing": 10, "angle": 0, "angle_jitter": 10, "colors": [["hill violet", 2], ["hill green", 1]], "edge": "lost"}},
+      {"fill": {"seed": 103, "region": "field", "brush": "lay-in flat", "width": 26, "spacing": 12, "angle": 0, "angle_jitter": 8, "colors": [["field pink", 3], ["field green", 1]], "edge": "lost"}},
+      {"fill": {"seed": 104, "region": "big stack", "brush": "lay-in flat", "width": 20, "spacing": 9, "angle": 60, "color": "stack shadow"}},
+      {"fill": {"seed": 105, "region": "small stack", "brush": "lay-in flat", "width": 14, "spacing": 6, "angle": 60, "color": "stack shadow"}}
+    ]},
+    {"name": "touches", "dry": true, "items": [
+      {"scatter": {"seed": 201, "region": "field", "brush": "tache", "spacing": 9, "size": [5, 12], "size_bias": 1.6, "aspect": [1.5, 3], "angle": 0, "angle_jitter": 15, "density": 0.7, "colors": [["field pink", 3], ["field green", 2], ["hill violet", 1]], "clip": true}},
+      {"scatter": {"seed": 202, "region": "big stack", "brush": "crust touch", "spacing": 8, "size": [5, 10], "aspect": [1.5, 2.5], "field": {"radial": [435, 115]}, "angle_jitter": 12, "density": 0.8, "colors": [["stack light", 2], ["stack shadow", 1]], "clip": true}},
+      {"scatter": {"seed": 203, "region": "small stack", "brush": "crust touch", "spacing": 6, "size": [4, 8], "aspect": [1.5, 2.5], "field": {"radial": [100, 180]}, "angle_jitter": 12, "density": 0.8, "colors": [["stack light", 2], ["stack shadow", 1]], "clip": true}}
+    ]}
+  ]
+}

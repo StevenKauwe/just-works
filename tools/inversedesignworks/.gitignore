@@ -1,0 +1,3 @@
+# The worker built by `just inversedesignworks wasm`.
+/pkg/
+/pkg-threaded/

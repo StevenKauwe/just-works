@@ -1,0 +1,29 @@
+[package]
+name = "brushworks-web"
+description = "BrushWorks' demo page: lay down flat shapes, then paint them in oil through brushworks-wasm (in a Web Worker, on the GPU through WebGPU where the browser offers it, else on the CPU)."
+version = "0.6.2"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+brushworks-kit = { path = "../brushworks-kit" }
+brushworks-program = { path = "../brushworks-program" }
+brushworks-wasm = { path = "../brushworks-wasm" }
+wasm-bindgen = { workspace = true }
+js-sys = "0.3"
+
+[dependencies.web-sys]
+version = "0.3"
+features = [
+  "Window", "Document", "Element", "HtmlElement", "HtmlCanvasElement", "CanvasRenderingContext2d", "ImageData",
+  "Event", "EventTarget", "PointerEvent", "MouseEvent", "MessageEvent", "ErrorEvent", "Worker", "WorkerOptions",
+  "WorkerType", "DomTokenList", "DomRect", "Node", "NodeList", "CssStyleDeclaration", "Location",
+]
+
+[lints]
+workspace = true

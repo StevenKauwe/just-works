@@ -1,0 +1,391 @@
+//! Tools are the folders under tools/ with a tool.toml.
+
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Tool {
+    #[serde(default)]
+    pub name: String,
+    /// One line: what it does.
+    pub summary: String,
+    /// Other tools this one uses beyond its crates' dependencies (which Cargo.lock already shows), such as a
+    /// command line its tests run: any change to them checks this one too.
+    #[serde(default)]
+    pub needs: Vec<String>,
+    /// The folder (relative to the tool) that `just <tool> web` fills, published at /<tool>/.
+    #[serde(default)]
+    pub web: Option<String>,
+}
+
+pub fn load(root: &Path) -> Result<Vec<Tool>, String> {
+    let mut tools = Vec::new();
+    let dir = root.join("tools");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Ok(tools);
+    };
+    for entry in entries {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        let manifest = path.join("tool.toml");
+        if !manifest.is_file() {
+            continue;
+        }
+        let text = std::fs::read_to_string(&manifest).map_err(|e| e.to_string())?;
+        let mut tool: Tool =
+            toml::from_str(&text).map_err(|e| format!("{}: {e}", manifest.display()))?;
+        tool.name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        tools.push(tool);
+    }
+    tools.sort_by(|a, b| a.name.cmp(&b.name));
+    for t in &tools {
+        for n in &t.needs {
+            if !tools.iter().any(|o| &o.name == n) {
+                return Err(format!("tools/{}/tool.toml needs unknown tool {n}", t.name));
+            }
+        }
+    }
+    Ok(tools)
+}
+
+/// What a change touches: whether `just check-cli` must run (the jw CLI or a crate in shared/), and the tools whose
+/// `check` must run.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct Affected {
+    pub core: bool,
+    pub tools: Vec<String>,
+}
+
+impl Affected {
+    pub fn all(tools: &[Tool]) -> Affected {
+        Affected {
+            core: true,
+            tools: tools.iter().map(|t| t.name.clone()).collect(),
+        }
+    }
+}
+
+/// The workspace's crates: the folder each lives in (relative to the root) and, from Cargo.lock, the packages each
+/// package uses, by name (every version, target and feature together, so the graph errs towards checking more).
+#[derive(Debug, Default)]
+pub struct Crates {
+    pub dirs: BTreeMap<String, String>,
+    pub uses: BTreeMap<String, BTreeSet<String>>,
+}
+
+#[derive(Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub struct LockedPackage {
+    name: String,
+    version: String,
+    source: Option<String>,
+    checksum: Option<String>,
+    #[serde(default)]
+    dependencies: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Lock {
+    #[serde(default)]
+    package: BTreeSet<LockedPackage>,
+}
+
+/// The packages in a Cargo.lock.
+pub fn parse_lock(text: &str) -> Result<BTreeSet<LockedPackage>, String> {
+    toml::from_str::<Lock>(text)
+        .map(|l| l.package)
+        .map_err(|e| format!("Cargo.lock: {e}"))
+}
+
+impl Crates {
+    pub fn new(dirs: BTreeMap<String, String>, lock: &BTreeSet<LockedPackage>) -> Crates {
+        let mut uses: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for p in lock {
+            let used = uses.entry(p.name.clone()).or_default();
+            // A dependency is written "name", "name version" or "name version (source)".
+            used.extend(
+                p.dependencies
+                    .iter()
+                    .filter_map(|d| d.split(' ').next())
+                    .map(str::to_owned),
+            );
+        }
+        Crates { dirs, uses }
+    }
+}
+
+/// The names of the packages whose Cargo.lock entries differ between two locks (added, removed, or changed in
+/// version, source, checksum or dependencies).
+pub fn lock_changes(
+    base: &BTreeSet<LockedPackage>,
+    head: &BTreeSet<LockedPackage>,
+) -> BTreeSet<String> {
+    base.symmetric_difference(head)
+        .map(|p| p.name.clone())
+        .collect()
+}
+
+/// What a change touches. `changed` is the changed files (`None`: unknown, which checks everything) and
+/// `lock_changed` the packages whose Cargo.lock entries changed. A changed file inside a crate changes that crate,
+/// and a changed crate or locked package checks every workspace crate that uses it, directly or not, and so the
+/// tools (or the CLI and shared crates) those live in. Any other file in tools/<tool>/ checks that tool. Docs check
+/// nothing, the root justfile checks the CLI, and every other file (the root Cargo.toml, the toolchain, CI) checks
+/// everything.
+pub fn affected(
+    tools: &[Tool],
+    crates: &Crates,
+    changed: Option<&[String]>,
+    lock_changed: &BTreeSet<String>,
+) -> Affected {
+    let Some(changed) = changed else {
+        return Affected::all(tools);
+    };
+    let mut hit = BTreeSet::new();
+    let mut core = false;
+    let mut seeds: BTreeSet<String> = lock_changed.clone();
+    for path in changed {
+        let owner = crates
+            .dirs
+            .iter()
+            .filter(|(_, dir)| path.starts_with(&format!("{dir}/")))
+            .max_by_key(|(_, dir)| dir.len());
+        if let Some((name, _)) = owner {
+            seeds.insert(name.clone());
+        } else if let Some((tool, _)) = path.strip_prefix("tools/").and_then(|p| p.split_once('/'))
+        {
+            hit.insert(tool.to_owned());
+        } else if path == "Cargo.lock" {
+            // Read package by package: `lock_changed`.
+        } else if path == "justfile" {
+            // Every tool's recipes live in its own justfile; this one holds check-cli and the jw recipes.
+            core = true;
+        } else if is_doc(path) {
+        } else {
+            return Affected::all(tools);
+        }
+    }
+    // Every package that uses a changed one, directly or not.
+    let mut reached = seeds;
+    loop {
+        let before = reached.len();
+        for (name, used) in &crates.uses {
+            if !reached.contains(name) && used.iter().any(|u| reached.contains(u)) {
+                reached.insert(name.clone());
+            }
+        }
+        if reached.len() == before {
+            break;
+        }
+    }
+    for dir in reached.iter().filter_map(|name| crates.dirs.get(name)) {
+        match dir.strip_prefix("tools/").and_then(|p| p.split_once('/')) {
+            Some((tool, _)) => {
+                hit.insert(tool.to_owned());
+            }
+            None => core = true,
+        }
+    }
+    // Anything that needs a touched tool is touched too.
+    loop {
+        let before = hit.len();
+        for t in tools {
+            if t.needs.iter().any(|n| hit.contains(n)) {
+                hit.insert(t.name.clone());
+            }
+        }
+        if hit.len() == before {
+            break;
+        }
+    }
+    Affected {
+        core,
+        tools: tools
+            .iter()
+            .filter(|t| hit.contains(&t.name))
+            .map(|t| t.name.clone())
+            .collect(),
+    }
+}
+
+/// Docs, the README and the licences change nothing a tool builds.
+fn is_doc(path: &str) -> bool {
+    !path.contains('/') && (path.ends_with(".md") || path.starts_with("LICENSE"))
+        || path.starts_with("docs/")
+}
+
+pub fn escape(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tool(name: &str, needs: &[&str]) -> Tool {
+        Tool {
+            name: name.into(),
+            summary: String::new(),
+            needs: needs.iter().map(|s| s.to_string()).collect(),
+            web: None,
+        }
+    }
+
+    fn paths(p: &[&str]) -> Vec<String> {
+        p.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// a uses b uses shared, which jw uses too; c uses serde; d needs a (a command line its tests run).
+    fn workspace() -> ([Tool; 4], Crates) {
+        let tools = [
+            tool("a", &[]),
+            tool("b", &[]),
+            tool("c", &[]),
+            tool("d", &["a"]),
+        ];
+        let lock = parse_lock(LOCK).unwrap();
+        let dirs = [
+            ("jw", "cli"),
+            ("shared", "shared/shared"),
+            ("a", "tools/a/crates/a"),
+            ("a-cli", "tools/a/crates/a-cli"),
+            ("b", "tools/b/crates/b"),
+            ("c", "tools/c/crates/c"),
+            ("d", "tools/d/crates/d"),
+        ]
+        .into_iter()
+        .map(|(n, d)| (n.to_owned(), d.to_owned()))
+        .collect();
+        (tools, Crates::new(dirs, &lock))
+    }
+
+    const LOCK: &str = r#"
+version = 4
+
+[[package]]
+name = "jw"
+version = "0.1.0"
+dependencies = ["shared", "serde"]
+
+[[package]]
+name = "shared"
+version = "0.1.0"
+
+[[package]]
+name = "a"
+version = "0.1.0"
+dependencies = ["b"]
+
+[[package]]
+name = "a-cli"
+version = "0.1.0"
+dependencies = ["a"]
+
+[[package]]
+name = "b"
+version = "0.1.0"
+dependencies = ["shared"]
+
+[[package]]
+name = "c"
+version = "0.1.0"
+dependencies = ["serde 1.0.200 (registry+https://github.com/rust-lang/crates.io-index)"]
+
+[[package]]
+name = "d"
+version = "0.1.0"
+
+[[package]]
+name = "serde"
+version = "1.0.200"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa"
+"#;
+
+    fn check(files: &[&str], lock: &[&str]) -> (bool, Vec<String>) {
+        let (tools, crates) = workspace();
+        let lock = lock.iter().map(|s| s.to_string()).collect();
+        let a = affected(&tools, &crates, Some(&paths(files)), &lock);
+        (a.core, a.tools)
+    }
+
+    #[test]
+    fn a_change_in_a_crate_checks_every_crate_that_uses_it() {
+        assert_eq!(
+            check(&["tools/a/crates/a/src/lib.rs"], &[]),
+            (false, vec!["a".into(), "d".into()])
+        );
+        assert_eq!(
+            check(&["tools/b/crates/b/src/lib.rs"], &[]),
+            (false, vec!["a".into(), "b".into(), "d".into()])
+        );
+        assert_eq!(
+            check(&["shared/shared/src/lib.rs"], &[]),
+            (true, vec!["a".into(), "b".into(), "d".into()])
+        );
+        assert_eq!(check(&["cli/src/main.rs"], &[]), (true, vec![]));
+    }
+
+    #[test]
+    fn a_tool_file_outside_its_crates_checks_that_tool_and_what_needs_it() {
+        assert_eq!(check(&["tools/b/justfile"], &[]), (false, vec!["b".into()]));
+        assert_eq!(
+            check(&["tools/a/web/index.html"], &[]),
+            (false, vec!["a".into(), "d".into()])
+        );
+    }
+
+    #[test]
+    fn a_lock_change_checks_only_what_uses_the_changed_packages() {
+        assert_eq!(check(&["Cargo.lock"], &["serde"]), (true, vec!["c".into()]));
+        assert_eq!(check(&["Cargo.lock"], &[]), (false, vec![]));
+    }
+
+    #[test]
+    fn docs_check_nothing_and_other_shared_files_everything() {
+        assert_eq!(
+            check(&["README.md", "docs/x.md", "LICENSE-MIT"], &[]),
+            (false, vec![])
+        );
+        let all = (true, vec!["a".into(), "b".into(), "c".into(), "d".into()]);
+        assert_eq!(check(&["justfile"], &[]), (true, vec![]));
+        for f in [
+            "Cargo.toml",
+            "rust-toolchain.toml",
+            ".github/workflows/ci.yml",
+        ] {
+            assert_eq!(check(&[f], &[]), all, "{f}");
+        }
+        let (tools, crates) = workspace();
+        assert_eq!(
+            affected(&tools, &crates, None, &BTreeSet::new()),
+            Affected::all(&tools)
+        );
+    }
+
+    #[test]
+    fn lock_changes_names_added_removed_and_changed_packages() {
+        let base = parse_lock(LOCK).unwrap();
+        let head = parse_lock(
+            &LOCK
+                .replace("checksum = \"aa\"", "checksum = \"bb\"")
+                .replace("name = \"d\"", "name = \"e\""),
+        )
+        .unwrap();
+        assert_eq!(
+            lock_changes(&base, &head),
+            ["d", "e", "serde"].map(String::from).into()
+        );
+        assert!(lock_changes(&base, &base).is_empty());
+    }
+
+    #[test]
+    fn manifests_reject_unknown_fields() {
+        assert!(toml::from_str::<Tool>("summary = \"x\"\nwebb = \"dist\"").is_err());
+    }
+}

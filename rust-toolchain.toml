@@ -1,0 +1,7 @@
+# Every tool builds with this Rust, CI included. Moving on is one deliberate PR: change `channel` to the newest stable
+# (https://releases.rs) and fix what clippy says.
+[toolchain]
+channel = "1.99.1"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

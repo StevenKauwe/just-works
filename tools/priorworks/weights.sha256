@@ -1,0 +1,13 @@
+# sha256  bytes  file, in models/: the web page's 16-bit TabICL v2 weights. `just priorworks weights` makes
+# them from the published checkpoints (https://huggingface.co/jingang/TabICL/resolve/main/tabicl-{classifier,regressor}-v2-20260212.ckpt)
+# and checks every file against this list. BSD-3-Clause, Soda team @ Inria: licenses/LICENSE-TabICL.txt.
+ed60a26882cf0ff5505f028a7c068e34cbf1587a839535801d6448f6b6954fda  326  classifier-v2-half.json
+d5d966594badac45627b485d2e8993a8b7edd9cef582eab316be3b650d402798  14680064  classifier-v2-half.00.bin
+7e32f5667a8736c651aff64d5a4819f29c5621af8c3459f0e5e68c5ceeeb9ed5  14680064  classifier-v2-half.01.bin
+1fd88dc1f710c0515f22e2070a0b9542f267e8cc4653172859d4ac49d73fa83d  14680064  classifier-v2-half.02.bin
+3a7ed2d7b6b6d1307fe9f7ef1168e6620e72e1a14e87b93195aa607cc6e7b9d9  11303872  classifier-v2-half.03.bin
+121c8f523dc8bd64361438f55bf5bf8058b0c5f8ff34457d84392d9ad1ed418e  322  regressor-v2-half.json
+3baeb9ddcbce4d37ebcd73f0ec940e8e418750fc772eeffae16ac596c32ff1b4  14680064  regressor-v2-half.00.bin
+4080658c804aa83358ad9780ce83e5abc6f62e35185d33964c00630e83a67e8a  14680064  regressor-v2-half.01.bin
+6c1a9dd0cd94c5c3ece101b97d22c7f08c05a6ae6ac491fc79d3d9ed035ef08a  14680064  regressor-v2-half.02.bin
+db06219cc57431404c9b71fa43ff23c9bef07e6c5cf9e441469caa78953f7143  13256192  regressor-v2-half.03.bin

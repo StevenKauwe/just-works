@@ -1,0 +1,22 @@
+[package]
+name = "latticeworks-cli"
+version = "0.1.0"
+description = "Solve and check LatticeWorks JSON models"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "lattice"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+jw-device = { path = "../../../../shared/jw-device", features = ["cli"] }
+latticeworks = { path = "../latticeworks" }
+serde_json = "1"
+
+[lints]
+workspace = true

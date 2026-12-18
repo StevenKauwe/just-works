@@ -1,0 +1,30 @@
+[package]
+name = "inversedesignworks-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "inversedesignworks in a browser: the whole tournament in a web worker, and workbook reading"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+wasm-threads = ["dep:wasm-bindgen-rayon"]
+
+[dependencies]
+inversedesignworks = { path = "../inversedesignworks" }
+serde_json = "1"
+priorworks = { path = "../../../priorworks/crates/priorworks" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = "0.4"
+wasm-bindgen-rayon = { version = "=1.3.0", optional = true, features = ["no-bundler"] }
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["DedicatedWorkerGlobalScope", "MessageEvent", "Response", "WorkerGlobalScope", "WorkerNavigator"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,43 @@
+[package]
+name = "priorworks"
+version = "0.1.0"
+edition.workspace = true
+description = "An independent safe-Rust implementation of the TabICL v2 tabular model that fits, caches to disk and predicts by streaming the cache; runs on GPU or CPU natively and in the browser"
+license.workspace = true
+authors = ["Steven Kauwe"]
+repository.workspace = true
+documentation = "https://docs.rs/priorworks"
+readme = "../../README.md"
+keywords = ["tabular", "machine-learning", "tabicl", "wasm", "inference"]
+categories = ["science", "wasm", "algorithms"]
+rust-version.workspace = true
+
+[dependencies]
+jw-device = { path = "../../../../shared/jw-device" }
+# pulp's default features include "relaxed-simd", which puts WebAssembly relaxed-SIMD instructions into the
+# engine file even when they are never run, and Safari (every browser on iOS) refuses the whole file because of
+# them. So the defaults are off and relaxed SIMD is a feature of its own (below), used only for the browser
+# build that is handed to browsers which accept it.
+pulp = { version = "0.22", default-features = false, features = ["std", "x86-v3", "x86-v4"] }
+rayon = "1"
+bytemuck = { version = "1", features = ["extern_crate_alloc"] }
+libm = "0.2"
+chacha20poly1305 = "0.10"
+getrandom = "0.2"
+web-time = "1"
+
+[dev-dependencies]
+bytemuck = { version = "1", features = ["extern_crate_alloc"] }
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.2", features = ["js"] }
+
+[features]
+# WebAssembly relaxed SIMD (fused multiply-add and friends). Build with it only together with
+# RUSTFLAGS="-C target-feature=+simd128,+relaxed-simd": the result runs only where the browser accepts relaxed
+# SIMD (Chrome and Edge among others; not Safari), so the wasm recipe (tools/priorworks/justfile) also makes a plain-SIMD build for the rest.
+relaxed-simd = ["pulp/relaxed-simd"]
+
+[lints]
+workspace = true

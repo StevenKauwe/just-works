@@ -1,0 +1,57 @@
+# BrushWorks: recipes run in tools/brushworks.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+crates := "-p brushworks -p brushworks-kit -p brushworks-paint -p brushworks-program -p brushworks-cli -p brushworks-wasm -p brushworks-web -p flickscan -p impression -p webcheck"
+target := env("CARGO_TARGET_DIR", source_directory() / "../../target")
+
+# What CI runs: fmt, clippy, the release tests (including `use_device`), the wasm32 builds, the loader
+# test and the binding under Node.
+check: wasm
+    node --test web/engine-loader.test.mjs tests/wasm.test.mjs
+    cargo fmt {{crates}} --check
+    cargo clippy {{crates}} --all-targets --locked -- -D warnings
+    cargo test {{crates}} --locked --release
+    cargo check --locked --target wasm32-unknown-unknown -p brushworks -p brushworks-kit -p brushworks-paint -p brushworks-program
+    cargo clippy --locked --target wasm32-unknown-unknown -p brushworks-wasm -p brushworks-web -- -D warnings
+
+# The command line, run where you are: `just brushworks brushworks render program.json --out out.png`.
+[no-cd]
+brushworks *args:
+    cargo run --release --locked -q -p brushworks-cli -- {{args}}
+
+# The binding into pkg/: brushworks_wasm.js (an ES module: `await init()`, then `paint_shapes`, `paint_program`,
+# `paint_photo`, `use_device`, `set_progress`; call them in a Web Worker) and its engine, plain 128-bit SIMD (never
+# relaxed SIMD: iPhone WebKit rejects it).
+wasm:
+    RUSTFLAGS="-C target-feature=+simd128" cargo build --release --locked --target wasm32-unknown-unknown -p brushworks-wasm --target-dir {{target}}/wasm-simd
+    rm -rf pkg
+    wasm-bindgen --target web --no-typescript --out-dir pkg {{target}}/wasm-simd/wasm32-unknown-unknown/release/brushworks_wasm.wasm
+    ls -l pkg
+
+# The demo page into dist/: the page (brushworks-web, with the binding built in, which its workers call), as a
+# portable module and a plain-SIMD128 one (never relaxed SIMD: iPhone WebKit rejects it).
+web:
+    rm -rf dist && mkdir -p dist
+    RUSTFLAGS="" cargo build --release --locked --target wasm32-unknown-unknown -p brushworks-web
+    wasm-bindgen --target web --no-typescript --out-dir dist {{target}}/wasm32-unknown-unknown/release/brushworks_web.wasm
+    RUSTFLAGS="-C target-feature=+simd128" CARGO_TARGET_DIR={{target}}/wasm-simd cargo build --release --locked --target wasm32-unknown-unknown -p brushworks-web
+    wasm-bindgen --target web --no-typescript --out-dir {{target}}/wasm-simd/glue {{target}}/wasm-simd/wasm32-unknown-unknown/release/brushworks_web.wasm
+    # Both variants share one loader, so their JS must be the same.
+    cmp dist/brushworks_web.js {{target}}/wasm-simd/glue/brushworks_web.js
+    cp {{target}}/wasm-simd/glue/brushworks_web_bg.wasm dist/brushworks_web_simd.wasm
+    if command -v wasm-opt >/dev/null; then \
+        common="-O3 --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals"; \
+        wasm-opt $common -o dist/brushworks_web_bg.wasm dist/brushworks_web_bg.wasm; \
+        wasm-opt $common --enable-simd -o dist/brushworks_web_simd.wasm dist/brushworks_web_simd.wasm; \
+    fi
+    cp web/index.html web/worker.js web/engine-loader.mjs web/photo.html web/photo-worker.js dist/
+    ls -lh dist
+
+# No relaxed SIMD, and the page paints in a real browser (WebKit if installed, else Chromium); needs wasm-tools, WebDriver.
+webcheck: web
+    wasm-tools validate --features=-simd,-relaxed-simd dist/brushworks_web_bg.wasm
+    wasm-tools validate --features=-relaxed-simd dist/brushworks_web_simd.wasm
+    cargo build --release --locked -p webcheck
+    {{target}}/release/webcheck --dir dist --shot {{target}}/brushworks-shot-desktop.png
+    {{target}}/release/webcheck --dir dist --phone --shot {{target}}/brushworks-shot-phone.png
+    for engine in scalar simd; do {{target}}/release/webcheck --dir dist --photo --engine "$engine" --expect-backend cpu; done

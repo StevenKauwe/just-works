@@ -1,0 +1,124 @@
+{
+  "seed": 1729,
+  "threads": 1,
+  "seconds": 60,
+  "sizes": [
+    541,
+    3165,
+    4787,
+    3015,
+    6656,
+    4003,
+    36,
+    2134,
+    2037,
+    1374,
+    1348,
+    12,
+    4,
+    986,
+    26,
+    1021,
+    36,
+    2,
+    42,
+    6,
+    18,
+    10,
+    12,
+    16
+  ],
+  "sha256": "abf7f8bac56f066ebdda8fc1163a0914391c48fae483b2e3939e5e8278efa6a9",
+  "trials": [
+    {
+      "solver": "highs",
+      "trial": 1,
+      "call_ns": 904895499,
+      "request_ns": 943933999,
+      "obj": [
+        -632,
+        -61
+      ]
+    },
+    {
+      "solver": "cpsat",
+      "trial": 1,
+      "call_ns": 15932033879,
+      "request_ns": 16139221665,
+      "obj": [
+        -632,
+        -61
+      ]
+    },
+    {
+      "solver": "lattice",
+      "trial": 1,
+      "call_ns": 46900248,
+      "request_ns": 51748625,
+      "obj": [
+        -632,
+        -61
+      ]
+    },
+    {
+      "solver": "cpsat",
+      "trial": 2,
+      "call_ns": 16739903623,
+      "request_ns": 16940397584,
+      "obj": [
+        -632,
+        -61
+      ]
+    },
+    {
+      "solver": "lattice",
+      "trial": 2,
+      "call_ns": 50315416,
+      "request_ns": 55435040,
+      "obj": [
+        -632,
+        -61
+      ]
+    },
+    {
+      "solver": "highs",
+      "trial": 2,
+      "call_ns": 984131708,
+      "request_ns": 1028720750,
+      "obj": [
+        -632,
+        -61
+      ]
+    },
+    {
+      "solver": "lattice",
+      "trial": 3,
+      "call_ns": 46907834,
+      "request_ns": 51536127,
+      "obj": [
+        -632,
+        -61
+      ]
+    },
+    {
+      "solver": "highs",
+      "trial": 3,
+      "call_ns": 937251375,
+      "request_ns": 979893665,
+      "obj": [
+        -632,
+        -61
+      ]
+    },
+    {
+      "solver": "cpsat",
+      "trial": 3,
+      "call_ns": 16749836670,
+      "request_ns": 16949412498,
+      "obj": [
+        -632,
+        -61
+      ]
+    }
+  ]
+}

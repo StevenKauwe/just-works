@@ -1,0 +1,8 @@
+/pkg/
+/pkg-threaded/
+/dist/
+/models/
+/test-results/
+/node_modules/
+*.tmp
+.DS_Store

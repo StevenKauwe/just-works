@@ -1,0 +1,29 @@
+[package]
+name = "imageworks"
+version = "0.1.0"
+edition.workspace = true
+description = "Fit JPEG, PNG and WebP pictures for the web"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png", "webp"] }
+fast_image_resize = { version = "6.2.0", default-features = false, features = ["std", "rayon"] }
+zune-core = { version = "0.5.5", default-features = false, features = ["std"] }
+zune-jpeg = { version = "0.5.17", default-features = false, features = ["std", "neon", "x86"] }
+crc32fast = "1.5"
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+simd-adler32 = "0.3"
+jw-device = { path = "../../../../shared/jw-device" }
+rayon = "1.12"
+memchr = "2.8"
+
+[dev-dependencies]
+image-webp = "0.2.5"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp"] }
+jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true

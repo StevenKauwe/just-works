@@ -1,0 +1,72 @@
+# just-works
+
+Open tools that just work: Rust, compiled to WebAssembly so they run in your browser, and native where that is
+faster. One command sets up a machine, one builds or tests any tool, and every tool builds, tests and ships on its
+own.
+
+```sh
+brew install just rustup    # or: https://rustup.rs, then cargo install just
+just setup                  # Rust targets and the matching wasm-bindgen CLI
+just                        # every recipe, tool by tool
+just <tool> check           # every check for that tool
+just ci                     # every check a change since origin/main needs
+just hooks                  # once per clone: refuse commits that leak secrets, personal data or private paths
+```
+
+The hooks (`.githooks/`, needs [uv](https://docs.astral.sh/uv/)) run `scripts/privacy-check.py` on every commit's added
+lines and message: path and email rules, private names you list in `.git/info/privacy-terms` (untracked), and OpenAI's
+local [Privacy Filter](https://github.com/openai/privacy-filter) model. `just privacy` scans the whole tree. A finding
+that is meant to be public goes in `.privacy-allow`.
+
+`just doctor` says what is missing and how to fix it. `jw` (in `cli/`) is the command line behind the recipes;
+`cargo run -q -p jw -- --help` lists it, and `--json` makes its output easy for scripts and agents.
+
+What the tools make (models, transcripts, timing maps, frames, paintings) goes into one local store,
+`~/.just-works`, by id and name, with where it came from; one tool's result is another's input, and a size budget
+keeps it in check. `jw store list|du|gc|config` covers it all: [docs/store.md](docs/store.md).
+
+Heavy jobs (painting frames, encoding video, transcribing) take turns on the machine through one queue, a lane each
+for the GPU, the video encoder and transcription, first come first served, with no job run twice at once. `jw queue`
+shows it, and `jw queue run gpu -- <command>` puts any command in it: [docs/queue.md](docs/queue.md).
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| [BrushWorks](tools/brushworks) | An oil painter in pure Rust: repaints flat shapes, film frames or a photo as bristle strokes, steady from frame to frame. |
+| [CueWorks](tools/cueworks) | Songs in, music videos out: a song's beats, bars, sections, lyric lines and individual words drive a film written in Rust and painted by BrushWorks. |
+| [ImageWorks](tools/imageworks) | Pictures ready for the web: turned upright, shrunk to fit with Lanczos3 and encoded as JPEG, PNG or lossless WebP with nothing but the pixels and the colour profile, natively or in the browser. |
+| [InverseDesignWorks](tools/inversedesignworks) | A workbook-driven decision engine: inputs with bounds and constraints, outcomes predicted by TabICL, and an evolutionary search for the rows that best meet your goals. |
+| [LatticeWorks](tools/latticeworks) | Solve integer and Boolean models with ranked objectives and named conflicts. Independent LPs run in parallel on CPU cores natively and in WebAssembly. |
+| [PhotoWorks](tools/photoworks) | Photos safe to share: strips location, camera and editing details from JPEG, PNG and WebP without re-encoding a pixel, natively or in the browser (50 KB of WebAssembly). |
+| [PriorWorks](tools/priorworks) | TabICL v2 tabular prediction in safe Rust: fit and predict natively or entirely in the browser ([try it](https://stevenkauwe.github.io/tabicl-anywhere/)) |
+| [SpeechWorks](tools/speechworks) | Local speech in Rust, natively and in the browser: live dictation and word-timed file transcription with Moonshine, and long-form text to speech with Kokoro. |
+
+Each tool lives in `tools/<tool>/`, with a `tool.toml`, a `justfile` and its crates in `crates/`.
+[docs/adding-a-tool.md](docs/adding-a-tool.md) is the whole contract. Plans: [ROADMAP.md](ROADMAP.md).
+
+## Principles
+
+- **The best hardware by default.** Every tool runs its heavy work on the GPU when there is a real one (Metal,
+  Vulkan, DirectX 12 or the browser's WebGPU, through wgpu) and the job gains from it, else on every CPU core, and
+  says which ran. `--device auto|cpu|gpu` (default `auto`) in every command line: [docs/devices.md](docs/devices.md).
+- **Nothing heavy to install.** Rust and WebAssembly; no CUDA or other vendor SDK, no server.
+- **The CPU is the reference.** Accelerated paths are tested against it with a measured tolerance, not for
+  bit-exact equality.
+- **Measured, not guessed.** Speed work starts from a profile and lands with before-and-after numbers. A flaky test
+  is redesigned so it can't flake, never retried or backed out.
+- **One way to do each thing.** A change deletes what it replaces.
+
+## Checks
+
+Monorepo, not mono-deploy: a change checks only what it touches, with `just ci`. `jw affected` maps
+the changed files to crates, follows Cargo.lock to every crate that uses them (so a change to a shared crate checks
+its users, and a dependency bump checks only what uses that dependency), and runs `just <tool> check` for those tools
+and `just check-cli` for the CLI and `shared/`. Docs check nothing; `just check-all` checks everything. For now the
+checks run locally before a merge to `main`: the GitHub Actions workflows (`ci`, with a nightly full run, and `pages`,
+which publishes each tool's web page at `/<tool>/`) are in `.github/workflows/` but disabled.
+
+## Licence
+
+MIT OR Apache-2.0, at your option ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)). Third-party code
+and model weights keep their own licences, kept beside them in each tool.

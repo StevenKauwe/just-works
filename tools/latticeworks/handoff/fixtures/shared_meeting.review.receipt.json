@@ -1,0 +1,61 @@
+{
+ "assignment": {
+  "X1": "big",
+  "X2": "big",
+  "Y": "small"
+ },
+ "audit": {
+  "hard_violations": 0,
+  "locked": 0,
+  "no_room_required": 0,
+  "placed": 3,
+  "placed_meetings": 2,
+  "placed_occurrences": 4,
+  "requested_meetings": 2,
+  "review_required": 0,
+  "room_required": 3,
+  "room_required_occurrences": 4,
+  "sections": 3,
+  "timed_occurrences": 4,
+  "unlocked_current_kept": 0,
+  "unplaced": 0,
+  "untimed": 0
+ },
+ "backend": "highs",
+ "backend_version": "1.16.3",
+ "bound_source": "solver_and_domain",
+ "contradiction": null,
+ "format": "roomdesk-exact-rooms/1",
+ "gap_absolute": 0,
+ "gap_relative_to_upper": 0.0,
+ "incumbent": 2,
+ "input_sha256": "debad80004392de9cab299778f4d64d9303b02e2d0a9d991e48bc20511477159",
+ "instructor_review_only": true,
+ "model": {
+  "conflict_cliques": 1,
+  "distinct_physical_dates": 2,
+  "eligible_room_counts": {
+   "X1": 1,
+   "X2": 1,
+   "Y": 2
+  },
+  "room_required": 3,
+  "variables": 3,
+  "zero_eligible": 0
+ },
+ "objective": "maximize_room_required_groups_placed",
+ "proximity_policy": "ignored_coverage_only",
+ "reason": "Optimization terminated successfully. (HiGHS Status 7: Optimal)",
+ "schedule_scope": "room_only_instructor_conflicts_pending",
+ "seconds_budget": 60.0,
+ "section_status": {
+  "X1": "PLACED",
+  "X2": "PLACED",
+  "Y": "PLACED"
+ },
+ "seed": 1729,
+ "status": "OPTIMAL",
+ "unlocked_current_policy": "diagnostic_only",
+ "upper_bound": 2,
+ "workers": 1
+}

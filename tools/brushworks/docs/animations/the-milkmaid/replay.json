@@ -1,0 +1,10 @@
+{
+  "target": "aarch64-apple-darwin",
+  "brushstrokes": 10020,
+  "width": 1200,
+  "height": 1336,
+  "frames": [
+    {"frame": 0, "rgb_sha256": "81c49e8b26feeb67b067ffd7c5c4724ccb211e2ef74d7bcb2ccedafda91cf46e"},
+    {"frame": 17, "rgb_sha256": "9ae7a06f9117596db5c9bd594f02ad410cb9102df0e5811871a647e6781dc876"}
+  ]
+}

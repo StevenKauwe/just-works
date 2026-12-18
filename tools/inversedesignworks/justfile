@@ -1,0 +1,40 @@
+# inversedesignworks: recipes run in tools/inversedesignworks.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+crates := "-p inversedesignworks -p inversedesignworks-cli -p inversedesignworks-wasm"
+target := env("CARGO_TARGET_DIR", source_directory() / "../../target")
+# Tests do not need the shipped program's link-time optimisation; without it each test binary links in seconds.
+fast := "CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
+
+default:
+    @just --list inversedesignworks
+
+# What CI runs: formatting, lints (natively, and the worker for wasm32), the tests (release: TabICL is slow
+# unoptimised), the libraries' docs, and the browser build under Node.
+check: wasm
+    cargo fmt {{crates}} --check
+    cargo clippy {{crates}} --all-targets --locked -- -D warnings
+    cargo clippy -p inversedesignworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+    # the command-line tests run priorworks' command line on a model a run saved
+    {{fast}} cargo build -p priorworks-cli --release --locked
+    {{fast}} cargo test {{crates}} --release --locked
+    RUSTDOCFLAGS="-D warnings" cargo doc -p inversedesignworks -p inversedesignworks-wasm --no-deps --locked
+    node --test tests/wasm.test.mjs
+
+# The command line, e.g. `just inversedesignworks cli plan examples/campaigns.csv`.
+cli *args:
+    {{fast}} cargo run -q --release --locked -p inversedesignworks-cli -- {{args}}
+
+# The web worker into pkg/: worker.js (load it with `new Worker(url, { type: "module" })`), the module it starts and its
+# engine, built with plain 128-bit SIMD, which every current browser runs (never relaxed SIMD: Safari refuses it).
+wasm:
+    RUSTFLAGS="-C target-feature=+simd128" cargo build --release --locked --target wasm32-unknown-unknown -p inversedesignworks-wasm --target-dir {{target}}/wasm-simd
+    rm -rf pkg
+    wasm-bindgen --target web --no-typescript --out-dir pkg {{target}}/wasm-simd/wasm32-unknown-unknown/release/inversedesignworks_wasm.wasm
+    cp crates/inversedesignworks-wasm/worker.js pkg/
+    ls -l pkg
+
+# The threaded package for cross-origin-isolated pages (CI's threads job).
+threads:
+    ../../scripts/wasm-threaded.sh inversedesignworks-wasm wasm-threads plain pkg-threaded inversedesignworks_wasm
+    cp crates/inversedesignworks-wasm/worker.js pkg-threaded/

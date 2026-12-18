@@ -1,0 +1,41 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+crates := "-p latticeworks -p latticeworks-cli -p latticeworks-wasm"
+target := env("CARGO_TARGET_DIR", "../../target")
+
+default:
+    @just --list
+
+# Compile and test the solver, the CLI, the trait adapter and the Web Worker.
+check:
+    cargo fmt {{crates}} --check
+    cargo clippy {{crates}} --all-targets --locked -- -D warnings
+    cargo clippy -p latticeworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+    cargo test {{crates}} --all-targets --locked
+    RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
+    just parity
+    python3 -B scripts/fidelity.py
+    just threads
+    node scripts/threaded.mjs
+
+[no-cd]
+cli *args:
+    cargo run --release --locked --quiet -p latticeworks-cli -- {{args}}
+
+wasm:
+    cargo build --locked --release -p latticeworks-wasm --target wasm32-unknown-unknown
+    wasm-bindgen --target web --remove-name-section --out-dir pkg/web "{{target}}/wasm32-unknown-unknown/release/latticeworks_wasm.wasm"
+
+native:
+    cargo build --release --locked -p latticeworks-cli
+    cargo build --release --locked -p latticeworks --example backend --example walking
+
+# Portable replay, with optional --exact /path/to/checker for a second audit.
+parity *args: native wasm
+    node scripts/wasm.mjs
+    node scripts/worker.mjs
+    python3 -B scripts/parity.py --wasm {{args}}
+    python3 -B scripts/joint.py
+
+threads:
+    ../../scripts/wasm-threaded.sh latticeworks-wasm wasm-threads plain pkg-threaded latticeworks_wasm

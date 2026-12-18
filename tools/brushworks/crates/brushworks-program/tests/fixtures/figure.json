@@ -1,0 +1,14 @@
+{
+  "format": "brushworks-program/1",
+  "canvas": {"width": 144, "height": 128, "ground": "linen"},
+  "palette": {"linen": "#d9d2c0", "umber": "#493a32", "chalk": "#f0e1bf"},
+  "figures": {
+    "maid": {
+      "canon": "loomis-head",
+      "place": {"at": [72, 54], "scale": 104},
+      "pose": {"head": [-25, -12, 9]},
+      "light": {"from": [-0.45, 0.35, 0.84], "key": ["umber", "chalk"]}
+    }
+  },
+  "passes": []
+}

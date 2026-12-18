@@ -1,0 +1,304 @@
+{
+  "format": "handling-profile/1",
+  "painter": "Claude Monet (1840-1926)",
+  "lesson": "monet.md",
+  "view_deg": 15,
+  "view_note": "Washington says the dabs of The Bridge at Argenteuil (80 cm wide) cohere at about ten feet: a view about 15 degrees wide. Judge the impression there (impression compare --view-deg 15); look close up too, where the touches must stay legible.",
+  "periods": {
+    "1860s-1870s": "plein air, often one or two sessions; broad flat-brush planes and short taches; the light priming left open at joins; black and earth colours still used",
+    "1880s-1890s": "series pictures worked over many days, the paint drying between sessions; small woven touches of many hues; light paint dragged over dried, ridged paint; a crust",
+    "1900s-1920s": "Giverny and London: long fluid strokes, wet into wet, veils of pale colour over stronger colour, pads and flowers laid across reflections; no black"
+  },
+  "grounds": {
+    "off-white": {
+      "color": "#e9e3d4",
+      "periods": [
+        "1860s-1870s",
+        "1900s-1920s"
+      ],
+      "note": "lead white, commercially primed; Bennecourt; London Water-Lilies (covered entirely)"
+    },
+    "grey-pink": {
+      "color": "#d8cbc4",
+      "periods": [
+        "1870s"
+      ],
+      "note": "Dublin, Argenteuil Basin: a pale greyish-pink priming"
+    },
+    "buff": {
+      "color": "#dccfb2",
+      "periods": [
+        "1870s"
+      ],
+      "note": "London, Gare St-Lazare: light buff, mostly lead white"
+    },
+    "cream": {
+      "color": "#e6dbbf",
+      "periods": [
+        "1880s-1890s"
+      ],
+      "note": "Etretat, the Clark's Rouen: a cream layer over an off-white preparation"
+    }
+  },
+  "canvas": {
+    "weave": 0.03,
+    "varnish": 1.05,
+    "body_by_period": {
+      "1860s-1870s": 0.45,
+      "1880s-1890s": 0.8,
+      "1900s-1920s": 0.6
+    }
+  },
+  "pigments": {
+    "lead white": "#f2eee3",
+    "cadmium yellow": "#f6c51e",
+    "chrome yellow": "#f0b400",
+    "yellow ochre": "#c8963e",
+    "vermilion": "#d6402b",
+    "deep madder": "#8c2236",
+    "rose madder": "#c4476b",
+    "cobalt blue": "#1f4fa8",
+    "French ultramarine": "#283487",
+    "cerulean": "#2b7bb2",
+    "viridian": "#1d6b5a",
+    "viridian (masstone)": "#264b40",
+    "French ultramarine (masstone)": "#1d255d",
+    "emerald green": "#20a36c",
+    "cobalt violet": "#8b4f9f",
+    "ivory black": "#2a2622",
+    "lamp black (masstone)": "#0a0a0b",
+    "burnt sienna": "#8a4a2a",
+    "burnt sienna (masstone)": "#662d18"
+  },
+  "pigments_note": "The '(masstone)' entries are oil masstones for the darks: Golden Artist Colors, Munsell and CIELAB Data for Williamsburg Oils (full-strength drawdowns): viridian PG18 L* 28.0 a* -15.3 b* -0.1; ultramarine blue PB29 L* 15.1 a* 17.7 b* -37.2; burnt sienna PR102 L* 27.2 a* 26.2 b* 27.5 (https://eclecticlight.co/wp-content/uploads/2015/01/williamsburg.pdf). The other swatches read lighter than a full-strength drawdown (viridian here is L* 40); keep them for the light end, use the masstones in darks. lamp black (masstone) (#0a0a0b, L* 2.8) is set for the very deepest darks of the early pictures, below ivory black: no measured oil drawdown opened here is this dark (Williamsburg ivory black is L* 18.9), so it is an assumption for the deepest note. It is in the 1860s-1870s palette only, beside ivory black.",
+  "palettes": {
+    "1860s-1870s": [
+      "lead white",
+      "chrome yellow",
+      "yellow ochre",
+      "vermilion",
+      "deep madder",
+      "cobalt blue",
+      "cerulean",
+      "viridian",
+      "viridian (masstone)",
+      "emerald green",
+      "ivory black",
+      "lamp black (masstone)",
+      "burnt sienna",
+      "burnt sienna (masstone)"
+    ],
+    "1880s-1890s": [
+      "lead white",
+      "cadmium yellow",
+      "chrome yellow",
+      "vermilion",
+      "deep madder",
+      "cobalt blue",
+      "French ultramarine",
+      "French ultramarine (masstone)",
+      "cerulean",
+      "viridian",
+      "viridian (masstone)",
+      "emerald green",
+      "cobalt violet"
+    ],
+    "1900s-1920s": [
+      "lead white",
+      "cadmium yellow",
+      "vermilion",
+      "deep madder",
+      "rose madder",
+      "cobalt blue",
+      "French ultramarine",
+      "French ultramarine (masstone)",
+      "viridian",
+      "viridian (masstone)",
+      "cobalt violet"
+    ]
+  },
+  "mixing": "Mix each colour from one or two pigments and lead white, rarely three (Roy 2007: 'single pigments, or perhaps just two pigments together', often with lead white). Write mixtures as {\"mix\": [[pigment, parts], ...]} in the program's palette, named for what they are ('stack shadow', 'sky at the horizon'). No black after the 1870s: darks are deep mixtures of blue, madder, viridian. Under pigment mixing one pigment with white gives a strong tint; his greys come from a touch of the complement in the mix (vermilion or madder in a cobalt sky, rose madder or cobalt violet in viridian), so three pigments are normal for a grey.",
+  "marks": {
+    "note": "sizes as a share of the canvas width; Bennecourt 1-2 cm flats (1-2 %); Etretat on 100 cm: 3 mm roofs, 5 mm waves, 10 mm foreground",
+    "fine": [
+      0.003,
+      0.006
+    ],
+    "middle": [
+      0.006,
+      0.012
+    ],
+    "broad": [
+      0.012,
+      0.025
+    ],
+    "lay-in": [
+      0.03,
+      0.06
+    ]
+  },
+  "brushes": {
+    "lay-in flat": {
+      "tool": "flat",
+      "load": 0.6,
+      "opacity": 1.0,
+      "pickup": 0.2,
+      "wet": 0.25
+    },
+    "plane": {
+      "tool": "flat",
+      "load": 0.8,
+      "opacity": 0.95,
+      "wet": 0.35
+    },
+    "tache": {
+      "tool": "filbert",
+      "load": 1.25,
+      "opacity": 1.0,
+      "wet": 0.15,
+      "alt_share": 0.3
+    },
+    "comma": {
+      "tool": "filbert",
+      "load": 1.1,
+      "opacity": 0.95,
+      "wet": 0.2,
+      "bend": 0.35
+    },
+    "wet blend": {
+      "tool": "flat",
+      "load": 0.7,
+      "opacity": 0.9,
+      "wet": 0.75
+    },
+    "dry drag": {
+      "tool": "flat",
+      "load": 0.35,
+      "opacity": 0.9,
+      "tooth": 0.45
+    },
+    "scumble": {
+      "tool": "filbert",
+      "load": 0.5,
+      "opacity": 0.8,
+      "tooth": 0.3,
+      "wet": 0.1
+    },
+    "crust touch": {
+      "tool": "filbert",
+      "load": 1.7,
+      "opacity": 1.0,
+      "alt_share": 0.45
+    },
+    "loaded stripe": {
+      "tool": "flat",
+      "load": 1.5,
+      "opacity": 1.0,
+      "alt_share": 0.35
+    },
+    "accent": {
+      "tool": "round",
+      "load": 1.4,
+      "opacity": 1.0
+    },
+    "veil": {
+      "tool": "filbert",
+      "load": 0.6,
+      "opacity": 0.55,
+      "tooth": 0.05
+    }
+  },
+  "brush_notes": {
+    "comma": "two-point touches only: bend bows each piece of a sweep",
+    "dry drag": "over dried ridges only; lays nothing on bare canvas",
+    "scumble": "catches the canvas threads on bare ground; breaks over thin paint",
+    "lay-in flat": "covers only when fills are tight: spacing about 0.45 x width, or two coats",
+    "veil": "pale colour broken thinly over stronger colour (the late veils): low opacity, two-point strokes"
+  },
+  "passes": {
+    "1860s-1870s": [
+      {
+        "name": "ground",
+        "job": "the priming colour; nothing laid"
+      },
+      {
+        "name": "lay-in",
+        "job": "the big value masses in thin, broad flat planes (lay-in flat, fill), wet"
+      },
+      {
+        "name": "planes",
+        "job": "each area in its own mark: sky planes, water strokes level or upright as its reflections are, foliage as taches over the light; joins left open to the ground in places",
+        "dry": false
+      },
+      {
+        "name": "accents",
+        "job": "few loaded touches: the lights on the water, a figure's stripes, darks under the foliage"
+      }
+    ],
+    "1880s-1890s": [
+      {
+        "name": "ground",
+        "job": "cream or off-white"
+      },
+      {
+        "name": "lay-in",
+        "job": "masses in their middle colours, thin (fill)"
+      },
+      {
+        "name": "first session",
+        "job": "woven touches of the local colours and their complements, wet (scatter, tache)"
+      },
+      {
+        "name": "second session",
+        "job": "the paint has dried (dry: true): light drags and scumbles over the ridges (dry drag, scumble), the colour below showing in flecks",
+        "dry": true
+      },
+      {
+        "name": "studio",
+        "job": "a third pass on dry paint (dry: true): crust touches, the cool rims and warm cores that turn the forms, the few accents",
+        "dry": true
+      }
+    ],
+    "1900s-1920s": [
+      {
+        "name": "ground",
+        "job": "off-white, to be covered entirely"
+      },
+      {
+        "name": "underlayer",
+        "job": "the reflected world in long wet strokes along its direction (upright for reflected trees), stronger colour than the final"
+      },
+      {
+        "name": "veils",
+        "job": "after drying (dry: true): pale veils scumbled over, broken, so the stronger colour shows through",
+        "dry": true
+      },
+      {
+        "name": "surface",
+        "job": "what floats: pads as level strokes with lighter rims, flowers in thick small touches (crust touch, body)"
+      }
+    ]
+  },
+  "rules": [
+    "Broken colour is close in value and varied in hue: touches side by side share a value and differ in hue.",
+    "Vary the touch: broad wet strokes for sky, water and distance first; smaller touches only where the eye goes.",
+    "Strokes follow the plane: level on still water, upright for reflections, along the cone of a stack, sickle-shaped in foliage.",
+    "Shadows are colour, not black: cool (cobalt, violet) against warm light (cadmium, vermilion, madder).",
+    "Complements side by side: an orange touch in a blue field, a cool rim on a warm form.",
+    "Leave the ground open at some joins in early work; cover it in late work, where gaps show an earlier colour instead.",
+    "Edges: lost where two areas are close in value, found only at the focus.",
+    "No outlines. No smooth blends where a touch can do it."
+  ],
+  "sources": [
+    "Art Institute of Chicago, examination report, On the Bank of the Seine, Bennecourt (1922.427): https://publications.artic.edu/sites/default/files/file_assets/Mon%20Bennecourt%2022.427%20ER_10_5_12.pdf",
+    "Brettell, Monet's Haystacks Reconsidered (AIC Museum Studies, 1984): https://publications.artic.edu/sites/default/files/file_assets/AIC1984_Museum_Studies_Brettell_Monets_Haystacks_Reconsidered.pdf",
+    "Roy, Monet's Palette in the Twentieth Century (NG Technical Bulletin 28, 2007): https://www.nationalgallery.org.uk/media/15524/roy2007.pdf",
+    "Roy, The Palettes of Three Impressionist Paintings (NG Technical Bulletin 9, 1985): https://www.nationalgallery.org.uk/upload/pdf/roy1985.pdf",
+    "National Gallery of Ireland, Monet project report (2017): https://www.nationalgallery.ie/sites/default/files/2017-11/Monet_ProjectReport_2017.pdf",
+    "Cologne, Fishing Boats on the Beach at Etretat, examination: https://forschungsprojekt-impressionismus.de/bilder/pdf/23_e.pdf",
+    "NGA, The Bridge at Argenteuil: https://www.nga.gov/artworks/61374-bridge-argenteuil",
+    "Portland Art Museum, Unveiling Monet's Waterlilies: https://portlandartmuseum.org/unveiling-monets-waterlilies/",
+    "Clark Art Institute, Rouen Cathedral technical report: https://media.clarkart.edu/1967.1_EuroCat.pdf",
+    "Wildenstein vol. IV, letter 1780 (Monet to Georges Durand-Ruel, 1905): https://archive.org/stream/c.rclaudemonettomeivwildensteininstitute/C.R_Claude_Monet_Tome_IV_Wildenstein_Institute_djvu.txt"
+  ]
+}

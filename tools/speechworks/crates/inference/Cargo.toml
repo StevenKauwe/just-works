@@ -1,0 +1,32 @@
+[package]
+name = "speechworks-inference"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Native and browser Rust Moonshine inference with portable WebGPU and CPU recovery"
+readme = "README.md"
+
+[features]
+wasm-threads = ["dep:rayon"]
+
+[dependencies]
+half = "2.7"
+jw-device = { path = "../../../../shared/jw-device" }
+thiserror = "2"
+speechworks-gpu = { path = "../gpu" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+rayon = { version = "1.11", optional = true, features = ["web_spin_lock"] }
+
+[dev-dependencies]
+pollster = "1"
+hound = "3.5"
+
+# The workspace lints, except `unsafe_code = "forbid"`: the SIMD kernels (x86, NEON, wasm32 simd128) call
+# `unsafe` intrinsics. Keep this table in step with [workspace.lints] in the root Cargo.toml.
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"

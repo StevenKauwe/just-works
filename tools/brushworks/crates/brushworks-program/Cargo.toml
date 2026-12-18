@@ -1,0 +1,19 @@
+[package]
+name = "brushworks-program"
+description = "Expand and render a painting written as JSON."
+version = "0.6.2"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+brushworks = { path = "../brushworks" }
+brushworks-kit = { path = "../brushworks-kit" }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
+
+[dev-dependencies]
+sha2 = "0.10"
+
+[lints]
+workspace = true

@@ -1,0 +1,3 @@
+summary = "Photos safe to share: strips location, camera and editing details from JPEG, PNG and WebP without re-encoding, natively or in the browser."
+needs = []
+web = "dist"

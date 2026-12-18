@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuse the same in the commit message (scripts/privacy-check.py).
+exec scripts/privacy-check.py --message "$1"

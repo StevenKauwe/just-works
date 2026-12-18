@@ -1,0 +1,72 @@
+{
+ "calendar": {
+  "end": "2031-01-17",
+  "mode": "dated",
+  "pointer": "fixture",
+  "skip_dates": [],
+  "source": "synthetic",
+  "start": "2031-01-06",
+  "timezone": "Pacific/Honolulu"
+ },
+ "closures": [
+  {
+   "dates": [
+    "2031-01-13"
+   ],
+   "end": "09:20",
+   "pointer": "fixture",
+   "room": "A",
+   "source": "synthetic",
+   "start": "09:15"
+  }
+ ],
+ "rooms": [
+  {
+   "capacity": 30,
+   "features": [
+    "projector",
+    "venue:lecture"
+   ],
+   "pointer": "fixture",
+   "room": "A",
+   "source": "synthetic"
+  },
+  {
+   "capacity": 30,
+   "features": [
+    "projector",
+    "venue:lecture"
+   ],
+   "pointer": "fixture",
+   "room": "B",
+   "source": "synthetic"
+  }
+ ],
+ "schema": "roomdesk/1",
+ "sections": [
+  {
+   "current": "A",
+   "days": "M",
+   "department": "SYN",
+   "end": "10:00",
+   "locked": true,
+   "pointer": "fixture",
+   "required": [
+    "venue:lecture"
+   ],
+   "room_demand": "required",
+   "seats": 20,
+   "section": "locked",
+   "source": "synthetic",
+   "start": "09:00"
+  }
+ ],
+ "sources": [
+  {
+   "id": "synthetic",
+   "kind": "owner",
+   "location": "not real campus",
+   "retrieved": "2031-01-05"
+  }
+ ]
+}

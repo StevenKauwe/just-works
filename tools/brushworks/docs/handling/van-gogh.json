@@ -1,0 +1,419 @@
+{
+  "format": "handling-profile/1",
+  "painter": "Vincent van Gogh (1853-1890)",
+  "lesson": "van-gogh.md",
+  "view_deg": 20,
+  "view_note": "No source gives a viewing distance for his pictures. The profile takes 20 degrees: about 2.6 m from a no. 30 canvas (the Met's Wheat Field with Cypresses is 93.4 cm wide), a gallery distance at which a 5 mm stroke is still about 6 arcminutes and reads as a stroke, while neighbouring hues begin to mix, as he counted on ('from a distance it softens the tones by breaking them up', letter 827). Judge there (impression compare --view-deg 20); look close up too, where every stroke must stand up as a stroke.",
+  "periods": {
+    "Paris 1887": "short directional strokes, dots and dashes of complementary colours over thin washes; dilute red-lake drawing lines; ground left open in places (Pozzi 2021, Roadway with Underpass)",
+    "Arles 1888-1889": "drawing on the spot, then the spaces filled with simplified tints in a single flow of impasto, often in one long session; uncovered spots of canvas; complements side by side (letters 596, 635, 689, 706; Bedroom study)",
+    "Saint-Rémy summer 1889": "plein-air studies in heavy impasto: a dilute blue brush drawing, a thin underpainting, then pure colours mixed on the canvas in strokes that follow each form; reworked after partial drying; dark blue contours and impasto dots last; skips of ground (letters 783, 784, 800, 801; Pozzi 2021, Mountains at Saint-Rémy). The reference period.",
+    "Saint-Rémy winter 1889-1890": "less impasto: washes with spirits, then touches or hatchings of colour with spaces between them; studio repetitions with narrower, ordered strokes (letters 801, 824, 829; Bedroom copies)",
+    "Saint-Rémy spring 1890": "the still lifes of May 1890, painted in his last days at the asylum ('Roses and violet Irises', letter 879): a flat background of short criss-crossing strokes, a vase modelled in curved strokes, a table in level strokes, the blooms built up in thick curling strokes of zinc white and eosin (geranium) lake laid wet on wet and partly mixed, leaves as flat dark-green shapes, a Prussian-blue horizon line over the table and dark blue contours round the vase, leaves and blooms; the pinks have faded to near white (letters 870, 872; Centeno et al. 2017, Roses)"
+  },
+  "grounds": {
+    "white": {
+      "color": "#ece6d8",
+      "periods": [
+        "Arles 1888-1889",
+        "Saint-Rémy summer 1889",
+        "Saint-Rémy winter 1889-1890",
+        "Saint-Rémy spring 1890"
+      ],
+      "note": "commercial ground on Tasset et L'Hôte 'ordinary' canvas: one layer of lead white and calcium carbonate, probably with a little zinc white (the Arles Bedroom of October 1888 and the Chicago copy of September 1889); Landscape with Snow (Arles, February 1888): chalk and lead white in two layers"
+    },
+    "warm white": {
+      "color": "#e6dcc6",
+      "periods": [
+        "Saint-Rémy summer 1889",
+        "Saint-Rémy winter 1889-1890"
+      ],
+      "note": "Mountains at Saint-Rémy (July 1889): 'a thin and warm-toned lead white-based oil ground' on coarse plain-weave linen, showing 'rosy beige' in the skips; two-layer lithopone grounds also appear from Saint-Rémy on"
+    },
+    "grainy white": {
+      "color": "#e9e2d2",
+      "periods": [
+        "Paris 1887"
+      ],
+      "note": "Roadway with Underpass: two-layer ground on carton, the lead-white layer rolled on with a grainy texture"
+    }
+  },
+  "canvas": {
+    "weave": 0.04,
+    "varnish": 1.1,
+    "body_by_period": {
+      "Paris 1887": 0.6,
+      "Arles 1888-1889": 0.9,
+      "Saint-Rémy summer 1889": 1.0,
+      "Saint-Rémy winter 1889-1890": 0.6,
+      "Saint-Rémy spring 1890": 0.9
+    }
+  },
+  "pigments": {
+    "lead white": "#f2eee3",
+    "zinc white": "#f5f4ee",
+    "chrome yellow lemon": "#f3dc2a",
+    "chrome yellow": "#f0b400",
+    "chrome orange": "#e8781e",
+    "orange lead": "#e0532b",
+    "yellow ochre": "#c8963e",
+    "red earth": "#9b4a2e",
+    "vermilion": "#d6402b",
+    "geranium lake": "#d8336b",
+    "carmine": "#9c1f3c",
+    "Prussian blue": "#18304f",
+    "cobalt blue": "#1f4fa8",
+    "French ultramarine": "#283487",
+    "cerulean": "#2b7bb2",
+    "emerald green": "#20a36c",
+    "viridian": "#1d6b5a",
+    "viridian (masstone)": "#264b40",
+    "French ultramarine (masstone)": "#1d255d",
+    "yellow ochre deep (masstone)": "#a56c3c"
+  },
+  "pigments_note": "The '(masstone)' entries are oil masstones for the darks: Golden Artist Colors, Munsell and CIELAB Data for Williamsburg Oils (full-strength drawdowns): viridian PG18 L* 28.0 a* -15.3 b* -0.1; ultramarine blue PB29 L* 15.1 a* 17.7 b* -37.2; French yellow ochre deep PY43 L* 52.4 a* 17.9 b* 38.4, RGB 165 108 60 (https://eclecticlight.co/wp-content/uploads/2015/01/williamsburg.pdf). The ochre deep is a modern paint standing in for the natural yellow ochre his palette documents (letter 674), not the tube he used: a full-strength drawdown, darker than the light-end 'yellow ochre' swatch. The other swatches read lighter than a full-strength drawdown (viridian here is L* 40); keep them for the light end, use the masstones in darks.",
+  "palettes": {
+    "Paris 1887": [
+      "lead white",
+      "zinc white",
+      "chrome yellow",
+      "yellow ochre",
+      "yellow ochre deep (masstone)",
+      "red earth",
+      "vermilion",
+      "carmine",
+      "cobalt blue",
+      "emerald green",
+      "viridian",
+      "viridian (masstone)"
+    ],
+    "Arles 1888-1889": [
+      "lead white",
+      "zinc white",
+      "chrome yellow lemon",
+      "chrome yellow",
+      "chrome orange",
+      "orange lead",
+      "yellow ochre",
+      "yellow ochre deep (masstone)",
+      "vermilion",
+      "geranium lake",
+      "carmine",
+      "Prussian blue",
+      "cobalt blue",
+      "French ultramarine",
+      "French ultramarine (masstone)",
+      "cerulean",
+      "emerald green",
+      "viridian",
+      "viridian (masstone)"
+    ],
+    "Saint-Rémy summer 1889": [
+      "lead white",
+      "zinc white",
+      "chrome yellow lemon",
+      "chrome yellow",
+      "orange lead",
+      "yellow ochre",
+      "yellow ochre deep (masstone)",
+      "red earth",
+      "vermilion",
+      "geranium lake",
+      "carmine",
+      "Prussian blue",
+      "cobalt blue",
+      "French ultramarine",
+      "French ultramarine (masstone)",
+      "emerald green",
+      "viridian",
+      "viridian (masstone)"
+    ],
+    "Saint-Rémy winter 1889-1890": [
+      "lead white",
+      "zinc white",
+      "chrome yellow lemon",
+      "chrome yellow",
+      "orange lead",
+      "yellow ochre",
+      "yellow ochre deep (masstone)",
+      "red earth",
+      "vermilion",
+      "geranium lake",
+      "carmine",
+      "Prussian blue",
+      "cobalt blue",
+      "French ultramarine",
+      "French ultramarine (masstone)",
+      "emerald green",
+      "viridian",
+      "viridian (masstone)"
+    ],
+    "Saint-Rémy spring 1890": [
+      "lead white",
+      "zinc white",
+      "chrome yellow lemon",
+      "chrome yellow",
+      "orange lead",
+      "geranium lake",
+      "carmine",
+      "Prussian blue",
+      "cobalt blue",
+      "French ultramarine",
+      "French ultramarine (masstone)",
+      "emerald green",
+      "viridian",
+      "viridian (masstone)"
+    ]
+  },
+  "palette_notes": {
+    "Saint-Rémy spring 1890": "From the order of 29 April 1890 (letter 863: zinc white, cobalt, Veronese green, ordinary lake, emerald green, chrome 1 and 2, orange lead, ultramarine, geranium lake) and the analysis of the Met's Roses (Centeno et al. 2017): a lead white and CaCO3 ground; blooms of eosin red lake with zinc white (in the detail they mapped, lead white in one flower and part of another, zinc white likely in the rest); a Prussian-blue horizon line over the table; a brazilwood lake with zinc white in the tabletop, and brazilwood alone in the dark red of some stems. 'carmine' stands in for the brazilwood lake (both red lakes; the profile has no brazilwood swatch): use it alone only where the photograph shows dark red (stems, buds), which did not fade much. The blooms' and the tabletop's pinks have faded to near white: paint them as the photograph shows them, zinc white with at most a trace of geranium lake where a faint pink survives (top left), never restored pink. The background ('yellow-green', letter 872) and the vase were not analysed: emerald green or viridian with chrome yellow and zinc white is the profile's choice, keyed to the photograph (background about L* 61, a* -19, b* +22; vase about L* 50, a* -27, b* +11; table about L* 68 and nearly neutral, measured on the Met's image)."
+  },
+  "mixing": "Pure colours, used 'too raw' on purpose (letter 595), each a pigment with white or two pigments, laid side by side with their complements and mixed partly on the canvas, wet into wet, so a stroke stays streaky (Pozzi 2021: 'abundant, pure colors that were mixed together on the canvas'). Write them as {\"mix\": [[pigment, parts], ...]} in the program's palette, named for what they paint ('cypress dark', 'cloud cream'). Broken tones come from streaks and neighbours, or from a little of a third pigment ('white, green and a little carmine', letter 827), never from greying complements together. The photographed blues and greys sit lower in chroma than pigment and white give: break a blue with a little carmine or red earth, as letter 827 breaks a white. No black: darks and contours are Prussian blue, alone or with a red lake for violet (Bedroom; Pozzi 2021). Paint the reference's colours as they are now: his geranium lake has faded (pinks to white, violets to blue), and the measure compares with the reference as photographed.",
+  "marks": {
+    "note": "widths as a share of the canvas width, measured on the Met's image of Wheat Field with Cypresses (about 3800 px across 93.4 cm, 41 px to the cm): contour lines and the dark dashes at the cypress edges and in the grass 2-4 mm wide, wheat and cypress strokes 4-9 mm, poppy and cornflower dabs 5-10 mm, sky and foreground sweeps 7-12 mm. Lengths: dashes 3-5 times their width (1.5-4 % of the canvas width); sweeps 5-10 times (up to 10 %). The lay-in range is the profile's choice for the thin underpainting, which the surface does not show.",
+    "accent": [
+      0.0025,
+      0.005
+    ],
+    "dash": [
+      0.005,
+      0.009
+    ],
+    "sweep": [
+      0.008,
+      0.013
+    ],
+    "lay-in": [
+      0.015,
+      0.03
+    ]
+  },
+  "brushes": {
+    "line": {
+      "tool": "round",
+      "load": 0.3,
+      "opacity": 0.8
+    },
+    "thin lay-in": {
+      "tool": "flat",
+      "load": 0.4,
+      "opacity": 0.75,
+      "pickup": 0.1,
+      "wet": 0.3
+    },
+    "white-lead base": {
+      "tool": "flat",
+      "load": 2.6,
+      "opacity": 1.0
+    },
+    "impasto sweep": {
+      "tool": "filbert",
+      "load": 2.4,
+      "opacity": 1.0,
+      "pickup": 0.3,
+      "wet": 0.35,
+      "alt_share": 0.3
+    },
+    "impasto dash": {
+      "tool": "flat",
+      "load": 2.2,
+      "opacity": 1.0,
+      "wet": 0.2,
+      "alt_share": 0.22
+    },
+    "flame": {
+      "tool": "filbert",
+      "load": 2.0,
+      "opacity": 1.0,
+      "wet": 0.15,
+      "alt_share": 0.22,
+      "bend": 0.35
+    },
+    "curl": {
+      "tool": "filbert",
+      "load": 2.2,
+      "opacity": 1.0,
+      "wet": 0.25,
+      "alt_share": 0.3,
+      "bend": 0.8
+    },
+    "contour": {
+      "tool": "round",
+      "load": 1.4,
+      "opacity": 1.0,
+      "wet": 0.1
+    },
+    "impasto dot": {
+      "tool": "round",
+      "load": 2.8,
+      "opacity": 1.0
+    },
+    "hatching": {
+      "tool": "flat",
+      "load": 0.9,
+      "opacity": 0.95,
+      "wet": 0.1
+    }
+  },
+  "brush_notes": {
+    "line": "the drawing in dilute paint: blue at Saint-Rémy, red lake in Paris; thin enough to be covered",
+    "white-lead base": "thick lead white laid first where a foreground is to be built up, colours placed on top (letter 783); optional",
+    "impasto sweep": "long strokes: give each its own path (an arc, a crescent, a wave); carry turns blue to cream along an arc; alt streaks a second colour through it",
+    "flame": "two-point touches only: bend bows each piece of a sweep",
+    "curl": "two-point touches only; a spiral or an S needs an explicit path with bend 0",
+    "contour": "over painted areas, late; Prussian blue, or Prussian blue with geranium lake for violet",
+    "impasto dot": "over dry paint: poppies, cornflowers, flower heads",
+    "hatching": "winter 1889-90 and studio repetitions: narrow touches with spaces between them (scatter, density below 1)"
+  },
+  "passes": {
+    "Paris 1887": [
+      {
+        "name": "ground",
+        "job": "the grainy white ground; nothing laid"
+      },
+      {
+        "name": "drawing",
+        "job": "dilute red-lake lines for the architecture and the angles of the road (line)"
+      },
+      {
+        "name": "washes",
+        "job": "thin washes over the drawing, some of the ground left open (thin lay-in, fill)"
+      },
+      {
+        "name": "touches",
+        "job": "short directional strokes, dots and dashes in complementary colours, area by area (impasto dash, scatter), wet"
+      },
+      {
+        "name": "rework",
+        "job": "over dry paint (dry: true): the most loaded touches, the leaves of green, yellow and red (impasto dot, impasto dash)",
+        "dry": true
+      }
+    ],
+    "Arles 1888-1889": [
+      {
+        "name": "ground",
+        "job": "white; much of it may stay open"
+      },
+      {
+        "name": "drawing",
+        "job": "the essence in the drawing, on the spot: outlines in thin paint, or long light strokes that set the perspective (line)"
+      },
+      {
+        "name": "fill",
+        "job": "the spaces filled with simplified tints in a single flow of impasto, complements side by side, uncovered spots of canvas left (impasto dash, impasto sweep), wet, in one long session"
+      },
+      {
+        "name": "retouch",
+        "job": "after drying (dry: true): a few strokes to harmonize the brushwork, not a repainting",
+        "dry": true
+      }
+    ],
+    "Saint-Rémy summer 1889": [
+      {
+        "name": "ground",
+        "job": "warm white; the skips between strokes stay open"
+      },
+      {
+        "name": "drawing",
+        "job": "dilute blue lines with a brush for the structure: horizon, hills, the cypress, the bush, the field's edge (line)"
+      },
+      {
+        "name": "underpainting",
+        "job": "the masses in thin paint, broad (thin lay-in, fill); stop when the thumbnail reads"
+      },
+      {
+        "name": "body",
+        "job": "each area in its own stroke along its form, pure colours mixed on the canvas: sky in crescents and arcs (impasto sweep, explicit paths or a fill along a flow), cypress in upward flames (flame), wheat in diagonal parallel dashes (impasto dash), bushes and grass in curls (curl); white-lead base first where a foreground is built up; skips of ground left; wet"
+      },
+      {
+        "name": "rework",
+        "job": "the paint has partly dried (dry: true): strokes over the first ones, lights and darks restated, the forms' directions sharpened",
+        "dry": true
+      },
+      {
+        "name": "contours and dots",
+        "job": "over dry paint (dry: true): dark Prussian-blue borders along the hill ridges and the cypress edges, dark dashes in the grass (contour); impasto dots for poppies and cornflowers (impasto dot). Fewest strokes, biggest effect",
+        "dry": true
+      }
+    ],
+    "Saint-Rémy winter 1889-1890": [
+      {
+        "name": "ground",
+        "job": "warm white"
+      },
+      {
+        "name": "washes",
+        "job": "sorts of washes with spirits: the masses thin and wet (thin lay-in, fill)"
+      },
+      {
+        "name": "hatchings",
+        "job": "touches or hatchings of colour with spaces between them, the wash showing through (hatching, scatter with density below 1); in a repetition, narrower and ordered along the objects"
+      },
+      {
+        "name": "last touches",
+        "job": "after drying (dry: true): hatched shading added as a last touch, as on the floors of the September 1889 Bedroom copies; the few contours (hatching, contour)",
+        "dry": true
+      }
+    ],
+    "Saint-Rémy spring 1890": [
+      {
+        "name": "ground",
+        "job": "the white lead-and-chalk ground (Roses); none of it need stay open except where the table and background show the weave through thin paint"
+      },
+      {
+        "name": "background",
+        "job": "the yellow-green wall, flat in value: short strokes in crossing directions, laid round the bouquet's silhouette rather than under it (impasto dash or impasto sweep at a lower load, scatter or fill on a flow); wet"
+      },
+      {
+        "name": "table",
+        "job": "the table in level strokes, laid as it now looks (pale grey-white, the brazilwood pink faded); its fallen petals and the green leaves on it left for the blooms and leaves passes; wet"
+      },
+      {
+        "name": "vase",
+        "job": "the green vase in strokes that follow its swell, lighter at the shoulder, darker at the sides (impasto sweep along the form, carry from light to dark green); wet"
+      },
+      {
+        "name": "blooms",
+        "job": "the mass of blooms: each rose a cluster of thick short curling strokes round its centre, white streaked with faded pink, cream and a little blue-green, two colours on one brush where the photograph shows streaks (curl, impasto dash; alt for the second colour; wet into the open paint of the neighbouring touches); buds and dark red stems in carmine; the fallen petals on the table; wet"
+      },
+      {
+        "name": "leaves",
+        "job": "the leaves as flat, pointed shapes in two or three greens, darkest viridian masstone with Prussian blue, laid between and over the blooms' edges, a few long strokes each (impasto dash, explicit strokes); wet"
+      },
+      {
+        "name": "contours",
+        "job": "dark blue lines last: the horizon line of the table (Prussian blue, over the table's pink), the vase's outline, the edges of leaves and stems, and broken blue lines in and round the blooms (contour); the paint below was still open (he finished within days, letter 872, and the canvases needed 'a good month to dry', letter 870), so no dry pass: keep wet low so the line keeps its edge"
+      }
+    ]
+  },
+  "rules": [
+    "Order the brushstrokes in the direction of the objects (letter 801): crescents and arcs in the sky, flames up the cypress, diagonals through the wheat, waves along the hills, curls in the bushes. Lay fields along a flow; give the long arcs their own paths.",
+    "The paint stands up in Arles and the summer of 1889: heavy loads and a high body (0.9 at Arles, 1 in the summer of 1889), every stroke left as it is, its ridge unsmoothed.",
+    "Leave uncovered spots of canvas: skips of ground between strokes, most in the sky and the foreground.",
+    "Pure colours side by side, complements against each other (pink and green, yellow and violet, orange and blue); break a tone with a second colour in the stroke (alt) or its neighbours, never by greying it.",
+    "Darks and contours are Prussian blue, sometimes with a red lake for violet, laid late over painted areas; never black.",
+    "Paint the reference's colours as they are now: do not restore faded pinks and violets the photograph does not show.",
+    "No smooth blends and no stippling: a varied brushstroke does the modelling.",
+    "A loaded stroke of two or three colours is a composite: the body stroke, then one to three narrow tapering, wandering streak strokes (0.3-0.5 of its width, stopping at 45-80% of its length) laid into it at wet 0.25, at the body's own load and with the body's clip (unclipped streak hairs cross the outline the body keeps). A streak thinner than the body cuts its own groove with lit lips; at the body's load it rides inside the body's crest and its colour still shows (measured on Roses, session 2)."
+  ],
+  "sources": [
+    "The Metropolitan Museum of Art, Collection API record for Wheat Field with Cypresses (1993.132; isPublicDomain: true): https://collectionapi.metmuseum.org/public/collection/v1/objects/436535",
+    "The Metropolitan Museum of Art, Collection API documentation (Open Access, CC0 data, public-domain images): https://metmuseum.github.io/",
+    "The Met's additional images of 1993.132 (three detail photographs and an X-radiograph): https://images.metmuseum.org/CRDImages/ep/original/LC-EP_1993_132_suppl_CH-001.jpg (also -002, -003, -004)",
+    "Van Gogh to Theo, Saint-Rémy, 25 June 1889, letter 783 (with the edition's notes): https://vangoghletters.org/detail/urn:mace:huc.knaw.nl:vangogh:let783",
+    "Van Gogh to Theo, Saint-Rémy, 2 July 1889, letter 784 (with the edition's notes): https://vangoghletters.org/detail/urn:mace:huc.knaw.nl:vangogh:let784",
+    "Van Gogh to Theo, Saint-Rémy, 5-6 September 1889, letter 800 (with the edition's notes): https://vangoghletters.org/detail/urn:mace:huc.knaw.nl:vangogh:let800",
+    "Van Gogh to Theo, Saint-Rémy, 10 September 1889, letter 801: https://vangoghletters.org/detail/urn:mace:huc.knaw.nl:vangogh:let801",
+    "Van Gogh to Theo, Saint-Rémy, 28 September 1889, letter 806 (with the edition's notes): https://vangoghletters.org/detail/urn:mace:huc.knaw.nl:vangogh:let806",
+    "Van Gogh, further letters quoted, each at https://vangoghletters.org/detail/urn:mace:huc.knaw.nl:vangogh:let<number>: 593, 595, 596 (to Bernard), 635, 668, 674, 689, 706 (to Gauguin), 758, 776, 777, 824, 827 (to Willemien), 829",
+    "Hendriks, Jansen, Salvant et al., A comparative study of Vincent van Gogh's Bedroom series, pp. 237-243: https://people.ece.cornell.edu/johnson/Bull-NGL-30.pdf",
+    "Pozzi, Basso, Centeno et al., Altered identity: fleeting colors and obscured surfaces in Van Gogh's Landscapes in Paris, Arles, and Saint-Rémy (Heritage Science 9:15, 2021; The Met and the Guggenheim): https://www.nature.com/articles/s40494-021-00489-1.pdf",
+    "The Metropolitan Museum of Art, Collection API record for Roses (1993.400.5; 1890; 93 x 74 cm; isPublicDomain: true): https://collectionapi.metmuseum.org/public/collection/v1/objects/436534",
+    "The Metropolitan Museum of Art, Roses (1993.400.5), collection page (the reference; not readable from this session: the site refused automated requests): https://www.metmuseum.org/art/collection/search/436534",
+    "Centeno, Hale, Carò, Cesaratto, Shibayama, Delaney, Dooley, Van der Snickt, Janssens and Stein, Van Gogh's Irises and Roses: the contribution of chemical analyses and imaging to the assessment of color changes in the red lake pigments (Heritage Science 5:18, 2017; The Met): https://heritagesciencejournal.springeropen.com/articles/10.1186/s40494-017-0131-8",
+    "Van Gogh to Theo, Saint-Rémy, 29 April 1890, letter 863 (the colour order): https://vangoghletters.org/detail/urn:mace:huc.knaw.nl:vangogh:let863",
+    "Van Gogh to Theo, Saint-Rémy, 11 May 1890, letter 870 (with the edition's notes): https://vangoghletters.org/detail/urn:mace:huc.knaw.nl:vangogh:let870",
+    "Van Gogh to Theo, Saint-Rémy, 13 May 1890, letter 872 (with the edition's notes, which identify the canvas as F 682 / JH 1979): https://vangoghletters.org/detail/urn:mace:huc.knaw.nl:vangogh:let872",
+    "Van Gogh to Willemien, Auvers-sur-Oise, 5 June 1890, letter 879: https://vangoghletters.org/detail/urn:mace:huc.knaw.nl:vangogh:let879"
+  ]
+}

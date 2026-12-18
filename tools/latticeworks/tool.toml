@@ -1,0 +1,2 @@
+summary = "A bounded integer constraint solver with ranked objectives and named conflicts for Rust and Web Workers."
+needs = []

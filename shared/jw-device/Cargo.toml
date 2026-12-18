@@ -1,0 +1,35 @@
+[package]
+name = "jw-device"
+version = "0.1.0"
+description = "Where a just-works tool runs its heavy work: the GPU when there is a real one, else every CPU core, and a report of which ran."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Every tool takes wgpu from here (`jw_device::wgpu`), so the whole repository builds one wgpu with these features
+# and nothing more: compute in WGSL on Metal, Vulkan and DirectX 12 natively (no OpenGL), and on the browser's own
+# WebGPU on wasm32 (no WebGL). No vendor SDK (CUDA and the like) is ever needed.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "metal", "vulkan", "dx12"] }
+
+# In a browser a page's Worker is single-threaded, so wgpu's handles may be treated as thread-safe there
+# (`fragile-send-sync-non-atomic-wasm`); a build with WebAssembly threads (`+atomics`) turns that off by itself.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl", "webgpu", "fragile-send-sync-non-atomic-wasm"] }
+
+[dependencies]
+clap = { version = "4", features = ["derive"], optional = true }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+pollster = "1"
+serde_json = "1"
+
+[features]
+# The `--device` flag every command line shares (`jw_device::cli::Device`). Libraries and WASM bindings leave it off.
+cli = ["dep:clap"]
+
+[lints]
+workspace = true

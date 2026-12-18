@@ -1,0 +1,2 @@
+summary = "A workbook-driven decision engine: constrained inputs, outcomes predicted by TabICL, and an evolutionary search for the best rows."
+needs = ["priorworks"]

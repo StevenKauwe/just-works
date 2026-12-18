@@ -1,0 +1,3 @@
+summary = "An oil painter in pure Rust: repaints flat shapes, film frames or a photo as bristle strokes, steady from frame to frame."
+needs = []
+web = "dist"

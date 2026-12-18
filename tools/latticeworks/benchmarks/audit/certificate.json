@@ -1,0 +1,20 @@
+{
+  "seed": 1729,
+  "price_scale": 1000000,
+  "proofs": [
+    {
+      "integer_lower": -632,
+      "witness": -632,
+      "lp": -632.0,
+      "fractional_columns": 0,
+      "lp_ns": 126301417
+    },
+    {
+      "integer_lower": -61,
+      "witness": -61,
+      "lp": -61.0,
+      "fractional_columns": 50,
+      "lp_ns": 110625500
+    }
+  ]
+}

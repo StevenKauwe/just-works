@@ -1,0 +1,3 @@
+summary = "TabICL v2 tabular prediction in safe Rust: fit and predict natively or entirely in the browser."
+needs = []
+web = "dist"

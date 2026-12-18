@@ -1,0 +1,10 @@
+[package]
+name = "brushworks-kit"
+description = "The brush kit: seeded stroke and stamp plans, time, easing, motion principles, geometry, colour, and spectral (Kubelka-Munk) pigment mixing."
+version = "0.6.2"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,21 @@
+[package]
+name = "speechworks-vad"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Pure Rust streaming Silero voice activity detection with retained audio context"
+
+[features]
+default = []
+profile = []
+
+[dependencies]
+matrixmultiply = "0.3"
+
+# The workspace lints, except `unsafe_code = "forbid"`: the SIMD kernels (x86, NEON, wasm32 simd128) call
+# `unsafe` intrinsics. Keep this table in step with [workspace.lints] in the root Cargo.toml.
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"

@@ -1,0 +1,130 @@
+name: ci
+# Monorepo, not mono-deploy: a pull request and a push to main check only what the change touches (`jw affected`
+# follows the crates' dependencies through Cargo.lock), and a nightly run checks everything as the safety net.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "30 11 * * *" # 6:30 AM Eastern, after the overnight jobs have merged
+  workflow_dispatch:
+
+# A newer push to a pull request replaces its run; runs on main never cancel each other, since each checks only
+# what its own push changed.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      core: ${{ steps.affected.outputs.core }}
+      tools: ${{ steps.affected.outputs.tools }}
+      threads: ${{ steps.affected.outputs.threads }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - id: affected
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: |
+          case "$EVENT" in
+            pull_request|push) plan=$(cargo run -q -p jw -- affected --base "$BASE" --json) ;;
+            # Nightly and by hand: everything, unless nothing landed on main since the last night.
+            *) if [ "$EVENT" = schedule ] && [ -z "$(git log -1 --since='24 hours ago' --format=%H)" ]; then
+                 plan='{"core":false,"tools":[]}'
+               else
+                 plan=$(cargo run -q -p jw -- affected --all --json)
+               fi ;;
+          esac
+          echo "$plan"
+          echo "core=$(jq -c .core <<<"$plan")" >> "$GITHUB_OUTPUT"
+          echo "tools=$(jq -c .tools <<<"$plan")" >> "$GITHUB_OUTPUT"
+          threads=$(for t in $(jq -r '.tools[]' <<<"$plan"); do
+            grep -q '^threads:' "tools/$t/justfile" && echo "$t"
+          done | jq -Rnc '[inputs]')
+          echo "threads=$threads" >> "$GITHUB_OUTPUT"
+
+  # The jw CLI and the crates in shared/.
+  cli:
+    needs: plan
+    if: needs.plan.outputs.core == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+      - run: just check-cli
+
+  check:
+    needs: plan
+    if: needs.plan.outputs.tools != '[]'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: ${{ fromJSON(needs.plan.outputs.tools) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.tool }}
+      # Pinned model downloads (checked by SHA-256 in each tool's recipes) are fetched once, not on every run.
+      - uses: actions/cache@v4
+        with:
+          path: tools/${{ matrix.tool }}/models
+          key: models-${{ matrix.tool }}-${{ hashFiles(format('tools/{0}/weights.sha256', matrix.tool), format('tools/{0}/models.lock.json', matrix.tool)) }}
+      - id: wb
+        run: echo "version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' Cargo.lock)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just${{ steps.wb.outputs.version && format(',wasm-bindgen-cli@{0}', steps.wb.outputs.version) || '' }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@v6
+      - run: just ${{ matrix.tool }} check
+
+  # Only this job uses nightly: WebAssembly threads need -Z build-std to rebuild std with atomics.
+  threads:
+    needs: plan
+    if: needs.plan.outputs.threads != '[]'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: ${{ fromJSON(needs.plan.outputs.threads) }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: threads-${{ matrix.tool }}
+      - id: wb
+        run: echo "version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' Cargo.lock)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just${{ steps.wb.outputs.version && format(',wasm-bindgen-cli@{0}', steps.wb.outputs.version) || '' }}
+      - run: just ${{ matrix.tool }} threads
+
+  # The one required check: green when the plan passed and every check it asked for passed; a check the change
+  # does not touch is skipped, which counts as passing.
+  ci:
+    needs: [plan, cli, check, threads]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          [ "${{ needs.plan.result }}" = success ] || exit 1
+          for r in "${{ needs.cli.result }}" "${{ needs.check.result }}" "${{ needs.threads.result }}"; do
+            case "$r" in success|skipped) ;; *) exit 1 ;; esac
+          done

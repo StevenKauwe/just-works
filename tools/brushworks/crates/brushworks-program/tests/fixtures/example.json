@@ -1,0 +1,33 @@
+{
+  "format": "brushworks-program/1",
+  "title": "Reeds at dusk",
+  "notes": ["Two layers share the same shoreline."],
+  "canvas": {"width": 144, "height": 96, "ground": "linen"},
+  "palette": {
+    "linen": "#d9d2c0",
+    "blue": "#2d5fa8",
+    "ochre": "#e3b54b",
+    "shallows": {"mix": [["blue", 2], ["ochre", 1]]}
+  },
+  "brushes": {
+    "broad": {"tool": "filbert", "load": 1.2},
+    "tip": {"tool": "round", "pickup": 0.8}
+  },
+  "regions": {
+    "water": {"points": [[0, 42], [144, 35], [144, 96], [0, 96]], "feather": 2}
+  },
+  "passes": [
+    {"name": "water", "items": [
+      {"fill": {"seed": 3, "region": "water", "brush": "broad", "width": 14, "spacing": 10,
+                "length": 36, "colors": [["blue", 1], ["shallows", 3]], "angle": 2, "angle_jitter": 4, "wobble": 2}},
+      {"stroke": {"seed": 17, "brush": "broad", "load": 1.6, "wet": 0.3, "pickup": 0.8,
+                  "path": [[12, 52], [67, 41], [126, 43]], "widths": [4, 8, 3],
+                  "color": "blue", "alt": "linen", "carry": "shallows", "clip": "water"}}
+    ]},
+    {"name": "reeds", "dry": true, "items": [
+      {"scatter": {"seed": 4, "region": "water", "brush": "tip", "spacing": 16, "size": [3, 6],
+                   "aspect": [1.5, 2.7], "flow": [[18, 64, 65], [130, 50, 95]], "angle_jitter": 8,
+                   "bend": [-0.2, 0.2], "density": 0.6, "color": "ochre"}}
+    ]}
+  ]
+}

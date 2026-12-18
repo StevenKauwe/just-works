@@ -1,0 +1,23 @@
+{
+  "sheet": 0,
+  "columns": [
+    { "name": "campaign_id", "role": "Id", "kind": "Category", "domain": {} },
+    { "name": "email_k", "role": "Input", "kind": "Number", "domain": { "ranges": [[0, 40]] } },
+    { "name": "search_k", "role": "Input", "kind": "Number", "domain": { "ranges": [[0, 60]], "presence": "optional" } },
+    { "name": "events_k", "role": "Input", "kind": "Number", "domain": { "ranges": [[5, 30]], "presence": "optional" } },
+    { "name": "region", "role": "Input", "kind": "Category", "domain": { "classes": ["north", "south", "west"] } },
+    {
+      "name": "new_customers", "role": "Output", "kind": "Number", "domain": {},
+      "goal": { "mode": "AtLeast", "lo": 250, "hi": 0 }
+    },
+    {
+      "name": "customers_per_k", "role": "Merit", "kind": "Number", "domain": {},
+      "formula": "[new_customers] / ([email_k] + coalesce([search_k], 0) + coalesce([events_k], 0))",
+      "goal": { "mode": "AtLeast", "lo": 3, "hi": 0 }
+    }
+  ],
+  "collections": [
+    { "name": "Budget", "columns": [0, 1, 2], "counts": [1, 2, 3], "sum": [20, 80] }
+  ],
+  "tournament": { "population": 32, "generations": 6, "seed": 7, "aggregate": "Product" }
+}

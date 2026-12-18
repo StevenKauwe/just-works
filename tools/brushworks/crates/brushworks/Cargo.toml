@@ -1,0 +1,21 @@
+[package]
+name = "brushworks"
+description = "An oil painter in pure Rust: repaints recorded shapes (or a photo) as bristle strokes with wet pickup, spectral pigment mixing and lit relief, steady from frame to frame. On the GPU (wgpu, chosen through jw-device) or the CPU."
+version = "0.6.2"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+brushworks-kit = { path = "../brushworks-kit" }
+brushworks-paint = { path = "../brushworks-paint" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+jw-device = { path = "../../../../shared/jw-device" }
+rayon = "1"
+bytemuck = { version = "1", features = ["derive"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = "0.4"
+
+[lints]
+workspace = true

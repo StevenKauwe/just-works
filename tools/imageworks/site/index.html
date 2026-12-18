@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ImageWorks</title>
+<meta name="description" content="Make photos and pictures ready for the web: upright, shrunk to fit and free of hidden details. Runs in your browser.">
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f7f6f3;
+    --surface: #ffffff;
+    --text: #1d1f22;
+    --muted: #5c6168;
+    --line: #d9d6cf;
+    --accent: #1f6f5c;
+    --accent-text: #ffffff;
+    --good-bg: #e2f2ec;
+    --good-text: #14513f;
+    --warn-bg: #fbf1dc;
+    --warn-text: #6b4a08;
+    --focus: #0b62d6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #17191c;
+      --surface: #212428;
+      --text: #ecedee;
+      --muted: #a3a8af;
+      --line: #3a3e44;
+      --accent: #5fc3a8;
+      --accent-text: #0d1f1a;
+      --good-bg: #1c3a31;
+      --good-text: #a9e6d3;
+      --warn-bg: #3b3018;
+      --warn-text: #f1d596;
+      --focus: #8ab8ff;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  .page {
+    max-width: 40rem;
+    min-height: 100vh;
+    min-height: 100dvh;
+    margin: 0 auto;
+    padding: 2rem 1rem 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+  }
+  h1 { margin: 0 0 .35rem; font-size: 1.75rem; line-height: 1.2; letter-spacing: -.01em; }
+  header p { margin: 0; color: var(--muted); }
+  main { flex: 1; display: flex; flex-direction: column; gap: 1rem; }
+
+  .visually-hidden {
+    position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+  }
+
+  .drop {
+    display: block;
+    padding: 1.75rem 1rem;
+    border: 2px dashed var(--line);
+    border-radius: .75rem;
+    background: var(--surface);
+    text-align: center;
+    cursor: pointer;
+    transition: border-color .15s, background-color .15s;
+  }
+  .drop strong { display: block; font-size: 1.05rem; }
+  .drop span { color: var(--muted); font-size: .9rem; }
+  .drop:hover, .drop.over { border-color: var(--accent); }
+  .drop.over { background: var(--good-bg); }
+  .drop:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+  .controls {
+    display: grid;
+    gap: .9rem;
+    padding: .9rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: .75rem;
+  }
+  .controls fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+  .controls legend, .controls .label { padding: 0; margin-bottom: .3rem; font-weight: 600; font-size: .9rem; }
+  .choices { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+  .choices label { display: inline-flex; align-items: center; gap: .35rem; }
+  .button.quiet[aria-pressed="true"] { border-color: var(--accent); background: var(--good-bg); color: var(--good-text); font-weight: 600; }
+  input[type="number"] {
+    width: 6.5rem;
+    padding: .3rem .5rem;
+    border: 1px solid var(--line);
+    border-radius: .5rem;
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+  }
+  input[type="radio"], input[type="range"] { accent-color: var(--accent); }
+  input[type="range"] { flex: 1; min-width: 8rem; max-width: 18rem; }
+  input:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .unit, #quality-value { color: var(--muted); font-size: .9rem; font-variant-numeric: tabular-nums; }
+  .off { opacity: .55; }
+
+  .bar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: 1.5rem; }
+  #status { margin: 0; color: var(--muted); font-size: .9rem; }
+
+  #results { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
+  .row {
+    display: grid;
+    grid-template-columns: 4.5rem 1fr;
+    gap: .75rem 1rem;
+    padding: .75rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: .75rem;
+  }
+  .row img, .row .noimg {
+    width: 4.5rem; height: 4.5rem;
+    border-radius: .5rem;
+    object-fit: cover;
+    background: var(--bg);
+  }
+  .info { min-width: 0; }
+  .name { margin: 0; font-size: 1rem; font-weight: 600; overflow-wrap: anywhere; }
+  .sizes { margin: 0; color: var(--muted); font-size: .9rem; font-variant-numeric: tabular-nums; }
+  .note { margin: .25rem 0 0; color: var(--muted); font-size: .9rem; }
+  .device { margin-top: .1rem; font-size: .8rem; }
+  .saved {
+    display: inline-block;
+    margin-left: .35rem;
+    padding: 0 .5rem;
+    border-radius: 999px;
+    background: var(--good-bg);
+    color: var(--good-text);
+    font-weight: 600;
+  }
+  .problem {
+    margin: .4rem 0 0;
+    padding: .4rem .6rem;
+    border-radius: .5rem;
+    background: var(--warn-bg);
+    color: var(--warn-text);
+    font-size: .9rem;
+    overflow-wrap: anywhere;
+  }
+  .actions { grid-column: 1 / -1; }
+
+  .button {
+    display: inline-block;
+    padding: .55rem 1rem;
+    border: 1px solid var(--accent);
+    border-radius: .5rem;
+    background: var(--accent);
+    color: var(--accent-text);
+    font: inherit;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .button.quiet { background: transparent; color: var(--text); border-color: var(--line); font-weight: 400; padding: .3rem .7rem; font-size: .9rem; }
+  .button:hover { filter: brightness(1.08); }
+  .button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  @media (max-width: 26rem) {
+    .actions .button { display: block; text-align: center; }
+  }
+
+  footer { color: var(--muted); font-size: .85rem; }
+  footer p { margin: 0; }
+  footer a { color: inherit; }
+  footer a:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { .drop { transition: none; } }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>ImageWorks</h1>
+    <p>Make photos and pictures ready for the web: turned upright, shrunk to fit, and saved with no location, camera or other hidden details. Runs in your browser: your photo never leaves this device.</p>
+  </header>
+
+  <main>
+    <label class="drop" id="drop" for="picker">
+      <input class="visually-hidden" id="picker" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+      <strong>Choose photos</strong>
+      <span>or drop or paste them here. JPEG, PNG or WebP.</span>
+    </label>
+
+    <form class="controls" id="controls" aria-label="How to save">
+      <fieldset>
+        <legend>Longest side</legend>
+        <div class="choices">
+          <button class="button quiet" type="button" data-side="1280" aria-pressed="false">1280</button>
+          <button class="button quiet" type="button" data-side="2048" aria-pressed="true">2048</button>
+          <button class="button quiet" type="button" data-side="3840" aria-pressed="false">3840</button>
+          <label class="visually-hidden" for="side">Longest side in pixels</label>
+          <input id="side" type="number" inputmode="numeric" min="16" max="16384" step="1" value="2048">
+          <span class="unit" aria-hidden="true">pixels. Smaller pictures are never enlarged.</span>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Format</legend>
+        <div class="choices">
+          <label><input type="radio" name="format" value="jpeg" checked> JPEG</label>
+          <label><input type="radio" name="format" value="png"> PNG</label>
+          <label><input type="radio" name="format" value="webp"> WebP (lossless)</label>
+        </div>
+      </fieldset>
+
+      <div id="quality-row">
+        <label class="label" for="quality" style="display:block">JPEG quality</label>
+        <div class="choices">
+          <input id="quality" type="range" min="1" max="100" step="1" value="80">
+          <output id="quality-value" for="quality">80</output>
+        </div>
+      </div>
+    </form>
+
+    <div class="bar">
+      <p id="status" role="status" aria-live="polite"></p>
+      <button class="button quiet" id="clear" type="button" hidden>Clear</button>
+    </div>
+
+    <ul id="results" aria-label="Photos"></ul>
+
+    <noscript><p class="problem">ImageWorks needs JavaScript to prepare photos on this device.</p></noscript>
+  </main>
+
+  <footer>
+    <p>Runs in your browser: nothing is uploaded. Free to copy: MIT or Apache-2.0. <a href="https://github.com/StevenKauwe/just-works/tree/main/tools/imageworks">Source</a>.</p>
+  </footer>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

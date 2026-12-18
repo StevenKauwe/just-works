@@ -1,0 +1,17 @@
+[package]
+name = "cueworks"
+description = "A music video is code: BrushWorks films driven by a song's timing map, rendered frame-exact to PNG."
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+brushworks = { path = "../../../brushworks/crates/brushworks" }
+brushworks-paint = { path = "../../../brushworks/crates/brushworks-paint" }
+pollster = "0.4"
+image = { version = "0.25", default-features = false, features = ["png"] }
+cueworks-timing = { path = "../cueworks-timing" }
+
+[lints]
+workspace = true

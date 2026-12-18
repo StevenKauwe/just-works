@@ -1,0 +1,363 @@
+{
+  "format": "handling-profile/1",
+  "painter": "Gustave Courbet (1819-1877)",
+  "lesson": "courbet.md",
+  "view_deg": 20,
+  "view_note": "No source opened here says how far Courbet stood from his landscapes or meant them to be seen from. This profile assumes about 4 m from a canvas the size of the reference (The Source of the Loue, 142 cm wide): a view about 20 degrees wide. Judge the picture there (impression compare --view-deg 20); then look close (about 35 degrees), where the knife's slabs, their broken edges and the dark between them must read as paint.",
+  "periods": {
+    "1859-1863": "The Diligence in the Snow (1860): white paint for rocks and snow 'heaped on, smoothed or scraped back with a palette knife', the forest 'a dry brush drawn through a layer of black paint on white' (National Gallery, London); the knife used 'in preference to, but not entirely replacing, brushes'",
+    "1864-1866 Franche-Comte and the coast": "the Loue and Puits-Noir pictures, the Grotto of Sarrazine, The Black Rocks at Trouville: a dark ground; rock and water laid with the knife over it, scraped back and laid again; brushes for drawing, figures, foliage and the thinner passages; glazes and heavy scumbles over dark underpaint",
+    "1869-1877 seas, still lifes and exile": "The Wave (c. 1869): thick knifed-on paint, the ground left showing on the beach; Still Life with Apples and a Pomegranate (1871-2): a warm grey ground under a thin dark reddish-brown layer laid over the whole canvas; Landscape with Stag (1873, a workshop period): reddish-brown ground, knife, paint applied with a sponge"
+  },
+  "grounds": {
+    "dark brown": {
+      "color": "#3c2e1e",
+      "periods": [
+        "1859-1863",
+        "1864-1866 Franche-Comte and the coast"
+      ],
+      "note": "Paysage du Jura (begun 1864) is 'peint sur un fond sombre, comme presque tous les paysages du maître' (Güdel 2017); Herding: the canvas usually 'préparé par Courbet par une couche noire'; Black Rocks at Trouville: 'a dark ground that breaks through to the surface' (NGA); Landscape with Stag: 'the traditional reddish brown ground' (AGNSW). The colour is this profile's measurement of what shows between the knife slabs in the reference's foam (the warm dark cluster of the Met image, L* 20); the 1859-1863 grounds are not reported in the sources opened here, so the dark brown there is an assumption"
+    },
+    "black": {
+      "color": "#1c1812",
+      "periods": [
+        "1864-1866 Franche-Comte and the coast"
+      ],
+      "note": "Herding's 'couche noire' taken literally; the colour is the darkest cluster between the slabs of the reference's lower foam. Use it where the dark between the touches reads black rather than brown"
+    },
+    "warm grey": {
+      "color": "#8c8474",
+      "periods": [
+        "1869-1877 seas, still lifes and exile"
+      ],
+      "note": "Still Life with Apples and a Pomegranate: 'a relatively thick layer of warm grey ground', 'lead white and ivory black with some yellow earth and vermilion added' (Herring 2019). Its colour is not reported: this is a mixture of those pigments, assumed. Lay the 'dark underlayer' pass over it at once: that layer, not the grey, is what the painting is worked on"
+    }
+  },
+  "canvas": {
+    "weave": 0.05,
+    "varnish": 1.05,
+    "body_by_period": {
+      "1859-1863": 0.65,
+      "1864-1866 Franche-Comte and the coast": 0.65,
+      "1869-1877 seas, still lifes and exile": 0.8
+    },
+    "body_note": "Calibration strips for this profile (300 px, the same knife fill over a dried brush underlayer at body 0.8, 0.65 and 0.45): at 0.8 the slabs read as moulded plastic lozenges, much stronger relief than the Met's photograph of the foam; at 0.65 the slabs still catch light along their edges; at 0.45 they flatten into colour patches. 0.65 for the 1860s; 0.8 for the wave's wall of paint is untested. The weave shows through his thin passages (the mill wall), so it is a little higher than the other profiles' 0.03."
+  },
+  "pigments": {
+    "lead white": "#f2eee3",
+    "ivory black": "#141312",
+    "lamp black (masstone)": "#0a0a0b",
+    "raw umber": "#353027",
+    "burnt umber": "#3b312c",
+    "yellow ochre": "#c8963e",
+    "raw sienna": "#9a5f25",
+    "red earth": "#8f3b22",
+    "burnt sienna": "#662d18",
+    "vermilion": "#d6402b",
+    "red lake": "#8c2236",
+    "cadmium yellow": "#f6c51e",
+    "viridian": "#1d6b5a",
+    "viridian (masstone)": "#264b40",
+    "French ultramarine": "#283487",
+    "French ultramarine (masstone)": "#1d255d",
+    "cobalt blue": "#1f4fa8"
+  },
+  "pigments_note": "Raw umber, burnt umber, raw sienna and burnt sienna are oil masstones from Golden Artist Colors, Munsell and CIELAB Data for Williamsburg Oils (full RGB of the full-strength drawdowns: raw umber PBr7 53 48 39, burnt umber PBr7 59 49 44, raw sienna PY43 154 95 37, burnt sienna PR102 102 45 24; https://eclecticlight.co/wp-content/uploads/2015/01/williamsburg.pdf). The viridian and ultramarine masstones are from the same table, as in the other profiles. Ivory black there is L* 18.9 (#2e2f2f); the reference's cave measures L* 3 in the Met photograph and the engine can't mix darker than its darkest pigment, so 'ivory black' here is set to #141312 (L* about 6), an assumption for the deepest note. The other swatches are the ones the other profiles use. Which pigments he used in the reference is not reported in any source opened here: the list is built from the pigments found in the National Gallery's Courbet still life (1871-2) and the tones Herding lists as his. lamp black (masstone) (#0a0a0b, L* 2.8) goes below ivory black's L* 6 for the cave's deepest note (L* 3): the same assumption, one step further.",
+  "palettes": {
+    "1859-1863": [
+      "lead white",
+      "ivory black",
+      "lamp black (masstone)",
+      "raw umber",
+      "burnt umber",
+      "yellow ochre",
+      "red earth",
+      "burnt sienna",
+      "vermilion",
+      "French ultramarine",
+      "French ultramarine (masstone)",
+      "viridian",
+      "viridian (masstone)"
+    ],
+    "1864-1866 Franche-Comte and the coast": [
+      "lead white",
+      "ivory black",
+      "lamp black (masstone)",
+      "raw umber",
+      "burnt umber",
+      "yellow ochre",
+      "raw sienna",
+      "red earth",
+      "burnt sienna",
+      "vermilion",
+      "cadmium yellow",
+      "French ultramarine",
+      "French ultramarine (masstone)",
+      "cobalt blue",
+      "viridian",
+      "viridian (masstone)"
+    ],
+    "1869-1877 seas, still lifes and exile": [
+      "lead white",
+      "ivory black",
+      "lamp black (masstone)",
+      "yellow ochre",
+      "red earth",
+      "burnt sienna",
+      "vermilion",
+      "red lake",
+      "cadmium yellow",
+      "French ultramarine",
+      "French ultramarine (masstone)",
+      "cobalt blue",
+      "viridian",
+      "viridian (masstone)"
+    ]
+  },
+  "mixing": "Earth colours, black and white do most of the work: Herding names his preferred tones as 'noir, brun foncé, brun clair, rouge, orange, beige, jaune, bleu ultramarin, bleu de cobalt, gris foncé, gris clair, noir, vert turquoise, vert épinard' and calls them 'couleurs de terre'. Write mixtures as {\"mix\": [[pigment, parts], ...]} named for what they paint ('foam light', 'rock dark'). Lights are lead white greyed with a little ochre and a trace of ivory black, never pure white: the reference's brightest foam is L* 89 and a cool green-grey (a* -2 to -3, b* 10-15). Raw umber turns the foam cream; foam top = lead white 16, yellow ochre 0.6, ivory black 0.02 (L* 82); foam light = lead white 12, yellow ochre 0.6, ivory black 0.05 (L* 73) (Loue s1). Rock and water lights share one family; the rock's are darker and a touch redder. Greens are ochre or raw sienna with cadmium yellow, a little black and a little viridian (his 'vert épinard'); keep them low in value. Darks: raw or burnt umber, burnt sienna and black; the cave is black. Raw umber and ivory black are strong in Kubelka-Munk mixing: start with less than looks right. Pure cool notes (cobalt, ultramarine, viridian) only as a whisper in a light, for the 'soft pink, blue, and gray' the NGA sees in the Loue's rocks. His rock is warm (b* 14-16): rock warm = lead white 2.5, raw umber 0.8, yellow ochre 0.8, red earth 0.15; rock warm light = 5/0.6/0.8/0.12; rock warm dark = raw umber 2, yellow ochre 1.8, lead white 0.3, burnt sienna 0.5; rock warm deep = raw umber 2, burnt sienna 0.7, ivory black 0.5, yellow ochre 0.7 (Loue s2, within 1-2 L* of his clusters). Moss on the Loue is gold: moss gold = yellow ochre 3, raw sienna 1, cadmium yellow 0.5, raw umber 1 (L* 47, b* 34); moss fleck = cadmium yellow 1, yellow ochre 2, raw sienna 0.5, lead white 0.4, viridian 0.03.",
+  "marks": {
+    "note": "share of canvas width, measured on the Met's photograph of The Source of the Loue (142.2 cm wide; 3726 px after cropping the frame liner, 26.2 px/cm): flecks of the foam's lace and the knife's broken edges 2-6 mm; mill timbers, window bars, the narrow knife drags in the water, moss dabs 4-15 mm; knife slabs in the foam 1.5-4.5 cm long and 0.6-1.5 cm wide, rock planes 2-6 cm; the big sheets of foam, the rock faces' planes and the wall's thin rubbed passages 6-12 cm",
+    "fleck": [
+      0.0015,
+      0.004
+    ],
+    "feature": [
+      0.003,
+      0.011
+    ],
+    "slab": [
+      0.011,
+      0.042
+    ],
+    "mass": [
+      0.042,
+      0.085
+    ]
+  },
+  "brushes": {
+    "underlayer": {
+      "tool": "flat",
+      "load": 0.8,
+      "opacity": 1.0,
+      "pickup": 0.2,
+      "wet": 0.3
+    },
+    "thin rub": {
+      "tool": "flat",
+      "load": 0.35,
+      "opacity": 0.85,
+      "pickup": 0.3,
+      "wet": 0.4
+    },
+    "brush plane": {
+      "tool": "flat",
+      "load": 1.1,
+      "opacity": 1.0,
+      "wet": 0.3
+    },
+    "knife slab": {
+      "tool": "knife",
+      "load": 1.6,
+      "opacity": 1.0,
+      "tooth": 0.1
+    },
+    "knife drag": {
+      "tool": "knife",
+      "load": 0.9,
+      "opacity": 1.0,
+      "tooth": 0.5
+    },
+    "knife lace": {
+      "tool": "knife",
+      "load": 1.0,
+      "opacity": 1.0,
+      "tooth": 0.9
+    },
+    "dry brush": {
+      "tool": "flat",
+      "load": 0.4,
+      "opacity": 1.0,
+      "tooth": 0.4
+    },
+    "scumble": {
+      "tool": "filbert",
+      "load": 0.9,
+      "opacity": 0.7,
+      "tooth": 0.3
+    },
+    "veil": {
+      "tool": "flat",
+      "load": 0.3,
+      "opacity": 0.4
+    },
+    "sponge": {
+      "tool": "filbert",
+      "load": 0.5,
+      "opacity": 0.9,
+      "tooth": 0.7
+    },
+    "drawing": {
+      "tool": "round",
+      "load": 1.0,
+      "opacity": 1.0,
+      "wet": 0.15
+    },
+    "dab": {
+      "tool": "filbert",
+      "load": 1.2,
+      "opacity": 1.0,
+      "wet": 0.25
+    },
+    "scraped thin": {
+      "tool": "knife",
+      "load": 0.4,
+      "opacity": 0.4,
+      "tooth": 0.0
+    },
+    "scraped streak": {
+      "tool": "flat",
+      "load": 0.4,
+      "opacity": 0.7,
+      "alt_share": 0.25
+    },
+    "scraped through": {
+      "tool": "knife",
+      "load": 1.0,
+      "opacity": 1.0,
+      "tooth": 0.5
+    },
+    "scraped film": {
+      "tool": "knife",
+      "load": 0.5,
+      "opacity": 0.65,
+      "tooth": 0.0
+    }
+  },
+  "brush_notes": {
+    "underlayer": "the dark lay-in over the ground in thin brown, black and umber: the 'very dark underlying colour' the knife breaks over. Lay it, then a dry pass, so the knife has a textured dried surface to break over",
+    "thin rub": "thin brown and ochre rubbed over the dark where he used little paint (the mill wall, the cave's edges); the weave shows through. Semi-opaque, so it lightens the dark only partly",
+    "knife slab": "a covering slab of light: rock planes and the big sheets of foam. Hard sides, no bristle marks. Even at tooth 0.1 it breaks a little over the dried relief below. Calibration: on a dried brush underlayer at body 0.8 the slab ends print rounded, not square: lay the slab's long side along the plane and let the next slab overlap its end. Its ends always print rounded and slanted; give a straight end with a clip polygon on the stroke, or hide it under the next plane or a crack. How much any toothed stroke lays depends on the relief under it, not tooth alone: over a brushed underlayer the knife still lays something at tooth 1.0, on bare canvas almost nothing from 0.5",
+    "knife drag": "the same paint dragged thin so it catches only the ridges: the broken lights of the water and the rock's grain, the dark showing in the gaps. Over dried paint only (a dry pass); on bare canvas it lays little. The knife levels relief: over a dried thick slab a drag (or a dry brush) follows the slab's own surface and covers almost solid; drag over brushed relief or a thin light",
+    "knife lace": "flecks of the foam's lace and the light edges of the knife marks in the rocks ('petits traits clairs', Güdel): short, sparse, high tooth. Calibration: load 1.0 at tooth 1.0 left a scatter of flecks along the path",
+    "dry brush": "a dry flat dragged so it catches the relief: the Diligence's forest, the timbers' lit edges, the weathered wall",
+    "scumble": "the heavy scumble of light over darker underpaint ('heavy, vigorous scumbling over a deep blue underpaint', Mention, of the Grotto of Sarrazine's water): over dried paint, semi-opaque, broken by tooth",
+    "veil": "his glazes: there is no transparent glaze in this engine; a thin semi-opaque pass over dried paint is the nearest. It lightens a dark it passes over",
+    "sponge": "documented only for Landscape with Stag (1873, a workshop period) and in a newspaper account of the 2006 exhibition ('also rags and even his fingers', Baltimore Sun); not shown to be in the reference. A short broken dab, if a passage needs it",
+    "drawing": "brush drawing where a line is wanted: the mill's timbers and windows, a branch, the signature. The NGA notes that in La Grotte de la Loue the knife was used everywhere 'except in the diminutive figure'",
+    "dab": "foliage and moss: the brush, not the knife, in dabs and short strokes",
+    "scraped thin": "a light scraped to a film, the dark through it: a semi-opaque knife film of the greyed light over dried dark (Loue s1: opacity about 0.4 reads like his thin greys). Laid as paint: nothing removes paint",
+    "scraped streak": "the dark showing through a light in straight, smooth-sided parallel lines, as his scrapes are at the Met's full resolution: a flat veil of the light whose alt bristles carry the dark (give alt = the dark; share 0.18-0.35, opacity 0.6-0.85), over dried dark; or narrow round strokes of the dark over a scraped-thin film. Vary length and angle. Never make streaks with tooth: tooth breaks are a crumbly speckle",
+    "scraped through": "the dark back on the ridges of a light, the light left in the hollows: lay a thin light (load 0.4), dry, then the dark with this knife at tooth about 0.5. Over a thick slab it fails: the knife levels relief, so the slab's surface is all ridge",
+    "scraped film": "his scraped and veiled rock planes (the overhang, the cliff at 1:1): a semi-opaque knife film over a dried brushed warm middle. Gave his overhang better than any slab (Loue s2). One or two pulls per plane at varied angles; parallel pulls read as boards"
+  },
+  "passes": {
+    "1859-1863": [
+      {
+        "name": "ground",
+        "job": "dark brown (assumed); nothing laid"
+      },
+      {
+        "name": "dark lay-in",
+        "job": "the masses in their darks, thin: forest, road, rocks, sky's darkest clouds (underlayer; fill)"
+      },
+      {
+        "name": "knife",
+        "job": "after drying (dry: true): white for snow and rocks heaped on and smoothed with the knife (knife slab), then dragged thin where it breaks (knife drag)",
+        "dry": true
+      },
+      {
+        "name": "scraped back",
+        "job": "dry: where he scraped, lay what the scrape revealed back as paint (scraped thin, scraped streak, scraped through). Few, varied in size and angle, where the reference shows the dark through a light",
+        "dry": true
+      },
+      {
+        "name": "accents",
+        "job": "after drying (dry: true): the carriage, the figures and the few lights, by brush (drawing)",
+        "dry": true
+      }
+    ],
+    "1864-1866 Franche-Comte and the coast": [
+      {
+        "name": "ground",
+        "job": "dark brown or black; nothing laid"
+      },
+      {
+        "name": "dark lay-in",
+        "job": "the value masses in their darks: the cave black, the rock's shadows, the wall and the water in thin dark brown, the greens as dark olive. Thin, brushed; leave the ground where it is as dark as the picture (underlayer; fill along each mass's direction)"
+      },
+      {
+        "name": "middle tones",
+        "job": "still wet: the rock's middle planes and the wall's ochre, rubbed thin (thin rub, brush plane); the dark kept showing between them. Stop when the thumbnail reads"
+      },
+      {
+        "name": "knife lights",
+        "job": "after drying (dry: true): the light planes of the rock and the sheets of foam laid with the knife over the dried, textured dark (knife slab), then dragged so they break (knife drag). Largest planes first; slabs along the planes of the rock, level in the falls, along the current in the race",
+        "dry": true
+      },
+      {
+        "name": "scraped and worked",
+        "job": "dry: where he scraped, lay what the scrape revealed back as paint (scraped thin, scraped streak, scraped through). Few, varied in size and angle, where the reference shows the dark through a light",
+        "dry": true
+      },
+      {
+        "name": "lace and accents",
+        "job": "after drying (dry: true): the lace of the foam and the light flecks on the rock (knife lace); moss and foliage dabbed by brush (dab); timbers, windows and the darkest accents drawn by brush (drawing); a heavy scumble of light over a dark where the water is milky (scumble)",
+        "dry": true
+      }
+    ],
+    "1869-1877 seas, still lifes and exile": [
+      {
+        "name": "ground",
+        "job": "warm grey; nothing laid"
+      },
+      {
+        "name": "dark underlayer",
+        "job": "a very thin dark reddish-brown over the whole canvas (red earth, vermilion, black; thin rub, fill), the 'darker base' the picture is worked up on"
+      },
+      {
+        "name": "lay-in",
+        "job": "after drying (dry: true): the masses in their middle colours, by brush (brush plane, fill)",
+        "dry": true
+      },
+      {
+        "name": "knife",
+        "job": "still wet: the wave's wall of knifed-on paint, the crests and foam (knife slab, knife drag); the sea's surface mostly by brush; the ground left showing where he left it (the wave's beach)"
+      },
+      {
+        "name": "finishing",
+        "job": "after drying (dry: true): the glazes as veils, the few accents (veil, drawing)",
+        "dry": true
+      }
+    ]
+  },
+  "rules": [
+    "Work up from the dark: the ground and the dark lay-in are the shadows; every light is laid on them.",
+    "Leave the dark showing between and through the lights: at the broken edges of slabs, in the gaps of the lace, in the rock's cracks.",
+    "The knife for rock and water, the brush for drawing, figures, foliage and thin passages; vary the handling area by area.",
+    "Lay the light slabs over dried, textured paint so they break over it; lay a slab into wet paint only when it should smear.",
+    "One slab per plane of rock: the knife's flat side states the plane; don't model a rock with many small touches.",
+    "Lights are greyed and warm; the brightest foam is not white paint straight from the tube.",
+    "Where a light was scraped back, lay what the scrape revealed as paint over dried paint (scraped thin, scraped streak, scraped through); never wet into open light (it makes mud), and never streaks by tooth (speckle).",
+    "Keep detail out of the darks: the cave is one dark, the shadowed water a few strokes.",
+    "Foam and lights are a cool green-grey, not cream: white with a little ochre and a trace of ivory black (not raw umber). Key them by measured value on a swatch strip.",
+    "Rock planes: a dried brushed warm middle, then a scraped film, then one or two knife pulls at varied angles; clip each to its plane for straight ends. Parallel pulls read as boards, equal slabs as masonry.",
+    "A rock mass turns by the brush: half-tone base, lit bands following its outline, shadow bands wet 0.6 with pickup 0.5 into the half-tone, then the scraped film over the light and a crack along the shadow edge. Place his big lit planes by hand from the grid."
+  ],
+  "sources": [
+    "Güdel, Rapport de recherches en authenticité et provenance: Gustave Courbet, Paysage du Jura, 1864/1872 (22 May 2017), with Klaus Herding's expertise (4 February 2017) and SIK-ISEA infrared reflectography: https://plone.unige.ch/art-adr/news-actualite/un-tableau-inedit-de-gustave-courbet-est-legue-au-canton-du-jura/rapport-public_courbet",
+    "National Gallery of Art, La Grotte de la Loue (1957.6.1), collection entry (read through https://drupal-prerelease.nga.gov/artworks/43681-la-grotte-de-la-loue; the public page refused automated reading): https://www.nga.gov/artworks/43681-la-grotte-de-la-loue",
+    "National Gallery of Art, The Black Rocks at Trouville, collection entry (read through https://drupal-prerelease.nga.gov/artworks/154844-black-rocks-trouville): https://www.nga.gov/artworks/154844-black-rocks-trouville",
+    "National Gallery of Art, The Stream (Le Ruisseau du Puits-Noir; vallée de la Loue), collection entry (read through https://drupal-prerelease.nga.gov/artworks/30231-stream-le-ruisseau-du-puits-noir-vallee-de-la-loue): https://www.nga.gov/collection/art-object-page.30231.html",
+    "National Gallery, London, The Diligence in the Snow (NG3242), overview and in-depth text: https://www.nationalgallery.org.uk/paintings/gustave-courbet-the-diligence-in-the-snow",
+    "Herring, The Nineteenth Century French Paintings, Volume 1: The Barbizon School (National Gallery Catalogues, 2019), Still Life with Apples and a Pomegranate (NG5983), technical notes: https://www.nationalgallery.org.uk/paintings/catalogues/herring-2019/still-life-with-apples-and-a-pomegranate",
+    "Eyerman, Courbet's Legacy in the Twentieth Century, in Morton and Eyerman, Courbet and the Modern Landscape (J. Paul Getty Museum, 2006), quoting Elisabeth Mention's condition report on the Grotto of Sarrazine (16 December 2003): https://forward.fergusmccaffrey.com/courbets-legacy-in-the-twentieth-centuryby-charlotte-eyerman/",
+    "J. Paul Getty Museum, education resource, Grotto of Sarrazine: https://www.getty.edu/education/teachers/classroom_resources/curricula/landscapes/ib_grotto.html",
+    "White, Paysages de mer: Courbet's The wave (NGV Art Journal 47): https://www.ngv.vic.gov.au/essay/paysages-de-mer-courbets-the-wave/",
+    "Art Gallery of New South Wales, Landscape with Stag (1873), on Google Arts & Culture: https://artsandculture.google.com/asset/wd/HQHzIZfNwcZ69Q",
+    "Buffalo AKG Art Museum, La Source de la Loue: https://buffaloakg.org/artworks/19591-la-source-de-la-loue-source-loue",
+    "McNatt, Master's touch changed the look of landscapes (Baltimore Sun, 15 October 2006), on Courbet and the Modern Landscape at the Walters, quoting the Walters' curator: https://www.baltimoresun.com/2006/10/15/masters-touch-changed-the-look-of-landscapes/",
+    "Ormond, Courbet (Conservation DistList, 2005), a paintings conservator's observations of his works of 1860-1877: https://cool.culturalheritage.org/byform/mailing-lists/cdl/2005/0738.html",
+    "The Met, The Source of the Loue (29.100.122), collection API record (the object page refused automated reading, HTTP 429): https://collectionapi.metmuseum.org/public/collection/v1/objects/436023",
+    "Golden Artist Colors, Munsell and CIELAB Data for Williamsburg Oils (2014): https://eclecticlight.co/wp-content/uploads/2015/01/williamsburg.pdf"
+  ]
+}

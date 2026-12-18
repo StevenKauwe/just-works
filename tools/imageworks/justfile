@@ -1,0 +1,43 @@
+# imageworks: pictures for the web, natively and in the browser. Recipes run in tools/imageworks.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+crates := "-p imageworks -p imageworks-cli -p imageworks-wasm"
+target := env("CARGO_TARGET_DIR", "../../target")
+
+default:
+    @just --list imageworks
+
+# What CI runs: formatting, lints (native and wasm), the tests, the docs, and the WebAssembly build under Node
+# against the native command line, byte for byte. Builds the page first.
+check: web
+    cargo fmt {{crates}} --check
+    cargo clippy {{crates}} --all-targets --locked -- -D warnings
+    cargo clippy -p imageworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+    cargo test -p imageworks -p imageworks-cli --locked
+    RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
+    cargo build -p imageworks-cli --release --locked
+    node scripts/test-wasm.mjs
+
+# The command line, e.g. `just imageworks cli fit photo.jpg --json`.
+cli *args:
+    cargo run -q --release --locked -p imageworks-cli -- {{args}}
+
+# The engine for the browser (pkg/web) and for Node (pkg/node): one build with SIMD.
+wasm:
+    RUSTFLAGS="-C target-feature=+simd128" cargo build --locked --target-dir {{target}}/wasm-simd --release -p imageworks-wasm --target wasm32-unknown-unknown
+    rm -rf pkg/web pkg/node
+    wasm-bindgen --target web --remove-name-section --out-dir pkg/web "{{target}}/wasm-simd/wasm32-unknown-unknown/release/imageworks_wasm.wasm"
+    wasm-bindgen --target nodejs --out-dir pkg/node "{{target}}/wasm-simd/wasm32-unknown-unknown/release/imageworks_wasm.wasm"
+    @echo "imageworks_wasm_bg.wasm: $(wc -c < pkg/web/imageworks_wasm_bg.wasm | tr -d ' ') bytes"
+
+# The engine on every core for cross-origin-isolated pages (pkg-threaded/): call `initThreadPool(n)` once first.
+threads:
+    ../../scripts/wasm-threaded.sh imageworks-wasm wasm-threads plain pkg-threaded imageworks_wasm
+
+# The page in dist/: site/ with the engine beside it. Serve dist/ from any static host.
+web: wasm
+    rm -rf dist
+    mkdir -p dist/pkg
+    cp site/index.html site/app.js site/worker.js dist/
+    cp pkg/web/imageworks_wasm.js pkg/web/imageworks_wasm_bg.wasm dist/pkg/
+    du -ah dist

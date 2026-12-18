@@ -1,0 +1,294 @@
+{
+  "format": "handling-profile/1",
+  "painter": "John Singer Sargent (1856-1925)",
+  "lesson": "sargent.md",
+  "view_deg": 12,
+  "view_note": "No account gives how far Sargent stepped back (Charteris: 'stepping backwards after almost every stroke'; Haley: 'stand back - get well away'). This profile assumes about 2.5 m from a head study the size of the reference (53 cm wide): a view about 12 degrees wide, and about the same for a full-length seen from 5 m. Judge the head there (impression compare --view-deg 12); then look close (about 25 degrees), where each plane must still read as one stroke.",
+  "periods": {
+    "1877-1886 Paris": "Carolus-Duran's studio to Madame X: planes laid directly with a broad brush, no underpainting; portraits carried over many sittings, scraped and restated; backgrounds repainted late, a semi-opaque scumble over stronger colour; black used freely",
+    "1885-1889 plein air": "Broadway and Carnation, Lily, Lily, Rose: minutes of painting a day, thinned paint first, then thick paint wet-in-wet; scraped down and begun again; little black, darks from cobalt and emerald green",
+    "1886-1907 portraits and studies": "the head 'in one process' his pupils describe: a turpentine rub-in, middle tones, planes painted thick into each other wet, a few accents, the high lights last; bare canvas left where the study stops (Egyptian Woman, 1890-91)"
+  },
+  "grounds": {
+    "off-white": {
+      "color": "#e9e5da",
+      "periods": [
+        "1877-1886 Paris",
+        "1885-1889 plein air"
+      ],
+      "note": "lead white priming: Madame X's ground is lead white in oil (lead soaps have formed in it, Met 2005); its colour is not reported. The sources opened here don't report the plein-air grounds: off-white there is this profile's assumption"
+    },
+    "greyish": {
+      "color": "#aca08c",
+      "periods": [
+        "1886-1907 portraits and studies"
+      ],
+      "note": "'a perfectly clean greyish coloured canvas (which he preferred)' (Heyneman, in Charteris); the colour is the bare canvas of Egyptian Woman as the Met photographed it (mean of a patch at the lower left)"
+    }
+  },
+  "canvas": {
+    "weave": 0.03,
+    "varnish": 1.1,
+    "body_by_period": {
+      "1877-1886 Paris": 0.55,
+      "1885-1889 plein air": 0.75,
+      "1886-1907 portraits and studies": 0.3
+    },
+    "body_note": "Egyptian Woman, session 2: at 0.6 broad flats (60-70 px) print regular corduroy ridges through even flesh; 0.3 mostly removes them. Thick-looking paint comes from load and colour, not from body."
+  },
+  "pigments": {
+    "lead white": "#f2eee3",
+    "bone black": "#161515",
+    "lamp black (masstone)": "#0a0a0b",
+    "yellow ochre": "#c8963e",
+    "red earth": "#8f3b22",
+    "brown earth": "#3f2618",
+    "vermilion": "#d6402b",
+    "rose madder": "#c4476b",
+    "deep madder": "#8c2236",
+    "cadmium yellow": "#f6c51e",
+    "lemon chrome": "#f2d43a",
+    "cobalt blue": "#1f4fa8",
+    "cerulean": "#2b7bb2",
+    "French ultramarine": "#283487",
+    "viridian": "#1d6b5a",
+    "viridian (masstone)": "#264b40",
+    "French ultramarine (masstone)": "#1d255d",
+    "emerald green": "#20a36c"
+  },
+  "pigments_note": "The two '(masstone)' entries are oil masstones for the darks: Golden Artist Colors, Munsell and CIELAB Data for Williamsburg Oils (full-strength drawdowns): viridian PG18 L* 28.0 a* -15.3 b* -0.1; ultramarine blue PB29 L* 15.1 a* 17.7 b* -37.2 (https://eclecticlight.co/wp-content/uploads/2015/01/williamsburg.pdf). The other swatches read lighter than a full-strength drawdown (viridian here is L* 40); keep them for the light end, use the masstones in darks. lamp black (masstone) (#0a0a0b, L* 2.8) is set for the very deepest darks, below bone black's L* 7: a carbon black is the darkest paint there is, but no measured oil drawdown opened here is this dark (Williamsburg ivory black is L* 18.9), so it is an assumption for the deepest note.",
+  "palettes": {
+    "1877-1886 Paris": [
+      "lead white",
+      "bone black",
+      "lamp black (masstone)",
+      "yellow ochre",
+      "red earth",
+      "brown earth",
+      "vermilion",
+      "rose madder",
+      "cerulean",
+      "viridian",
+      "viridian (masstone)"
+    ],
+    "1885-1889 plein air": [
+      "lead white",
+      "vermilion",
+      "rose madder",
+      "deep madder",
+      "cadmium yellow",
+      "lemon chrome",
+      "cobalt blue",
+      "emerald green",
+      "viridian",
+      "viridian (masstone)",
+      "cerulean"
+    ],
+    "1886-1907 portraits and studies": [
+      "lead white",
+      "bone black",
+      "lamp black (masstone)",
+      "yellow ochre",
+      "red earth",
+      "brown earth",
+      "vermilion",
+      "rose madder",
+      "cadmium yellow",
+      "cobalt blue",
+      "French ultramarine",
+      "French ultramarine (masstone)",
+      "viridian",
+      "viridian (masstone)"
+    ]
+  },
+  "mixing": "Mix plenty, on the palette, before the stroke ('You do not want dabs of colour, you want plenty of paint to paint with', Heyneman). Mix each passage's middle tone first and its lights and darks from it ('a middle flesh tone, light on the left side and dark on the shadow side', Haley). Write mixtures of two or three pigments, usually with lead white, as {\"mix\": [[pigment, parts], ...]} named for what they paint ('forehead light', 'background rub'). Vermilion sparingly in flesh; rose madder alone for a flush (Madame X's ear: 'a pure unmixed application of genuine rose madder'). Darks: bone black with viridian or a blue (Madame X's black dress holds 'copious amounts' of viridian); a little black goes a long way. In the plein-air period no black: deepen with cobalt and emerald green (Tate).",
+  "marks": {
+    "note": "share of canvas width, measured on Egyptian Woman (53.3 cm wide, the Met's 3120 px image): background sweeps 1.5-3 cm wide and 8-13 cm long; drapery and face planes 0.6-2 cm; nose highlight, lip line, nostril 3-6 mm; eyelid lines and catchlights 1-3 mm",
+    "accent": [
+      0.002,
+      0.005
+    ],
+    "feature": [
+      0.005,
+      0.012
+    ],
+    "plane": [
+      0.012,
+      0.04
+    ],
+    "mass": [
+      0.025,
+      0.06
+    ]
+  },
+  "brushes": {
+    "rub-in": {
+      "tool": "flat",
+      "load": 0.2,
+      "opacity": 1.0,
+      "pickup": 0.3,
+      "wet": 0.3
+    },
+    "middle tone": {
+      "tool": "flat",
+      "load": 0.9,
+      "opacity": 1.0,
+      "pickup": 0.2,
+      "wet": 0.45
+    },
+    "plane": {
+      "tool": "flat",
+      "load": 1.3,
+      "opacity": 1.0,
+      "wet": 0.3
+    },
+    "contour": {
+      "tool": "flat",
+      "load": 1.2,
+      "opacity": 1.0,
+      "pickup": 0.3,
+      "wet": 0.55
+    },
+    "fuse": {
+      "tool": "flat",
+      "load": 1.0,
+      "opacity": 1.0,
+      "pickup": 0.5,
+      "wet": 0.7
+    },
+    "accent": {
+      "tool": "round",
+      "load": 1.4,
+      "opacity": 1.0,
+      "wet": 0.15
+    },
+    "high light": {
+      "tool": "flat",
+      "load": 2.0,
+      "opacity": 1.0,
+      "wet": 0.1
+    },
+    "scumble": {
+      "tool": "flat",
+      "load": 0.45,
+      "opacity": 0.55
+    },
+    "dab": {
+      "tool": "filbert",
+      "load": 1.4,
+      "opacity": 1.0,
+      "wet": 0.4
+    },
+    "impasto touch": {
+      "tool": "filbert",
+      "load": 2.2,
+      "opacity": 1.0,
+      "wet": 0.2
+    }
+  },
+  "brush_notes": {
+    "rub-in": "thin paint ('a little turpentine'): long sweeps along a flow round the head; the weave shows through it. Let strokes end in bare canvas: their ragged ends are his scrubbed edges. No tooth: the rub-in is thin paint that the weave shows through, not a dry brush",
+    "contour": "one long loaded pull down a whole contour (a cheek, a jaw), curved by its path, not by bend; give it carry when it should take the neighbouring tone along",
+    "fuse": "lays a loaded stroke of one passage into the wet edge of the next: how edges are lost. Never use it empty to soften an edge",
+    "high light": "a short, thick, deliberate stroke, last; turn the flat on its chisel with a nib where the light is a ridge",
+    "scumble": "over dried paint only (a dry pass): semi-opaque, the colour below showing through; the nearest the engine has to his veils and glazes. A little tooth (0.2-0.3) breaks it over dried paint",
+    "dab": "plein air: rapid touches laid in the minutes the light lasts"
+  },
+  "passes": {
+    "1877-1886 Paris": [
+      {
+        "name": "ground",
+        "job": "off-white; nothing laid"
+      },
+      {
+        "name": "lay-in",
+        "job": "the masses of background, figure and dress at their middle values, laid directly with a broad brush, no monochrome underpainting (rub-in, middle tone; fill)"
+      },
+      {
+        "name": "planes",
+        "job": "the planes of the head and arms as a few even tones, each its own value, then painted into one another wet (plane, contour, fuse); the dress in long loaded pulls"
+      },
+      {
+        "name": "accents",
+        "job": "the few darks and lights of the features, then the high lights (accent, high light)"
+      },
+      {
+        "name": "repainting",
+        "job": "a later sitting on the dried picture (dry: true): the background restated in a loosely brushed semi-opaque scumble, the stronger colour below showing where it thins (scumble); the silhouette left clean against it",
+        "dry": true
+      }
+    ],
+    "1885-1889 plein air": [
+      {
+        "name": "ground",
+        "job": "off-white; nothing laid"
+      },
+      {
+        "name": "lay-in",
+        "job": "thinned paint: the big masses of lawn, foliage and figures (rub-in; fill along their direction)"
+      },
+      {
+        "name": "first evening",
+        "job": "rapid dabs and thick wet-in-wet strokes of the light as it is (dab, plane); darks from cobalt and emerald green, not black"
+      },
+      {
+        "name": "later evenings",
+        "job": "on the dried paint (dry: true): flowers, lanterns and faces built up thick over the lawn (impasto touch); a deep madder laid thick over an opaque pink for the darkest flowers",
+        "dry": true
+      }
+    ],
+    "1886-1907 portraits and studies": [
+      {
+        "name": "ground",
+        "job": "greyish canvas; the charcoal placing is wiped off, so nothing is laid"
+      },
+      {
+        "name": "rub-in",
+        "job": "thin: the general tone of the background, the mass of the hair, the tone of the dress, and the head's real outline where light meets shadow; no features. Lay the background over the head's border and the head a little larger than it will stay (rub-in; fill along a flow round the head, strokes ending raggedly in bare canvas)"
+      },
+      {
+        "name": "middle tones",
+        "job": "wet: the true tone of background and hair and the tone between them; one middle flesh tone over the whole face, lighter on the light side, darker on the shadow side, painted into the background and the background into it. The head reads like a wig-maker's block (middle tone, fuse)"
+      },
+      {
+        "name": "planes",
+        "job": "still wet: the large planes as on an apple, then the retiring planes (temples, chin, cheek into neck), each one loaded stroke, half-tones and shadows as thick as the lights, painted into one another (plane, contour, fuse)"
+      },
+      {
+        "name": "accents",
+        "job": "the most marked accents of the features, few, each placed once: eye sockets, nostrils, the line of the mouth (accent)"
+      },
+      {
+        "name": "high lights",
+        "job": "last, with deliberate touch: the ridge of the nose, the catchlights, the lip (high light)"
+      },
+      {
+        "name": "second sitting",
+        "job": "optional, on the dried first painting (dry: true): gone over again in the same order, thinly, its values kept. If the head does not hold, don't correct it: begin the program again",
+        "dry": true
+      }
+    ]
+  },
+  "rules": [
+    "Middle tones first; work up and down from them; the highest lights and darkest darks last.",
+    "Draw with the brush: no outlines. The edge rubbed in first is where light meets shadow, not where the head meets the background.",
+    "One loaded stroke per plane, the fewest strokes that state it; never a row of small parallel strokes where one will do.",
+    "Paint one thing into another, not side by side until they touch: lose an edge by painting the neighbouring tone into it, never by dragging a brush across it.",
+    "Lay the background over the head's border and model the head's edges with and into it.",
+    "Paint the half-tones and shadows thick, as thick as the lights; thin paint only in the first rub-in.",
+    "Accents few, placed once and last: the nails the structure hangs on.",
+    "Strokes follow the form: across the forehead, down the contour of a cheek, round the head in the background.",
+    "Leave bare canvas where the study stops; inside the head leave no empty spaces.",
+    "A head that has gone wrong is begun again, not patched."
+  ],
+  "sources": [
+    "Charteris, John Sargent (1927): Carolus-Duran's teaching and Sargent to William James, pp. 27-29; Gosse on Carnation, Lily, Lily, Rose, pp. 74-75; his advice to Heyneman, 'Never leave empty spaces', p. 139; Heyneman's and Haley's accounts of his teaching, ch. XXIII, pp. 181-188: https://archive.org/stream/johnsargent00char/johnsargent00char_djvu.txt",
+    "R.A.M. Stevenson, The Art of Velasquez (1895), Carolus-Duran's method, pp. 105-108: https://archive.org/stream/artofvelasquez00stev/artofvelasquez00stev_djvu.txt",
+    "Downes, John S. Sargent: His Life and Work (1925), false starts and rubbing out, p. 16; a pupil's notes on making a head, pp. 112-113: https://archive.org/stream/johnssargenthisl00down/johnssargenthisl00down_djvu.txt",
+    "Hellen and Kilmurray, Carnation, Lily, Lily, Rose and the process of painting (British Art Studies 2, 2016; Tate): https://britishartstudies.ac.uk/issues/02/sargent-conservation/",
+    "Mahon and Centeno, A Technical Study of John Singer Sargent's Portrait of Madame Pierre Gautreau (Metropolitan Museum Journal 40, 2005): https://cdn.sanity.io/files/cctd4ker/production/4ed537d308010966bc95c9cafdf454e57728ce62.pdf",
+    "Mahon and Centeno, Revealing Madame X (The Met, 2020; read through the Internet Archive's copy, https://web.archive.org/web/2025/https://www.metmuseum.org/essays/revealing-madame-x): https://www.metmuseum.org/essays/revealing-madame-x",
+    "Harvard Art Museums, Sargent's Colorful Past (2018), on Rayner and Townsend's study of his palettes: https://harvardartmuseums.org/article/sargent-s-colorful-past",
+    "The Met, Egyptian Woman (50.130.21), collection API record: https://collectionapi.metmuseum.org/public/collection/v1/objects/12072"
+  ]
+}

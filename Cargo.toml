@@ -1,0 +1,33 @@
+# One workspace and one Cargo.lock for every tool. A tool's crates live in tools/<tool>/crates/<crate>; crates two or
+# more tools share live in shared/<crate>. Cargo refuses a glob that matches nothing, so each glob is added with the
+# first folder it matches: `"tools/*/crates/*"` with the first tool, `"shared/*"` with the first shared crate.
+# See docs/adding-a-tool.md.
+[workspace]
+resolver = "3"
+members = ["cli", "shared/*", "tools/*/crates/*"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.99"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/StevenKauwe/just-works"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+# wasm-bindgen is pinned for the whole repo: the CLI that `just setup` installs must match it exactly.
+[workspace.dependencies]
+wasm-bindgen = "=0.2.129"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# brushworks: the painter is slow unoptimised, so its unoptimised builds (plain `cargo test`) optimise the engine.
+[profile.dev.package.brushworks]
+opt-level = 3

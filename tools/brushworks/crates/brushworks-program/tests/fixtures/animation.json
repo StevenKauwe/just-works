@@ -1,0 +1,30 @@
+{
+  "format": "brushworks-program/1",
+  "canvas": {"width": 160, "height": 160, "ground": "#bfad91"},
+  "palette": {"dark": "#453a36", "light": "#ece3d1"},
+  "brushes": {"accent": {"tool": "round", "opacity": 0.8}},
+  "figures": {"maid": {
+    "canon": "loomis-bust",
+    "place": {"at": [80,108], "scale": 50},
+    "pose": {"head": [0,0,0]},
+    "stretch": [1,1,0.875],
+    "light": {"from": [-1,1,2], "key": ["dark","light"]},
+    "attach": [{"name": "cap", "joint": "head", "ellipsoid": {"centre": [0,0.08,-0.06], "radii": [0.4,0.42,0.46]}}]
+  }},
+  "passes": [
+    {"name": "cap", "items": [{"fill": {"id": "cap", "on": "maid.cap", "region": "maid.cap",
+      "seed": 7, "tool": "filbert", "color": "maid.head.forehead-l", "width": 4, "length": 8, "length_jitter": 0, "spacing": 5}}]},
+    {"name": "face", "items": [{"stroke": {"id": "face.light", "on": "maid.head", "seed": 19, "brush": "accent",
+      "color": "light", "alt": "dark", "carry": "dark", "widths": [2,3], "path": [[78,61],[82,61]],
+      "clip": {"points": [[76,57],[84,57],[84,65],[76,65]], "feather": 1.5, "smooth": true}}}]},
+    {"name": "coat", "items": [{"fill": {"id": "coat", "on": "maid.ribcage", "region": "maid.ribcage",
+      "seed": 9, "tool": "flat", "color": "#4d6c8c", "width": 7}}]},
+    {"name": "milk", "items": [{"stream": {"id": "milk", "seed": 23, "brush": "accent", "color": "light", "alt": "dark",
+      "path": [[20,130],[50,130],[50,100]], "count": 8, "length": 8, "width": 2, "wet": 0}}]},
+    {"name": "background", "items": [{"scatter": {"id": "flecks", "region": {"points": [[5,5],[35,5],[35,35],[5,35]]},
+      "seed": 37, "tool": "knife", "color": "dark", "spacing": 9, "size": [2,3]}}]}
+  ],
+  "timeline": {"duration": 4, "fps": 12, "loop": true, "tracks": [
+    {"target": "figures.maid.pose.head", "ease": "smooth", "keys": [[0,[0,0,0]],[2,[8,0,0]],[4,[0,0,0]]]}
+  ]}
+}

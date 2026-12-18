@@ -1,0 +1,3 @@
+summary = "Pictures ready for the web: upright, shrunk to fit with Lanczos3, encoded as JPEG, PNG or lossless WebP, natively or in the browser."
+needs = []
+web = "dist"

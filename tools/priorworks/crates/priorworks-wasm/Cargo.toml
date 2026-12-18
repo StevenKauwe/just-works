@@ -1,0 +1,27 @@
+[package]
+name = "priorworks-wasm"
+version = "0.1.0"
+edition.workspace = true
+description = "JavaScript bindings for priorworks on WebGPU and CPU (the generated glue needs unsafe code, so it lives apart from the safe core)"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# built and shipped as the web page's engine (`just priorworks web`), not published to crates.io
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+jw-device = { path = "../../../../shared/jw-device" }
+priorworks = { path = "../priorworks" }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+
+[features]
+# see the feature of the same name in ../priorworks/Cargo.toml and the wasm recipe in tools/priorworks/justfile
+relaxed-simd = ["priorworks/relaxed-simd"]
+
+[lints]
+workspace = true

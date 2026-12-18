@@ -1,0 +1,13 @@
+[package]
+name = "brushworks-paint"
+description = "The shape recorder a film's shots draw with (paint, ink lines, glows, camera, boil keys), films and shots, look presets and full-frame transitions."
+version = "0.6.2"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+brushworks-kit = { path = "../brushworks-kit" }
+
+[lints]
+workspace = true

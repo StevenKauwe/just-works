@@ -1,0 +1,5 @@
+*.png
+!docs/*.png
+!docs/**/*.png
+# The binding built by `just brushworks wasm`.
+/pkg/

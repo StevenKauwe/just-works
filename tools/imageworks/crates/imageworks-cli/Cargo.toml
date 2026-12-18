@@ -1,0 +1,23 @@
+[package]
+name = "imageworks-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Fit JPEG, PNG and WebP pictures for the web"
+publish = false
+
+[[bin]]
+name = "imageworks"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+jw-store = { path = "../../../../shared/jw-store" }
+jw-device = { path = "../../../../shared/jw-device", features = ["cli"] }
+imageworks = { path = "../imageworks" }
+serde_json = "1"
+
+[lints]
+workspace = true

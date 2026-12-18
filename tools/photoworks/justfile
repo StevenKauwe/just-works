@@ -1,0 +1,39 @@
+# photoworks: photos safe to share, natively and in the browser. Recipes run in tools/photoworks.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+crates := "-p photoworks -p photoworks-cli -p photoworks-wasm"
+target := env("CARGO_TARGET_DIR", "../../target")
+
+default:
+    @just --list photoworks
+
+# What CI runs: formatting, lints (native and wasm), the tests, the docs, and the WebAssembly build under Node
+# against the native command line, byte for byte. Builds the page first.
+check: web
+    cargo fmt {{crates}} --check
+    cargo clippy {{crates}} --all-targets --locked -- -D warnings
+    cargo clippy -p photoworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+    cargo test -p photoworks -p photoworks-cli --locked
+    RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
+    cargo build -p photoworks-cli --release --locked
+    node scripts/test-wasm.mjs
+
+# The command line, e.g. `just photoworks cli scrub photo.jpg --json`.
+cli *args:
+    cargo run -q --release --locked -p photoworks-cli -- {{args}}
+
+# The engine for the browser (pkg/web) and for Node (pkg/node): one build, no threads, no SIMD needed.
+wasm:
+    cargo build --locked --release -p photoworks-wasm --target wasm32-unknown-unknown
+    rm -rf pkg/web pkg/node
+    wasm-bindgen --target web --remove-name-section --out-dir pkg/web "{{target}}/wasm32-unknown-unknown/release/photoworks_wasm.wasm"
+    wasm-bindgen --target nodejs --out-dir pkg/node "{{target}}/wasm32-unknown-unknown/release/photoworks_wasm.wasm"
+    @echo "photoworks_wasm_bg.wasm: $(wc -c < pkg/web/photoworks_wasm_bg.wasm | tr -d ' ') bytes"
+
+# The page in dist/: site/ with the engine beside it. Serve dist/ from any static host.
+web: wasm
+    rm -rf dist
+    mkdir -p dist/pkg
+    cp site/index.html site/app.js dist/
+    cp pkg/web/photoworks_wasm.js pkg/web/photoworks_wasm_bg.wasm dist/pkg/
+    du -ah dist

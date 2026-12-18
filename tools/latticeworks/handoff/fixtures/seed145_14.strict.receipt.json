@@ -1,0 +1,61 @@
+{
+ "assignment": {
+  "E0": "2",
+  "E1": null,
+  "E2": null,
+  "E3": null
+ },
+ "audit": {
+  "hard_violations": 0,
+  "locked": 0,
+  "no_room_required": 0,
+  "placed": 1,
+  "placed_occurrences": 2,
+  "review_required": 0,
+  "room_required": 4,
+  "room_required_occurrences": 12,
+  "sections": 4,
+  "timed_occurrences": 12,
+  "unlocked_current_kept": 0,
+  "unplaced": 3,
+  "untimed": 0
+ },
+ "backend": "highs",
+ "backend_version": "1.16.3",
+ "bound_source": "solver_and_domain",
+ "contradiction": null,
+ "format": "roomdesk-exact-rooms/1",
+ "gap_absolute": 0,
+ "gap_relative_to_upper": 0.0,
+ "incumbent": 1,
+ "input_sha256": "14b5523fe07ca6f8b6d60cb692a6401448574dd881b04e73e52f0118a3c2daed",
+ "model": {
+  "conflict_cliques": 2,
+  "distinct_physical_dates": 4,
+  "eligible_room_counts": {
+   "E0": 1,
+   "E1": 1,
+   "E2": 1,
+   "E3": 0
+  },
+  "room_required": 4,
+  "variables": 3,
+  "zero_eligible": 1
+ },
+ "objective": "maximize_room_required_groups_placed",
+ "proximity_policy": "ignored_coverage_only",
+ "reason": "Optimization terminated successfully. (HiGHS Status 7: Optimal)",
+ "schedule_scope": "fixed_dated_occurrences",
+ "seconds_budget": 60.0,
+ "section_status": {
+  "E0": "PLACED",
+  "E1": "UNPLACED",
+  "E2": "UNPLACED",
+  "E3": "UNPLACED"
+ },
+ "seed": 1729,
+ "status": "OPTIMAL",
+ "unlocked_current_policy": "diagnostic_only",
+ "upper_bound": 1,
+ "workers": 1
+}
