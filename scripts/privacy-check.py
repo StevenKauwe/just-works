@@ -32,7 +32,7 @@ import sys
 from pathlib import Path
 
 MAX_BYTES = 1_000_000
-SKIP = re.compile(r'(^|/)(Cargo\.lock|package-lock\.json|LICENSE[^/]*)$|(^|/)scripts/(licenses/|privacy-check\.py$)')
+SKIP = re.compile(r'(^|/)(Cargo\.lock|package-lock\.json|LICENSE[^/]*|\.privacy-allow)$|(^|/)scripts/(licenses/|privacy-check\.py$)')
 HOME_PATH = re.compile(r'(?<![\w.])(/Users/[^/\s`\'")]+|/home/[^/\s`\'")]+|[A-Za-z]:\\Users\\[^\\\s]+)')
 EMAIL = re.compile(r'[\w.+-]+@[\w-]+(\.[\w-]+)+')
 PUBLIC_EMAIL = re.compile(r'(noreply|no-reply)[\w.+-]*@|@users\.noreply\.github\.com$|@example\.(com|org|net)$', re.I)
