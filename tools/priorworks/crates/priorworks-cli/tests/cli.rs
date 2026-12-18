@@ -150,6 +150,27 @@ fn convert_fit_predict_seal() {
 }
 
 #[test]
+fn predict_from_a_saved_quoted_csv_schema() {
+    use priorworks::csv::{Schema, parse};
+    use priorworks::store::Bundle;
+    let d = Dir::new();
+    d.ok(&["convert", root().join("tests/data/tiny-clf.ckpt").to_str().unwrap(), "--out", &d.p("w.tirs"), "--no-store"]);
+    let train = "y,site,size\n\"stay\nlate\",\"north\nannex\",1\n\"visit,\"\"early\"\"\",\"south\tannex\",2\n\"stay\nlate\",\"north\nannex\",1.1\n\"visit,\"\"early\"\"\",\"south\tannex\",2.1\n";
+    let query = "site,size\n\"north\nannex\",1.05\n\"south\tannex\",2.05\nunknown,1.5\n";
+    std::fs::write(d.p("quoted.csv"), train).unwrap();
+    std::fs::write(d.p("query.csv"), query).unwrap();
+    let fitted: serde_json::Value =
+        serde_json::from_str(&d.ok(&["--device", "cpu", "fit", &d.p("w.tirs"), &d.p("quoted.csv"), "--target", "y", "--out", &d.p("q.tirs"), "--estimators", "2", "--json"])).unwrap();
+    let restored = Schema::from_text(&String::from_utf8(Bundle::open(d.p("q.tirs")).unwrap().bytes("table/schema").unwrap()).unwrap());
+    assert_eq!(restored.labels, ["stay\nlate", "visit,\"early\""]);
+    assert_eq!(restored.features(&parse(query).unwrap()).unwrap(), [0.0, 1.05, 1.0, 2.05, -1.0, 1.5]);
+    let out = parse(&d.ok(&["--device", "cpu", "predict", fitted["id"].as_str().unwrap(), &d.p("query.csv")])).unwrap();
+    assert_eq!(out[0], ["prediction", "p(stay\nlate)", "p(visit,\"early\")"]);
+    assert_eq!(out.len(), 4);
+    assert!(out[1..].iter().all(|r| r.len() == 3 && restored.labels.contains(&r[0])));
+}
+
+#[test]
 fn regression_from_the_command_line() {
     let d = Dir::new();
     d.ok(&["convert", root().join("tests/data/tiny-reg.ckpt").to_str().unwrap(), "--out", &d.p("r.tirs"), "--no-store"]);

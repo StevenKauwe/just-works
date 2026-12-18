@@ -72,30 +72,75 @@ pub struct Schema {
     pub columns: Vec<(String, Option<Vec<String>>)>,
 }
 
+/// Write one schema field: a backslash, tab, line feed or carriage return in it is escaped, so every record stays
+/// one line of tab-separated fields.
+fn escape(out: &mut String, value: &str) {
+    for c in value.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(c),
+        }
+    }
+}
+
+/// Read one schema field written by `escape`.
+fn unescape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('t') => out.push('\t'),
+            Some('n') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some(other) => out.push(other),
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
 impl Schema {
+    /// One record per line: `target`, each `label`, then each column as `num` or `cat` with its categories, fields
+    /// separated by tabs and escaped by `escape`.
     pub fn to_text(&self) -> String {
-        let mut s = format!("target\t{}\n", self.target);
+        let mut out = String::new();
+        let mut record = |kind: &str, fields: &mut dyn Iterator<Item = &String>| {
+            out.push_str(kind);
+            for f in fields {
+                out.push('\t');
+                escape(&mut out, f);
+            }
+            out.push('\n');
+        };
+        record("target", &mut std::iter::once(&self.target));
         for l in &self.labels {
-            s += &format!("label\t{l}\n");
+            record("label", &mut std::iter::once(l));
         }
         for (name, cats) in &self.columns {
             match cats {
-                None => s += &format!("num\t{name}\n"),
-                Some(c) => s += &format!("cat\t{name}\t{}\n", c.join("\t")),
+                None => record("num", &mut std::iter::once(name)),
+                Some(c) => record("cat", &mut std::iter::once(name).chain(c)),
             }
         }
-        s
+        out
     }
 
     pub fn from_text(text: &str) -> Schema {
         let mut s = Schema::default();
         for line in text.lines() {
-            let mut p = line.split('\t');
-            match (p.next(), p.next()) {
-                (Some("target"), Some(t)) => s.target = t.to_string(),
-                (Some("label"), Some(l)) => s.labels.push(l.to_string()),
-                (Some("num"), Some(n)) => s.columns.push((n.to_string(), None)),
-                (Some("cat"), Some(n)) => s.columns.push((n.to_string(), Some(p.map(|c| c.to_string()).collect()))),
+            let mut p = line.split('\t').map(unescape);
+            match (p.next().as_deref(), p.next()) {
+                (Some("target"), Some(t)) => s.target = t,
+                (Some("label"), Some(l)) => s.labels.push(l),
+                (Some("num"), Some(n)) => s.columns.push((n, None)),
+                (Some("cat"), Some(n)) => s.columns.push((n, Some(p.collect()))),
                 _ => {}
             }
         }
