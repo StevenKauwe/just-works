@@ -1,0 +1,328 @@
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Output, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use image::imageops;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+struct Test {
+    root: PathBuf,
+}
+
+impl Test {
+    fn new() -> Self {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "brushworks-cli-studio-{}-{stamp}",
+            std::process::id()
+        ));
+        fs::create_dir(&root).unwrap();
+        Self { root }
+    }
+
+    fn cli(&self, args: &[&str], input: Option<&Value>) -> Output {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_brushworks"));
+        cmd.args(args)
+            .current_dir(&self.root)
+            .env("JUST_WORKS_HOME", self.root.join("store"))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        cmd.stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
+        let mut run = cmd.spawn().unwrap();
+        if let Some(input) = input {
+            run.stdin
+                .take()
+                .unwrap()
+                .write_all(&serde_json::to_vec(input).unwrap())
+                .unwrap();
+        }
+        run.wait_with_output().unwrap()
+    }
+
+    fn result(&self, args: &[&str], input: Option<&Value>) -> Value {
+        let result = self.cli(args, input);
+        assert!(
+            result.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        serde_json::from_slice(&result.stdout).unwrap()
+    }
+
+    fn error(&self, args: &[&str], input: Option<&Value>, why: &str) {
+        let result = self.cli(args, input);
+        assert!(
+            !result.status.success() && result.stdout.is_empty(),
+            "{result:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(why),
+            "{result:?}"
+        );
+    }
+
+    fn program_file(&self, id: &str) -> PathBuf {
+        self.root
+            .join("store/artifacts")
+            .join(id)
+            .join("program.json")
+    }
+
+    fn start(&self, opts: &[&str]) -> Value {
+        let mut args = vec!["studio", "start", "-", "--json"];
+        args.extend_from_slice(opts);
+        self.result(&args, Some(&blank()))
+    }
+
+    fn render(&self, id: &str, path: &str, options: &[&str]) -> (Value, Vec<u8>) {
+        let mut args = vec!["studio", "render", id, "--out", path, "--json"];
+        args.extend_from_slice(options);
+        let result = self.result(&args, None);
+        let png = fs::read(self.root.join(path)).unwrap();
+        assert_eq!(
+            result["sha256"].as_str().unwrap(),
+            format!("{:x}", Sha256::digest(&png))
+        );
+        (result, png)
+    }
+}
+
+impl Drop for Test {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn blank() -> Value {
+    json!({
+        "format":"brushworks-program/1",
+        "canvas":{"width":400,"height":250,"ground":"#596a5b"},
+        "palette":{"iron":"#7e5247","peach":"#eabe8b"},
+        "brushes":{"dry-flat":{"tool":"flat","wet":0.13,"tooth":0.21,"load":1.1}},
+        "passes":[]
+    })
+}
+
+fn marks() -> Value {
+    json!({
+        "name":"two sweeps","items":[
+            {"stroke":{
+                "seed":9817,"path":[[15,135],[200,120],[334,43]],"color":"iron","alt":"peach",
+                "nib":{"width":76,"angle":58,"edge":0.18},"brush":"dry-flat",
+                "clip":{"points":[[20,31],[350,28],[390,183],[23,196]],"feather":3}
+            }},
+            {"stroke":{
+                "seed":9818,"path":[[25,141],[168,107],[285,98]],"color":"peach","carry":"iron",
+                "widths":[28,47,28],"tool":"filbert","pickup":0.4,"opacity":0.6
+            }}
+        ]
+    })
+}
+
+fn id(receipt: &Value) -> &str {
+    receipt["id"].as_str().unwrap()
+}
+
+#[test]
+fn studio_preserves_native_programs_and_revision_history_between_processes() {
+    let t = Test::new();
+    let first = t.start(&["--name", "study"]);
+    assert!(id(&first).starts_with("brushworks.studio:"));
+    assert_eq!(first["canvas"], json!([400, 250]));
+    assert_eq!(first["parent"], Value::Null);
+    assert_eq!(first["reused"], false);
+
+    fs::write(
+        t.root.join("blank.json"),
+        serde_json::to_vec_pretty(&blank()).unwrap(),
+    )
+    .unwrap();
+    let repeat = t.result(&["studio", "start", "blank.json", "--json"], None);
+    assert_eq!(id(&repeat), id(&first));
+    assert_eq!(repeat["reused"], true);
+
+    let (_, before) = t.render("@study", "blank.png", &[]);
+    let edited = t.result(
+        &[
+            "studio", "apply", "@study", "-", "--name", "study", "--json",
+        ],
+        Some(&marks()),
+    );
+    assert_eq!(edited["parent"], id(&first));
+    assert_eq!(edited["passes"], 1);
+    assert_ne!(id(&edited), id(&first));
+    let (published, full) = t.render("@study", "full.png", &[]);
+    assert_eq!(published["id"], id(&edited));
+    assert_eq!(published["strokes"], 2);
+    assert_ne!(full, before);
+    assert_eq!(t.render(id(&first), "old.png", &[]).1, before);
+
+    let again = t.result(
+        &["studio", "apply", id(&first), "-", "--json"],
+        Some(&marks()),
+    );
+    assert_eq!(id(&again), id(&edited));
+    assert_eq!(again["reused"], true);
+    let branch = t.result(
+        &[
+            "studio",
+            "branch",
+            id(&edited),
+            "softer-edge",
+            "--keep",
+            "--json",
+        ],
+        None,
+    );
+    assert_eq!(branch["parent"], id(&edited));
+    assert_ne!(id(&branch), id(&edited));
+    assert_eq!(branch["program_sha256"], edited["program_sha256"]);
+    assert_eq!(
+        fs::read(t.program_file(id(&branch))).unwrap(),
+        fs::read(t.program_file(id(&edited))).unwrap()
+    );
+    assert_eq!(t.render(id(&branch), "alternative.png", &[]).1, full);
+
+    let listing = t.result(&["list", "--json"], None);
+    let kept = listing
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == id(&branch))
+        .unwrap();
+    assert_eq!(kept["protected"], true);
+    let artifact = t
+        .root
+        .join("store/artifacts")
+        .join(id(&edited))
+        .join("artifact.json");
+    let meta: Value = serde_json::from_slice(&fs::read(artifact).unwrap()).unwrap();
+    assert_eq!(meta["inputs"], json!([{"role":"parent","id":id(&first)}]));
+
+    // The standard brushworks render verb can paint the actual saved program; Studio has no second painter.
+    let path = t.program_file(id(&edited));
+    t.result(
+        &[
+            "render",
+            path.to_str().unwrap(),
+            "--device",
+            "cpu",
+            "--no-store",
+            "--out",
+            "standard.png",
+        ],
+        None,
+    );
+    let native = image::open(t.root.join("standard.png")).unwrap().to_rgb8();
+    assert_eq!(image::load_from_memory(&full).unwrap().to_rgb8(), native);
+    let (thumbnail, small) = t.render(id(&edited), "thumb.png", &["--thumbnail"]);
+    assert_eq!(thumbnail["pixel_size"], json!([320, 200]));
+    assert_eq!(
+        image::load_from_memory(&small).unwrap().to_rgb8(),
+        imageops::resize(&native, 320, 200, imageops::FilterType::Triangle)
+    );
+    let (cropped, crop) = t.render(id(&edited), "crop.png", &["--crop", "60,65,72,38"]);
+    assert_eq!(cropped["rect"], json!([60, 65, 72, 38]));
+    assert_eq!(
+        image::load_from_memory(&crop).unwrap().to_rgb8(),
+        imageops::crop_imm(&native, 60, 65, 72, 38).to_image()
+    );
+}
+
+#[test]
+fn studio_rejects_bad_inputs_or_modified_artifacts_without_replacing_outputs() {
+    let t = Test::new();
+    let start = t.start(&["--name", "plane"]);
+    let id = id(&start);
+    let mut bad_pass = marks();
+    bad_pass["items"][0]["stroke"]["color"] = json!("no-such-colour");
+    t.error(
+        &[
+            "studio", "apply", "@plane", "-", "--name", "plane", "--json",
+        ],
+        Some(&bad_pass),
+        "no-such-colour",
+    );
+    let artifacts = t.root.join("store/artifacts");
+    assert_eq!(fs::read_dir(&artifacts).unwrap().count(), 1);
+    assert_eq!(
+        fs::read_to_string(t.root.join("store/names/brushworks/plane"))
+            .unwrap()
+            .trim(),
+        id
+    );
+
+    t.error(
+        &[
+            "studio",
+            "render",
+            id,
+            "--crop",
+            "399,10,8,3",
+            "--out",
+            "bad.png",
+        ],
+        None,
+        "crop must fit",
+    );
+    assert!(!t.root.join("bad.png").exists());
+    let (_, png) = t.render(id, "present.png", &[]);
+    t.error(
+        &["studio", "render", id, "--out", "present.png"],
+        None,
+        "exists",
+    );
+    assert_eq!(fs::read(t.root.join("present.png")).unwrap(), png);
+    t.error(
+        &["studio", "render", "../other", "--out", "bad.png"],
+        None,
+        "artifact id",
+    );
+
+    let snapshot = t.program_file(id);
+    let bytes = fs::read(&snapshot).unwrap();
+    let mut amended = bytes.clone();
+    amended.push(b'\n'); // even valid JSON is refused if it no longer has the recorded digest
+    fs::write(&snapshot, amended).unwrap();
+    t.error(
+        &["studio", "render", id, "--out", "bad.png"],
+        None,
+        "does not match its revision hash",
+    );
+    t.error(
+        &["studio", "start", "-", "--json"],
+        Some(&blank()),
+        "does not match its revision hash",
+    );
+    fs::write(&snapshot, bytes).unwrap();
+    assert_eq!(t.render(id, "replayed.png", &[]).1, png);
+    assert_eq!(fs::read_dir(&artifacts).unwrap().count(), 1);
+}
+
+#[test]
+fn studio_current_snapshot_does_not_need_ancestor_file_to_replay() {
+    let t = Test::new();
+    let first = t.start(&[]);
+    let child = t.result(
+        &["studio", "apply", id(&first), "-", "--json"],
+        Some(&marks()),
+    );
+    let (_, before) = t.render(id(&child), "before.png", &[]);
+    // An unnamed ancestor can expire or be explicitly removed. The child has its own complete program.
+    let removal = t.cli(&["rm", id(&first)], None);
+    assert!(removal.status.success(), "{removal:?}");
+    assert!(!Path::exists(&t.program_file(id(&first))));
+    assert_eq!(t.render(id(&child), "after.png", &[]).1, before);
+}

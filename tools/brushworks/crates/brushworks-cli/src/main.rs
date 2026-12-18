@@ -4,6 +4,7 @@
 
 mod figure;
 mod figure_sheet;
+mod studio;
 
 use std::{
     ffi::OsString,
@@ -35,7 +36,7 @@ const TOOL: &str = "brushworks";
 #[command(
     name = "brushworks",
     version,
-    about = "A painting written as JSON (brushworks-program/1): render, expand, animate, sheet, lint and figure.",
+    about = "A painting written as JSON (brushworks-program/1): render, explore, animate, or revise in Studio.",
     after_help = "`render` saves its painting in the just-works store (brushworks.render) and prints its statistics \
                   with its id; every program argument also takes an id or @name."
 )]
@@ -104,6 +105,11 @@ enum Cmd {
         program: String,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         options: Vec<OsString>,
+    },
+    /// Develop a local painting in immutable, replayable revisions in the JustWorks store.
+    Studio {
+        #[command(subcommand)]
+        command: studio::Command,
     },
     #[command(flatten)]
     Store(jw_store::cli::Verb),
@@ -244,6 +250,12 @@ fn run(cmd: Cmd, choice: Choice) -> CliResult {
             json,
         )?,
         Cmd::Figure { program, options } => figure::run(&program_arg(&program)?.0, &options)?,
+        Cmd::Studio { command } => {
+            if choice == Choice::Gpu {
+                return Err("Studio uses the CPU program renderer".into());
+            }
+            studio::run(command)?;
+        }
         Cmd::Store(verb) => verb.run(TOOL)?,
     }
     Ok(())

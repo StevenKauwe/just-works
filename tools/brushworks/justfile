@@ -6,7 +6,7 @@ target := env("CARGO_TARGET_DIR", source_directory() / "../../target")
 
 # What CI runs: fmt, clippy, the release tests (including `use_device`), the wasm32 builds, the loader
 # test and the binding under Node.
-check: wasm studio-check
+check: wasm
     node --test web/engine-loader.test.mjs tests/wasm.test.mjs
     cargo fmt {{crates}} --check
     cargo clippy {{crates}} --all-targets --locked -- -D warnings
@@ -14,10 +14,9 @@ check: wasm studio-check
     cargo check --locked --target wasm32-unknown-unknown -p brushworks -p brushworks-kit -p brushworks-paint -p brushworks-program
     cargo clippy --locked --target wasm32-unknown-unknown -p brushworks-wasm -p brushworks-web -- -D warnings
 
-# The optional local Studio MCP round trip against the same CPU painter.
+# The focused real CLI and jw-store round trip. The full native suite runs it too.
 studio-check:
-    cargo build --locked --release -p brushworks --example studio_render
-    python3 scripts/studio_mcp_tests.py --renderer "{{target}}/release/examples/studio_render"
+    cargo test --locked --release -p brushworks-cli --test studio
 
 # The command line, run where you are: `just brushworks brushworks render program.json --out out.png`.
 [no-cd]
