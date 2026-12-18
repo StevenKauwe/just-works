@@ -19,17 +19,28 @@ pub enum Kind {
     Days,
     /// A time of day: a spreadsheet fraction or serial, `9:00 AM`, `09:00`, `1900-01-01T08:00:00`.
     Time,
-    /// A date: a spreadsheet serial (1900 system), `2030-12-31`, or `12/31/2030` (month first).
+    /// A date: a spreadsheet serial (in the workbook's [`DateSystem`]), `2030-12-31`, or `12/31/2030` (month first).
     Date,
 }
 
 /// The largest whole number a spreadsheet (a 64-bit float) holds exactly: 2^53 - 1.
 pub const MAX_EXACT: i64 = 9_007_199_254_740_991;
 
+/// How a workbook counts days in a date serial. Excel for Windows uses 1900; workbooks made with the 1904 option
+/// (old Excel for Mac) count from 1 January 1904, so the same serial is four years and a day later.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DateSystem {
+    #[default]
+    #[serde(rename = "1900")]
+    Excel1900,
+    #[serde(rename = "1904")]
+    Excel1904,
+}
+
 const DAY_ORDER: &str = "MTWRFSU";
 
 /// Read one cell as `kind`. A blank cell is never passed here.
-pub fn parse(kind: Kind, cell: &Cell) -> Result<Value, String> {
+pub fn parse(kind: Kind, cell: &Cell, dates: DateSystem) -> Result<Value, String> {
     match kind {
         Kind::Text => Ok(json!(cell.text().trim())),
         Kind::Integer => match cell {
@@ -37,7 +48,7 @@ pub fn parse(kind: Kind, cell: &Cell) -> Result<Value, String> {
                 Ok(json!(*n as i64))
             }
             _ => match cell.text().trim().parse::<i64>() {
-                Ok(n) if n.abs() <= MAX_EXACT => Ok(json!(n)),
+                Ok(n) if n.unsigned_abs() <= MAX_EXACT as u64 => Ok(json!(n)),
                 Ok(_) => Err(format!(
                     "{:?} is too large to hold exactly; read it as text",
                     cell.text()
@@ -66,7 +77,7 @@ pub fn parse(kind: Kind, cell: &Cell) -> Result<Value, String> {
         },
         Kind::Days => days(&cell.text()).map(|d| json!(d)),
         Kind::Time => time(cell).map(|t| json!(t)),
-        Kind::Date => date(cell).map(|d| json!(d)),
+        Kind::Date => date(cell, dates).map(|d| json!(d)),
     }
 }
 
@@ -84,7 +95,7 @@ pub fn format(kind: Kind, value: &Value) -> Result<Option<Cell>, String> {
             _ => return Err(bad()),
         }),
         Kind::Integer => match value.as_i64().ok_or_else(bad)? {
-            n if n.abs() <= MAX_EXACT => Cell::Number(n as f64),
+            n if n.unsigned_abs() <= MAX_EXACT as u64 => Cell::Number(n as f64),
             n => {
                 return Err(format!(
                     "{n} is too large to write exactly; write it as text"
@@ -207,10 +218,13 @@ fn hm(t: &str) -> Option<(u32, u32)> {
     (t.len() == 5 && h < 24 && m < 60).then_some((h, m))
 }
 
-fn date(cell: &Cell) -> Result<String, String> {
+fn date(cell: &Cell, dates: DateSystem) -> Result<String, String> {
     let bad = || format!("{:?} is not a date", cell.text());
     let (y, m, d) = match cell {
-        Cell::Number(n) if *n >= 1.0 && *n < 2_958_466.0 => {
+        Cell::Number(n) if dates == DateSystem::Excel1904 && *n >= 0.0 && *n < 2_957_004.0 => {
+            civil(n.floor() as i64 + days_from_civil(1904, 1, 1))
+        }
+        Cell::Number(n) if dates == DateSystem::Excel1900 && *n >= 1.0 && *n < 2_958_466.0 => {
             // The 1900 system counts a 29 February 1900 that never was: serials after it are one day ahead.
             let serial = n.floor() as i64;
             let days = if serial > 59 { serial - 1 } else { serial };
@@ -279,6 +293,45 @@ fn civil(z: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Most cases read a 1900-system workbook.
+    fn parse(kind: Kind, cell: &Cell) -> Result<Value, String> {
+        super::parse(kind, cell, DateSystem::Excel1900)
+    }
+
+    #[test]
+    fn both_date_systems() {
+        // The same day in each system: 47848 counted from 1900, 46386 from 1904.
+        let day = json!("2030-12-31");
+        assert_eq!(
+            super::parse(Kind::Date, &Cell::Number(47_848.0), DateSystem::Excel1900).unwrap(),
+            day
+        );
+        assert_eq!(
+            super::parse(Kind::Date, &Cell::Number(46_386.0), DateSystem::Excel1904).unwrap(),
+            day
+        );
+        assert_eq!(
+            super::parse(Kind::Date, &Cell::Number(0.0), DateSystem::Excel1904).unwrap(),
+            json!("1904-01-01")
+        );
+        assert!(super::parse(Kind::Date, &Cell::Number(0.0), DateSystem::Excel1900).is_err());
+        // Text dates do not depend on the system.
+        assert_eq!(
+            super::parse(Kind::Date, &text("12/31/2030"), DateSystem::Excel1904).unwrap(),
+            day
+        );
+    }
+
+    #[test]
+    fn the_smallest_integer_is_refused_not_overflowed() {
+        assert!(parse(Kind::Integer, &text(&i64::MIN.to_string())).is_err());
+        assert!(format(Kind::Integer, &json!(i64::MIN)).is_err());
+        assert_eq!(
+            parse(Kind::Integer, &text("-9007199254740991")).unwrap(),
+            json!(-MAX_EXACT)
+        );
+    }
 
     fn text(s: &str) -> Cell {
         Cell::Text(s.into())

@@ -259,10 +259,12 @@ fn run_table(
             let at = address(&sheet.name, r, c);
             let value = match sheet.get(r, c) {
                 None => Value::Null,
-                Some(cell) => parse::parse(column.parse, cell).unwrap_or_else(|e| {
-                    problems.push(problem(Some(at.clone()), Some(field), e));
-                    Value::Null
-                }),
+                Some(cell) => {
+                    parse::parse(column.parse, cell, wb.date_system).unwrap_or_else(|e| {
+                        problems.push(problem(Some(at.clone()), Some(field), e));
+                        Value::Null
+                    })
+                }
             };
             row.fields.insert(field.clone(), value);
             row.cells.insert(field.clone(), at);
@@ -335,7 +337,7 @@ fn run_table(
                 if wb.still_written(sheet, r, c) {
                     return None;
                 }
-                Some(parse::parse(knob.parse, v).map_err(|e| {
+                Some(parse::parse(knob.parse, v, wb.date_system).map_err(|e| {
                     problems.push(problem(Some(at.clone()), Some(&knob.field), e));
                     raw(v)
                 }))
@@ -370,7 +372,7 @@ fn run_table(
             let Some(v) = sheet.get(r, c) else {
                 continue;
             };
-            let (value, state) = match parse::parse(result.parse, v) {
+            let (value, state) = match parse::parse(result.parse, v, wb.date_system) {
                 Ok(value) if wb.still_written(sheet, r, c) => (value, ResultState::Written),
                 Ok(value) => (value, ResultState::Pinned),
                 Err(e) => {

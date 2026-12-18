@@ -75,6 +75,10 @@ pub struct Workbook {
     #[serde(default)]
     pub format: Option<String>,
     pub sheets: Vec<Sheet>,
+    /// How the workbook counts date serials: `"1900"` (the default) or `"1904"`. Whatever reads the file takes it
+    /// from the workbook's own setting.
+    #[serde(default, skip_serializing_if = "is_1900")]
+    pub date_system: crate::parse::DateSystem,
     /// The cells SheetWorks last wrote that the holder applied, newest value per cell (the writes of every plan it
     /// applied). A cell that still holds what was written reads back as the engine's own value, not a person's
     /// edit: a guess stays a guess and a planned result is not a pin.
@@ -103,6 +107,10 @@ impl Sheet {
     pub fn width(&self) -> usize {
         self.rows.iter().map(Vec::len).max().unwrap_or(0)
     }
+}
+
+fn is_1900(d: &crate::parse::DateSystem) -> bool {
+    *d == crate::parse::DateSystem::Excel1900
 }
 
 impl Workbook {

@@ -16,7 +16,8 @@ SheetWorks one pure function, the same natively and in WebAssembly, byte for byt
 
 - **Cells** (`sheetworks.cells/1`): every sheet's name and its rows of cells, each `null`, a bool, a number or text.
   Dates and times come as whatever the reader gives: a spreadsheet serial number or text. A whole number past 2^53
-  is refused rather than rounded: send it as text. `written` lists the cells SheetWorks wrote that the holder
+  is refused rather than rounded: send it as text. `date_system` is `"1900"` (the default) or `"1904"`, from the
+  workbook's own setting, and says how date serials count. `written` lists the cells SheetWorks wrote that the holder
   applied (the writes of the plans it applied, newest per cell), so a cell that still holds the engine's value is
   never mistaken for a person's edit.
 - **Plugin** (`sheetworks.plugin/1`): for each table, which sheet (by name or pattern), how to find the header row,
@@ -42,7 +43,7 @@ SheetWorks one pure function, the same natively and in WebAssembly, byte for byt
 
 Parsers and formatters come in pairs: `text`, `integer`, `number`, `bool`, `days` (canonical `MTWRFSU`, from `MWF`,
 `TTh` and the like), `time` (from a fraction of a day, a serial, `9:00 AM` or an ISO time; written as
-`9:00 AM`) and `date` (from a serial, ISO or `M/D/YYYY`; written as `M/D/YYYY`).
+`9:00 AM`) and `date` (from a serial in the workbook's date system, ISO or `M/D/YYYY`; written as `M/D/YYYY`).
 
 ## On the command line
 
