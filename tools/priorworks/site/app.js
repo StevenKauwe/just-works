@@ -1278,8 +1278,8 @@ function startPage() {
     $("results").hidden = true;
     try {
       say(status, "Getting the model ready.");
+      const { x, unmarkedSchema } = await state.engine.call(await state.engine.first(), "features", { schema: m.schema, text });
       const weightsBlob = await getWeights(m.kind);
-      const { x } = await state.engine.call(await state.engine.first(), "features", { schema: m.schema, text });
       const rows = m.features ? x.length / m.features : 0;
       if (!rows) throw new Error("there are no rows under the header line");
       const workers = inPage() ? 1 : planWorkers({ members: m.members, cores, deviceMemoryGB, perWorkerBytes: 176e6 + 2 * m.bytes / m.members });
@@ -1300,7 +1300,8 @@ function startPage() {
         : st.cardLayers === 0 ? ` on the processor: the graphics card could not take this model${st.cardProblem ? ` (${st.cardProblem})` : " (it is larger than the graphics memory set aside for it)"}`
         : st.cardProblem ? ` on the graphics card, with part of it on the processor (${st.cardProblem})` : " on the graphics card";
       const whyNot = !useCard && state.card ? ($("device").value === "processor" ? " (as chosen)" : " (for a model this small the processor answers sooner)") : !useCard ? ` (${state.cardWhy})` : "";
-      say(status, `Predicted ${rows.toLocaleString()} row${rows === 1 ? "" : "s"} in ${((performance.now() - began) / 1000).toFixed(1)} s${how}${whyNot}.`, "ok");
+      const note = unmarkedSchema ? " This older fit's original CSV was not verified. Refit from the original table if available." : "";
+      say(status, `Predicted ${rows.toLocaleString()} row${rows === 1 ? "" : "s"} in ${((performance.now() - began) / 1000).toFixed(1)} s${how}${whyNot}.${note}`, unmarkedSchema ? "warn" : "ok");
     } catch (e) {
       say(status, `Predicting failed: ${e.message || e}.`, "bad");
       if (!state.engine.workers.length) startEngine().then(startCard, engineFailed);

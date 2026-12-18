@@ -14,7 +14,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use jw_device::{Choice, Ran};
 use jw_store::cli::Save;
 use jw_store::{Input, Spec, Store};
-use priorworks::csv::{Schema, parse};
+use priorworks::csv::{Schema, SchemaProvenance, parse};
 use priorworks::fit::{Accel, Attend, FitOpts, fit_raw, raw_entries};
 use priorworks::gpu::{Gpu, NOT_TAKEN, VramTier};
 use priorworks::model::{Load, Model};
@@ -387,7 +387,7 @@ fn run(command: Command, device: Choice) -> std::io::Result<()> {
             let t0 = Instant::now();
             let (weights, wi) = input(&weights, "weights")?;
             let (train, ti) = input(&train, "train")?;
-            let params = json!({ "target": target, "estimators": estimators, "kv": format!("{:?}", fit.kv).to_lowercase(), "chunk": fit.chunk });
+            let params = json!({ "csv_schema": Schema::FIT_EPOCH, "target": target, "estimators": estimators, "kv": format!("{:?}", fit.kv).to_lowercase(), "chunk": fit.chunk });
             let mut summary = json!({});
             let saved = save
                 .file(Spec::new("priorworks.model", priorworks::VERSION, params).input(wi).input(ti), "model.tirs", |output| {
@@ -458,7 +458,10 @@ fn run(command: Command, device: Choice) -> std::io::Result<()> {
             let n = rows.len().saturating_sub(1);
             let card = if device == Choice::Auto && n < CARD_ROWS { Err(format!("fewer than {CARD_ROWS} rows: the CPU answers before the GPU is ready")) } else { open_card(device)? };
             let cb = Arc::new(read.model(&file(&model)?)?);
-            let schema = Schema::from_text(&String::from_utf8_lossy(&cb.bytes("table/schema")?));
+            let (schema, provenance) = Schema::from_text(&String::from_utf8_lossy(&cb.bytes("table/schema")?))?;
+            if provenance == SchemaProvenance::UnmarkedPlain {
+                eprintln!("priorworks: this older fit's original CSV was not verified; refit from the original table if available");
+            }
             let x = schema.features(&rows)?;
             let (m, mut w, opts, tier) = match card {
                 Ok(card) => {

@@ -72,6 +72,14 @@ pub struct Schema {
     pub columns: Vec<(String, Option<Vec<String>>)>,
 }
 
+/// Whether imported CSV metadata attests to the current fit format.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SchemaProvenance {
+    Current,
+    /// The simple unmarked text is decoder-neutral, but its original training CSV was not checked again.
+    UnmarkedPlain,
+}
+
 /// Write one schema field: a backslash, tab, line feed or carriage return in it is escaped, so every record stays
 /// one line of tab-separated fields.
 fn escape(out: &mut String, value: &str) {
@@ -107,10 +115,14 @@ fn unescape(value: &str) -> String {
 }
 
 impl Schema {
-    /// One record per line: `target`, each `label`, then each column as `num` or `cat` with its categories, fields
+    /// Changes to the CSV fit format or validation must not reuse the old fit cache key.
+    pub const FIT_EPOCH: &str = "priorworks-csv-schema-1";
+
+    /// An epoch line followed by one record per line: `target`, each `label`, then each column as `num` or `cat` with its categories, fields
     /// separated by tabs and escaped by `escape`.
     pub fn to_text(&self) -> String {
-        let mut out = String::new();
+        let mut out = String::from(Self::FIT_EPOCH);
+        out.push('\n');
         let mut record = |kind: &str, fields: &mut dyn Iterator<Item = &String>| {
             out.push_str(kind);
             for f in fields {
@@ -132,9 +144,22 @@ impl Schema {
         out
     }
 
-    pub fn from_text(text: &str) -> Schema {
+    /// Decode current fitted CSV metadata. Unmarked imports are accepted only where both historic decoders
+    /// agree on the on-disk text. Their original training provenance still cannot be established.
+    pub fn from_text(text: &str) -> io::Result<(Self, SchemaProvenance)> {
+        let refit = || bad("this fitted model's CSV schema cannot be verified; refit it from the original CSV".into());
+        let (body, provenance) = if let Some(body) = text.strip_prefix(Self::FIT_EPOCH).and_then(|rest| rest.strip_prefix('\n')) {
+            (body, SchemaProvenance::Current)
+        } else if text.starts_with("target\t") && !text.contains('\\') {
+            (text, SchemaProvenance::UnmarkedPlain)
+        } else {
+            return Err(refit());
+        };
+        if !body.starts_with("target\t") {
+            return Err(refit());
+        }
         let mut s = Schema::default();
-        for line in text.lines() {
+        for line in body.lines() {
             let mut p = line.split('\t').map(unescape);
             match (p.next().as_deref(), p.next()) {
                 (Some("target"), Some(t)) => s.target = t,
@@ -144,7 +169,10 @@ impl Schema {
                 _ => {}
             }
         }
-        s
+        if provenance == SchemaProvenance::UnmarkedPlain && s.to_text().split_once('\n').map(|(_, tail)| tail) != Some(body) {
+            return Err(refit());
+        }
+        Ok((s, provenance))
     }
 
     /// Learn the schema from training rows (first row is the header) and return it with the features
@@ -264,7 +292,7 @@ mod tests {
 
     #[test]
     fn malformed_inputs_stop_before_predicting() {
-        let schema = Schema::from_text("num\ta\ncat\tb\tone\n");
+        let (schema, _) = Schema::from_text("target\ty\nnum\ta\ncat\tb\tone\n").unwrap();
         let bad_quote = "a,b\n1,\"two\nlines\"\n\n2,\"open";
         assert_eq!(parse(bad_quote).unwrap_err().to_string(), "row 3: unclosed quoted CSV field");
         assert_eq!(parse("\"").unwrap_err().to_string(), "row 1: unclosed quoted CSV field");
@@ -281,6 +309,18 @@ mod tests {
     }
 
     #[test]
+    fn unmarked_schema_import_requires_decoder_neutral_text() {
+        let print = "target\ty\nlabel\t0\nlabel\t1\ncat\tsite\tnorth\tsouth\nnum\tsize\n";
+        let (schema, provenance) = Schema::from_text(print).unwrap();
+        assert_eq!(provenance, SchemaProvenance::UnmarkedPlain);
+        assert_eq!(schema.features(&parse("site,size\nnorth,12\n").unwrap()).unwrap(), [0.0, 12.0]);
+        assert_eq!(Schema::from_text(&schema.to_text()).unwrap(), (schema, SchemaProvenance::Current));
+        for text in ["target\ty\ncat\tsite\tnorth\\north\tsouth\n", "target\ty\ncat\tsite\tnorth\north\tsouth\n", "priorworks-csv-schema-99\ntarget\ty\nnum\tsize\n"] {
+            assert!(Schema::from_text(text).unwrap_err().to_string().contains("refit"), "{text:?}");
+        }
+    }
+
+    #[test]
     fn learn_and_reuse() {
         let rows = parse("a,kind,y\n1.5,red,yes\n,\"blue, dark\",no\n3,red,yes\n").unwrap();
         let (s, x, y) = Schema::learn(&rows, "y").unwrap();
@@ -290,7 +330,7 @@ mod tests {
         assert_eq!(x[0], 1.0);
         assert_eq!(x[2], 0.0);
         assert!(x[3].is_nan());
-        assert_eq!(Schema::from_text(&s.to_text()), s);
+        assert_eq!(Schema::from_text(&s.to_text()).unwrap(), (s.clone(), SchemaProvenance::Current));
         let t = s.features(&parse("kind,a\ngreen,2\n").unwrap()).unwrap();
         assert_eq!(t, [-1.0, 2.0]);
         let d = describe(&rows).unwrap();

@@ -498,7 +498,7 @@ fn csv_schema_edges() {
     assert!(x[2].is_nan() && x[4].is_nan() && x[9] == 2.0 && x[10] == 4.0, "{x:?}");
     let (s2, _, _) = Schema::learn(&parse("y,v\nb,1\na,2\n").unwrap(), "y").unwrap();
     assert_eq!(s2.labels, ["a", "b"], "text labels sort as text");
-    assert_eq!(Schema::from_text(&s.to_text()), s);
+    assert_eq!(Schema::from_text(&s.to_text()).unwrap().0, s);
     // errors
     let e = |r: io::Result<(Schema, Vec<f64>, Vec<usize>)>| r.unwrap_err().to_string();
     assert!(e(Schema::learn(&[], "y")).contains("empty"));
@@ -534,13 +534,13 @@ fn csv_schema_fields_survive_a_saved_fit() {
         let (s, x, _) = Schema::learn(&train, "y").unwrap();
         assert_eq!(x, [0.0, 1.0]);
         let wire = s.to_text();
-        assert_eq!(wire, format!("target\ty\nlabel\t0\nlabel\t1\ncat\tsite\tnorth{escaped}annex\tsouth\n"));
-        let reloaded = Schema::from_text(&wire);
+        assert_eq!(wire, format!("{}\ntarget\ty\nlabel\t0\nlabel\t1\ncat\tsite\tnorth{escaped}annex\tsouth\n", Schema::FIT_EPOCH));
+        let (reloaded, _) = Schema::from_text(&wire).unwrap();
         assert_eq!(reloaded, s);
         let query = parse(&format!("site\n\"north{sep}annex\"\nsouth\nnorth\nannex\nnorth{escaped}annex\n")).unwrap();
         assert_eq!(reloaded.features(&query).unwrap(), [0.0, 1.0, -1.0, -1.0, -1.0]);
         let (s, _, _) = Schema::learn_numeric(&train, "y").unwrap();
-        assert_eq!(Schema::from_text(&s.to_text()).features(&query).unwrap(), [0.0, 1.0, -1.0, -1.0, -1.0]);
+        assert_eq!(Schema::from_text(&s.to_text()).unwrap().0.features(&query).unwrap(), [0.0, 1.0, -1.0, -1.0, -1.0]);
     }
     // names, labels, a literal backslash and an empty category list all come back as they went in
     let rows = parse("\"\u{96ea}\tlabel\",\"building\nid\",\"he\tight\"\n\"type\na\",\"east\tannex\",2\n\"type\rb\",north\\nannex,3\n").unwrap();
@@ -551,11 +551,11 @@ fn csv_schema_fields_survive_a_saved_fit() {
     assert_eq!(y, [0, 1]);
     let wire = s.to_text();
     assert!(wire.contains("north\\\\nannex"), "a literal backslash is escaped too: {wire}");
-    let reloaded = Schema::from_text(&wire);
+    let (reloaded, _) = Schema::from_text(&wire).unwrap();
     assert_eq!(reloaded, s);
     assert_eq!(reloaded.features(&rows).unwrap(), x);
     let empty = Schema { target: "y".into(), labels: vec![], columns: vec![("c".into(), Some(vec![]))] };
-    assert_eq!(Schema::from_text(&empty.to_text()), empty);
+    assert_eq!(Schema::from_text(&empty.to_text()).unwrap().0, empty);
 }
 
 #[test]

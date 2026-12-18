@@ -161,13 +161,37 @@ fn predict_from_a_saved_quoted_csv_schema() {
     std::fs::write(d.p("query.csv"), query).unwrap();
     let fitted: serde_json::Value =
         serde_json::from_str(&d.ok(&["--device", "cpu", "fit", &d.p("w.tirs"), &d.p("quoted.csv"), "--target", "y", "--out", &d.p("q.tirs"), "--estimators", "2", "--json"])).unwrap();
-    let restored = Schema::from_text(&String::from_utf8(Bundle::open(d.p("q.tirs")).unwrap().bytes("table/schema").unwrap()).unwrap());
+    let (restored, _) = Schema::from_text(&String::from_utf8(Bundle::open(d.p("q.tirs")).unwrap().bytes("table/schema").unwrap()).unwrap()).unwrap();
     assert_eq!(restored.labels, ["stay\nlate", "visit,\"early\""]);
     assert_eq!(restored.features(&parse(query).unwrap()).unwrap(), [0.0, 1.05, 1.0, 2.05, -1.0, 1.5]);
     let out = parse(&d.ok(&["--device", "cpu", "predict", fitted["id"].as_str().unwrap(), &d.p("query.csv")])).unwrap();
     assert_eq!(out[0], ["prediction", "p(stay\nlate)", "p(visit,\"early\")"]);
     assert_eq!(out.len(), 4);
     assert!(out[1..].iter().all(|r| r.len() == 3 && restored.labels.contains(&r[0])));
+}
+
+#[test]
+fn fit_never_reuses_a_pre_epoch_csv_artifact() {
+    use jw_store::{Input, Options, Spec, Store};
+    let d = Dir::new();
+    let weights = d.p("w.tirs");
+    let train = d.p("bad.csv");
+    d.ok(&["convert", root().join("tests/data/tiny-clf.ckpt").to_str().unwrap(), "--out", &weights, "--no-store"]);
+    std::fs::write(&train, "y,site,size\n0,north,10\n1,south,\"123").unwrap();
+    let store = Store::at(&d.0.join("store"));
+    let old_key = Spec::new(
+        "priorworks.model",
+        priorworks::VERSION,
+        serde_json::json!({
+            "target": "y", "estimators": 2, "kv": "i16", "chunk": null
+        }),
+    )
+    .input(Input::file("weights", Path::new(&weights)))
+    .input(Input::file("train", Path::new(&train)));
+    let old = store.put(old_key, &Options::default(), |dir| std::fs::write(dir.join("model.tirs"), b"old cached result").map_err(|e| e.to_string())).unwrap();
+    let failure = d.fails(&["--device", "cpu", "fit", &weights, &train, "--target", "y", "--estimators", "2", "--kv", "i16", "--json"]);
+    assert!(failure.contains("row 3: unclosed quoted CSV field"), "{failure}");
+    assert_eq!(std::fs::read(old.artifact.path()).unwrap(), b"old cached result");
 }
 
 #[test]

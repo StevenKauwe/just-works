@@ -139,6 +139,20 @@ check(await ask("describe", { text: "a,b\n1\n" }).then(() => false, (e) => /row 
     "features: reordered columns, extra columns, quoted multiline cells and explicit blanks still work");
 }
 
+// Old result caches and explicit CSV model imports are different: neutral unmarked text has an explicit warning flag.
+{
+  const schema = "target\ty\ncat\tsite\tnorth\tsouth\n";
+  const args = { text: "site\nnorth\nsouth\n" };
+  const old = await ask("features", { ...args, schema });
+  check(old.unmarkedSchema && old.x.join() === "0,1", "decoder-neutral unmarked import predicts and reports unverified provenance");
+  const ambiguous = "target\ty\ncat\tsite\tnorth\\north\tsouth\n";
+  check(await ask("features", { ...args, schema: ambiguous }).then(() => false, (e) => /schema.*refit/.test(e.message) && !e.fatal),
+    "unmarked schema could be a literal backslash or an escaped newline: reject, do not guess");
+  const t = await ask("table", { text: "y,site\n0,north\n1,south\n", target: "y", regression: false, estimators: 1 });
+  const now = await ask("features", { ...args, schema: t.schema });
+  check(!now.unmarkedSchema && now.x.join() === "0,1", "new marked fit preserves features without the old-fit warning");
+}
+
 // A quoted tab, line feed or carriage return in a category survives the saved schema.
 for (const sep of ["\n", "\t", "\r"]) {
   for (const regression of [false, true]) {

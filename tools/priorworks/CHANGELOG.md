@@ -27,8 +27,11 @@ All notable changes to this project are documented here. The format follows
 
 - A saved model kept a column name, category or label that held a tab or line break (quoted in the CSV) cut at that
   character, so prediction ranked those categories wrongly. Schema fields are now escaped (`\\`, `\t`, `\n`, `\r`);
-  the CLI quotes labels in its classification CSV and the page shows the decoded column names. Remove and refit a
-  stored model fitted on such a file: the store would otherwise return the old one.
+  the CLI quotes labels in its classification CSV and the page shows the decoded column names.
+- New CSV fits carry a schema epoch, so the fit cache never returns an old fit without checking the training CSV.
+  Explicitly opened older fits remain on disk. Simple unmarked schemas with no backslashes still work, with a
+  warning that the original training CSV was not verified. Ambiguous or unsupported schemas instead ask for a
+  refit from the original CSV; reading one as the wrong format can silently change predictions.
 
 - Regression variance now uses squared target units, without changing means, medians or quantiles.
 
