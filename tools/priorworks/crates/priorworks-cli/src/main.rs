@@ -14,7 +14,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use jw_device::{Choice, Ran};
 use jw_store::cli::Save;
 use jw_store::{Input, Spec, Store};
-use priorworks::csv::{Schema, parse};
+use priorworks::csv::{Schema, parse_checked};
 use priorworks::fit::{Accel, Attend, FitOpts, fit_raw, raw_entries};
 use priorworks::gpu::{Gpu, NOT_TAKEN, VramTier};
 use priorworks::model::{Load, Model};
@@ -388,7 +388,7 @@ fn run(command: Command, device: Choice) -> std::io::Result<()> {
                 .file(Spec::new("priorworks.model", priorworks::VERSION, params).input(wi).input(ti), "model.tirs", |output| {
                     let mut fit_into = || -> std::io::Result<()> {
                         let m = Model::load(&Bundle::open(&weights)?, Load::Fit)?;
-                        let table = parse(&std::fs::read_to_string(&train)?);
+                        let table = parse_checked(&std::fs::read_to_string(&train)?)?;
                         let mut opts = ClassifierOpts { n_estimators: estimators, fit: fit.opts(), ..Default::default() };
                         let mut card = open_card(device)?;
                         if let Ok(g) = &card {
@@ -449,12 +449,12 @@ fn run(command: Command, device: Choice) -> std::io::Result<()> {
                 None if model.starts_with('@') || jw_store::is_id(&model) => recorded_weights(&model)?,
                 None => return Err(std::io::Error::other("a model file needs --weights (a model in the store records its own)")),
             };
-            let rows = parse(&std::fs::read_to_string(file(&table)?)?);
+            let rows = parse_checked(&std::fs::read_to_string(file(&table)?)?)?;
             let n = rows.len().saturating_sub(1);
             let card = if device == Choice::Auto && n < CARD_ROWS { Err(format!("fewer than {CARD_ROWS} rows: the CPU answers before the GPU is ready")) } else { open_card(device)? };
             let cb = Arc::new(read.model(&file(&model)?)?);
             let schema = Schema::from_text(&String::from_utf8_lossy(&cb.bytes("table/schema")?));
-            let x = schema.features(&rows)?;
+            let x = schema.features_checked(&rows)?;
             let (m, mut w, opts, tier) = match card {
                 Ok(card) => {
                     let m = Model::load(&Bundle::open(&weights)?, Load::Predict)?;

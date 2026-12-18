@@ -10,7 +10,26 @@ fn bad(msg: String) -> io::Error {
 }
 
 /// Split CSV text into rows of fields. Handles quoted fields with doubled quotes; a field may contain newlines.
+/// This permissive parser keeps its previous behavior for library callers. Use `parse_checked` for user input.
 pub fn parse(text: &str) -> Vec<Vec<String>> {
+    scan(text).0
+}
+
+/// Split a user-provided table, rejecting end of file inside a quoted field.
+/// Record numbers count nonblank records, including the header, not physical lines.
+pub fn parse_checked(text: &str) -> io::Result<Vec<Vec<String>>> {
+    let (rows, unfinished) = scan(text);
+    match unfinished {
+        Some(row) => Err(bad(format!("row {row}: unclosed quoted CSV field"))),
+        None => Ok(rows),
+    }
+}
+
+fn is_blank(row: &[String]) -> bool {
+    row.len() == 1 && row[0].is_empty()
+}
+
+fn scan(text: &str) -> (Vec<Vec<String>>, Option<usize>) {
     let mut rows = Vec::new();
     let (mut row, mut field, mut quoted) = (Vec::new(), String::new(), false);
     let mut chars = text.chars().peekable();
@@ -30,12 +49,13 @@ pub fn parse(text: &str) -> Vec<Vec<String>> {
             _ => field.push(c),
         }
     }
+    let unfinished = quoted.then(|| rows.iter().filter(|r| !is_blank(r)).count() + 1);
     if !field.is_empty() || !row.is_empty() {
         row.push(field);
         rows.push(row);
     }
-    rows.retain(|r| !(r.len() == 1 && r[0].is_empty()));
-    rows
+    rows.retain(|r| !is_blank(r));
+    (rows, unfinished)
 }
 
 fn missing(s: &str) -> bool {
@@ -135,7 +155,19 @@ impl Schema {
         Ok((schema, x, y))
     }
 
+    /// Encode prediction rows, rejecting any record that has a different number of fields than the header.
+    /// Use this with `parse_checked` when reading a user CSV; explicit empty fields remain valid.
+    pub fn features_checked(&self, rows: &[Vec<String>]) -> io::Result<Vec<f64>> {
+        if let Some((head, rest)) = rows.split_first()
+            && let Some((i, r)) = rest.iter().enumerate().find(|(_, r)| r.len() != head.len())
+        {
+            return Err(bad(format!("row {} has {} fields, the header has {}", i + 2, r.len(), head.len())));
+        }
+        self.features(rows)
+    }
+
     /// Features (`[rows][columns]`) of a table with a header, by column name; the target column need not be there.
+    /// For existing library callers, trailing fields absent from a row are treated as missing.
     pub fn features(&self, rows: &[Vec<String>]) -> io::Result<Vec<f64>> {
         let head = rows.first().ok_or_else(|| bad("empty table".into()))?;
         let at: Vec<usize> = self.columns.iter().map(|(n, _)| head.iter().position(|h| h.trim() == n).ok_or_else(|| bad(format!("the table has no column named {n}")))).collect::<io::Result<_>>()?;
@@ -199,6 +231,26 @@ pub fn describe(rows: &[Vec<String>]) -> io::Result<Vec<ColumnInfo>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_inputs_stop_before_predicting() {
+        let schema = Schema::from_text("num\ta\ncat\tb\tone\n");
+        let bad_quote = "a,b\n1,\"two\nlines\"\n\n2,\"open";
+        assert_eq!(parse_checked(bad_quote).unwrap_err().to_string(), "row 3: unclosed quoted CSV field");
+        assert_eq!(parse_checked("\"").unwrap_err().to_string(), "row 1: unclosed quoted CSV field");
+        assert_eq!(parse(bad_quote).last().unwrap(), &["2", "open"]);
+        let short = "a,b\n1,\"two\nlines\"\n\n2";
+        let long = "a,b\n1,one\n2,one,extra";
+        assert_eq!(schema.features_checked(&parse_checked(short).unwrap()).unwrap_err().to_string(), "row 3 has 1 fields, the header has 2");
+        assert_eq!(schema.features_checked(&parse_checked(long).unwrap()).unwrap_err().to_string(), "row 3 has 3 fields, the header has 2");
+        let legitimate = "b,extra,a\r\n\"two\r\nlines\",x,1\r\none,\"a \"\"quote\"\"\",\r\n";
+        let rows = parse_checked(legitimate).unwrap();
+        assert_eq!(rows, parse(legitimate));
+        let x = schema.features_checked(&rows).unwrap();
+        assert_eq!(&x[..2], &[1., -1.]);
+        assert!(x[2].is_nan());
+        assert_eq!(x[3], 0.);
+    }
 
     #[test]
     fn learn_and_reuse() {

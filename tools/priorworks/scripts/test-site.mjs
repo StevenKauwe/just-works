@@ -125,6 +125,20 @@ const rate = hello.rate;
 check(await ask("fit", { kind: "classifier" }).then(() => false, (e) => /not loaded/.test(e.message) && !e.fatal), "asking for a fit before the weights are loaded is an ordinary error, not a crash");
 check(await ask("describe", { text: "a,b\n1\n" }).then(() => false, (e) => /row 2 has 1 fields/.test(e.message)), "a ragged CSV is refused with the row number");
 
+{
+  const schema = "target\ty\nnum\ta\ncat\tb\tone\n";
+  for (const [op, args] of [["describe", {}], ["table", { target: "a" }], ["features", { schema }]]) {
+    const text = 'a,b\n1,"multi\nline"\n\n2,"open';
+    check(await ask(op, { ...args, text }).then(() => false, (e) => /row 3: unclosed quoted CSV field/.test(e.message)),
+      op + ": refuse an unclosed quote after a multiline record");
+  }
+  check(await ask("features", { schema, text: "a,b\n1,one\n\n2" }).then(() => false, (e) => /row 3 has 1 fields/.test(e.message)),
+    "features: refuse a short prediction row before converting any data");
+  const { x } = await ask("features", { schema, text: 'b,extra,a\n"multi\nline",x,1\none,x,\n' });
+  check(x.length === 4 && x[0] === 1 && x[1] === -1 && Number.isNaN(x[2]) && x[3] === 0,
+    "features: reordered columns, extra columns, quoted multiline cells and explicit blanks still work");
+}
+
 // 3a. a table with text columns and empty cells: the page's path against the command line on the same file
 {
   let s = 7;

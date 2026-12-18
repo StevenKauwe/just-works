@@ -130,6 +130,19 @@ fn convert_fit_predict_seal() {
     d.ok(&["keygen", &d.p("other.txt")]);
     let e = d.fails(&["predict", &d.p("m.sealed"), &d.p("new.csv"), "--weights", &d.p("w.tirs"), "--key", &d.p("other.txt")]);
     assert!(e.contains("wrong key"), "{e}");
+    let header = std::fs::read_to_string(d.p("new.csv")).unwrap();
+    let header = header.lines().next().unwrap();
+    let wide = header.split(',').count();
+    let numeric = ["1"].repeat(wide - 1).join(",");
+    let blank = format!("{header}\n{numeric},\"multi\nline\"\n\n");
+    for (tail, message) in [("2".to_string(), "row 3 has 1 fields, the header has"), (format!("{numeric},\"open"), "row 3: unclosed quoted CSV field")] {
+        std::fs::write(d.p("bad.csv"), format!("{blank}{tail}")).unwrap();
+        let out = d.run(&["predict", m_id, &d.p("bad.csv")]);
+        assert!(!out.status.success() && out.stdout.is_empty(), "{out:?}");
+        assert!(String::from_utf8_lossy(&out.stderr).contains(message), "{out:?}");
+    }
+    std::fs::write(d.p("bad.csv"), "f0,colour,y\n1,red,\"open").unwrap();
+    assert!(d.fails(&["fit", &d.p("w.tirs"), &d.p("bad.csv"), "--target", "y"]).contains("row 2: unclosed quoted CSV field"));
     // a table missing a column the model was fitted on
     std::fs::write(d.p("bad.csv"), "f0,colour\n1,red\n").unwrap();
     assert!(d.fails(&["predict", m_id, &d.p("bad.csv")]).contains("no column named"));
