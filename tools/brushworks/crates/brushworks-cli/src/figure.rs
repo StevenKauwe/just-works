@@ -17,7 +17,8 @@ struct Options<'a> {
     drawn: Option<&'a Path>,
 }
 
-fn crop(text: &OsString, [w, h]: [u32; 2]) -> Result<[u32; 4], Error> {
+/// `--crop x0,y0,x1,y1`, inside a canvas of this size (`figure --sheet` and `render`).
+pub(crate) fn crop(text: &OsString, [w, h]: [u32; 2]) -> Result<[u32; 4], Error> {
     let field = || {
         Error::at(
             "--crop",

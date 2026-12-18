@@ -4,6 +4,7 @@
 
 mod figure;
 mod figure_sheet;
+mod studio;
 
 use std::{
     ffi::OsString,
@@ -35,7 +36,7 @@ const TOOL: &str = "brushworks";
 #[command(
     name = "brushworks",
     version,
-    about = "A painting written as JSON (brushworks-program/1): render, expand, animate, sheet, lint and figure.",
+    about = "A painting written as JSON (brushworks-program/1): render, explore, animate, or revise in Studio.",
     after_help = "`render` saves its painting in the just-works store (brushworks.render) and prints its statistics \
                   with its id; every program argument also takes an id or @name."
 )]
@@ -64,6 +65,12 @@ enum Cmd {
         /// How many frames --reveal writes.
         #[arg(long, requires = "reveal", value_parser = clap::value_parser!(u64).range(1..))]
         frames: Option<u64>,
+        /// Write only this part of the painting, in canvas pixels (the painting itself is unchanged).
+        #[arg(long, value_name = "X0,Y0,X1,Y1", conflicts_with = "thumbnail")]
+        crop: Option<OsString>,
+        /// Write the painting scaled to fit 320 pixels, never enlarged.
+        #[arg(long)]
+        thumbnail: bool,
         #[command(flatten)]
         save: Save,
     },
@@ -104,6 +111,11 @@ enum Cmd {
         program: String,
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         options: Vec<OsString>,
+    },
+    /// Develop a local painting in immutable, replayable revisions in the JustWorks store.
+    Studio {
+        #[command(subcommand)]
+        command: studio::Command,
     },
     #[command(flatten)]
     Store(jw_store::cli::Verb),
@@ -153,22 +165,30 @@ fn run(cmd: Cmd, choice: Choice) -> CliResult {
             passes,
             reveal,
             frames,
+            crop,
+            thumbnail,
             save,
         } => {
             let (program, input) = program_arg(&program)?;
             let ran = device(choice, 1)?;
             let frames = frames.map(|n| n as usize);
+            let size = program.size().map(|v| v as u32);
+            let view = match crop {
+                Some(c) => View::Crop(figure::crop(&c, size)?),
+                None if thumbnail => View::Thumbnail,
+                None => View::Full,
+            };
             let spec = Spec::new(
                 "brushworks.render",
                 env!("CARGO_PKG_VERSION"),
-                json!({ "at": at, "passes": passes.is_some(), "reveal": frames }),
+                json!({ "at": at, "passes": passes.is_some(), "reveal": frames, "view": view.param() }),
             )
             .input(input);
             let mut stats = json!({});
             let mut paint =
                 |out: &Path, passes: Option<&Path>, reveal: Option<&Path>| -> Result<(), String> {
                     let reveal = reveal.zip(frames);
-                    stats = render_png(&program, out, at, passes, reveal, &ran)
+                    stats = render_png(&program, out, at, passes, reveal, view, &ran)
                         .map_err(|e| e.to_string())?;
                     Ok(())
                 };
@@ -244,6 +264,7 @@ fn run(cmd: Cmd, choice: Choice) -> CliResult {
             json,
         )?,
         Cmd::Figure { program, options } => figure::run(&program_arg(&program)?.0, &options)?,
+        Cmd::Studio { command } => studio::run(command)?,
         Cmd::Store(verb) => verb.run(TOOL)?,
     }
     Ok(())
@@ -262,6 +283,7 @@ fn render_png(
     at: Option<f64>,
     passes: Option<&Path>,
     reveal: Option<(&Path, usize)>,
+    view: View,
     ran: &Ran,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     let (reveal, frames) = (reveal.map(|r| r.0), reveal.map_or(0, |r| r.1));
@@ -311,8 +333,49 @@ fn render_png(
     if result.brushstrokes == 0 {
         reveal_through(frames, &result.rgb)?;
     }
-    png(out, &result.rgb, w, h)?;
-    Ok(stats(&result, ms, ran))
+    let mut stats = stats(&result, ms, ran);
+    let image = view
+        .of(RgbImage::from_raw(w, h, result.rgb).ok_or("the painting does not fill its canvas")?);
+    png(out, image.as_raw(), image.width(), image.height())?;
+    stats["image"] = json!([image.width(), image.height()]);
+    Ok(stats)
+}
+
+/// The longer side of `render --thumbnail`.
+const THUMBNAIL: u32 = 320;
+
+/// The part of the painting `render` writes.
+#[derive(Clone, Copy)]
+enum View {
+    Full,
+    /// x0, y0, x1, y1 in canvas pixels, checked against the canvas.
+    Crop([u32; 4]),
+    Thumbnail,
+}
+
+impl View {
+    fn param(self) -> serde_json::Value {
+        match self {
+            View::Full => json!("full"),
+            View::Crop(c) => json!(c),
+            View::Thumbnail => json!("thumbnail"),
+        }
+    }
+
+    fn of(self, full: RgbImage) -> RgbImage {
+        let (w, h) = full.dimensions();
+        match self {
+            View::Crop([x0, y0, x1, y1]) => {
+                imageops::crop_imm(&full, x0, y0, x1 - x0, y1 - y0).to_image()
+            }
+            View::Thumbnail if w.max(h) > THUMBNAIL => {
+                let longer = w.max(h);
+                let scale = |n: u32| ((n * THUMBNAIL + longer / 2) / longer).max(1);
+                imageops::resize(&full, scale(w), scale(h), imageops::FilterType::Triangle)
+            }
+            _ => full,
+        }
+    }
 }
 
 /// Programs use Painting::keep_wet, which the GPU does not support yet.

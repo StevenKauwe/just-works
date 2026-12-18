@@ -306,7 +306,7 @@ In Rust, `Program::from_json` validates the document. `Program::expand` returns 
 
 ```sh
 brushworks expand program.json [--at t]
-brushworks render program.json --out out.png [--at t]
+brushworks render program.json --out out.png [--at t] [--thumbnail | --crop x0,y0,x1,y1]
 brushworks render program.json --out out.png --passes passes --reveal reveal --frames 12
 brushworks animate program.json frames [--first K] [--last K]
 brushworks sheet program.json sheet.png --height 240

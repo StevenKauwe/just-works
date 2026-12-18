@@ -14,6 +14,10 @@ check: wasm
     cargo check --locked --target wasm32-unknown-unknown -p brushworks -p brushworks-kit -p brushworks-paint -p brushworks-program
     cargo clippy --locked --target wasm32-unknown-unknown -p brushworks-wasm -p brushworks-web -- -D warnings
 
+# The focused real CLI and jw-store round trip. The full native suite runs it too.
+studio-check:
+    cargo test --locked --release -p brushworks-cli --test studio
+
 # The command line, run where you are: `just brushworks brushworks render program.json --out out.png`.
 [no-cd]
 brushworks *args:

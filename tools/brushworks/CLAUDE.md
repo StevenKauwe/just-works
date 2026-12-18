@@ -19,7 +19,7 @@ A painting is a program (`brushworks-program/1` JSON). Start at [docs/quick-star
 start to finish), then [docs/paintings-as-code.md](docs/paintings-as-code.md) (the method),
 [docs/principles.md](docs/principles.md) (techniques), [docs/program-format.md](docs/program-format.md) (fields),
 [docs/handling/](docs/handling/) (painter profiles) and [docs/limits.md](docs/limits.md) (what the engine can't do yet).
-Tools: `brushworks render | expand | sheet | lint | figure` and `impression compare | sample | grid`; a head is
+Tools: `brushworks render | expand | sheet | lint | figure | studio` and `impression compare | sample | grid`; a head is
 built with `figures` and checked with `figure --drawn`.
 
 The CLI takes `--device auto|cpu|gpu`. Programs keep their paint wet, so they paint on the CPU and `--device gpu` is an error. `animate` paints frames on every core.
