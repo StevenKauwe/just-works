@@ -111,6 +111,28 @@ impl State {
         self.level += 1;
         self.apply(f, &Rc::default());
     }
+    pub fn level(&self) -> usize {
+        self.level
+    }
+    /// Fix one value using ordinary, independently backtrackable bound decisions.
+    pub fn decide_value(&mut self, var: Var, value: i64) {
+        let d = self.vars[var];
+        debug_assert!((d.lo..=d.hi).contains(&value));
+        if d.lo < value {
+            self.decide(Fact {
+                var,
+                upper: false,
+                value,
+            });
+        }
+        if value < d.hi {
+            self.decide(Fact {
+                var,
+                upper: true,
+                value,
+            });
+        }
+    }
     pub fn narrow(&mut self, var: Var, lo: i128, hi: i128, why: &Reason) -> Propagation {
         let d = self.vars[var];
         if lo > hi || lo > d.hi as i128 || hi < (d.lo as i128) {

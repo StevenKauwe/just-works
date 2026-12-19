@@ -47,7 +47,7 @@ if (workerData) {
     let reply;
     globalThis.postMessage = message => { reply = message; };
     await import("../web/worker.mjs");
-    await globalThis.onmessage({data: {id: 1, model}});
+    await globalThis.onmessage({data: {id: 1, model, hint: JSON.stringify(expected.values)}});
     assert.ok(!reply.error, reply.error);
     assert.ok(!reply.fallback, reply.fallback);
     const answer = JSON.parse(reply.result);
@@ -56,6 +56,8 @@ if (workerData) {
     assert.deepEqual(answer.tiers, expected.tiers);
     const scores = JSON.parse(single.check(model, JSON.stringify(answer.values)));
     assert.deepEqual(scores, expected.tiers.map(t => t.value));
+    const kept = answer.values.filter((value, i) => value === expected.values[i]).length;
+    assert.deepEqual(answer.hint, {given: expected.values.length, feasible: true, objectives: scores, kept});
     console.log(`Threaded worker matched single-CPU optima ${scores}, 4 workers, ${size} gzip bytes`);
   } finally {
     await Promise.all(children.map(t => t.terminate()));

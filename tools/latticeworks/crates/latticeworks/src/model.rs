@@ -341,6 +341,26 @@ impl Model {
         Ok(())
     }
 }
+/// Suggested values in model variable order. JSON is a bare array;
+/// a null entry leaves that variable's value to the search.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Hint {
+    pub values: Vec<Option<i64>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HintReport {
+    pub given: usize,
+    /// True only for a complete assignment accepted by the model checker.
+    pub feasible: bool,
+    /// Scores of the original hint, not of the final solution.
+    pub objectives: Option<Vec<i64>>,
+    /// Supplied values still present in the final assignment, or None if there is no assignment.
+    #[serde(default)]
+    pub kept: Option<usize>,
+}
+
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
@@ -386,6 +406,8 @@ pub struct Stats {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Solution {
+    #[serde(default)]
+    pub hint: Option<HintReport>,
     pub status: Status,
     pub values: Option<Vec<i64>>,
     pub tiers: Vec<Tier>,

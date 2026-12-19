@@ -12,6 +12,7 @@ check:
     cargo clippy {{crates}} --all-targets --locked -- -D warnings
     cargo clippy -p latticeworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
     cargo test {{crates}} --all-targets --locked
+    cargo test --release --locked -p latticeworks --test timetable_hint timetable_warm_start_profile -- --exact --nocapture
     RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
     just parity
     python3 -B scripts/fidelity.py

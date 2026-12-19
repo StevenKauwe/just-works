@@ -22,7 +22,7 @@ async function single(fallback) {
 }
 
 const ready = open().catch(error => ({ error }));
-self.onmessage = async ({ data: { id, model, limits = "{}", device = "auto", cancel } }) => {
+self.onmessage = async ({ data: { id, model, limits = "{}", device = "auto", cancel, hint } }) => {
   try {
     const { solve, fallback, error } = await ready;
     if (error) throw error;
@@ -30,7 +30,7 @@ self.onmessage = async ({ data: { id, model, limits = "{}", device = "auto", can
     const result = solve(model, limits, device, event => {
       if (event) self.postMessage({ id, event });
       return flag ? Atomics.load(flag, 0) !== 0 : false;
-    });
+    }, hint);
     self.postMessage({ id, result, fallback });
   } catch (error) {
     self.postMessage({ id, error: String(error) });
