@@ -1,0 +1,20 @@
+[package]
+name = "sheetworks-cli"
+description = "sheetworks: run a workbook plugin over cells, plan write-back, validate a plugin."
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "sheetworks"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+jw-store = { path = "../../../../shared/jw-store" }
+serde_json = "1"
+sheetworks = { path = "../sheetworks" }
+
+[lints]
+workspace = true

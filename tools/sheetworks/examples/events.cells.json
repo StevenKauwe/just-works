@@ -1,0 +1,16 @@
+{
+  "format": "sheetworks.cells/1",
+  "sheets": [
+    {"name": "Venues", "rows": [["Venue", "Capacity"], ["Hall A", 30]]},
+    {"name": "Events 2027", "rows": [
+      ["Event list, all bookings", null, null, null, null, null, null],
+      ["ID", "Event", "Days", "Start Time", "End Time", "Location", "Expected"],
+      [1001, "Welcome talk", "MWF", 0.375, 0.4097222222222222, "Hall A", 30],
+      [1002, "Welcome talk, repeat", "TTh", "1:30 PM", "2:45 PM", "", 24],
+      [1003, "Sketching workshop", "MW", "8:00 AM", "9:50 AM", "ONLINE TBA", 20],
+      [1004, "CANCELLED Pottery", "F", "8:00 AM", "8:50 AM", "", 0],
+      [1005, "History walk", "TR", "about nine", "10:45 AM", "Studio 1", 22],
+      [null, null, null, null, null, null, null]
+    ]}
+  ]
+}

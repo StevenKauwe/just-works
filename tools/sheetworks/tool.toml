@@ -1,0 +1,2 @@
+summary = "Workbook cells in, typed rows out: a reviewed JSON mapping (with optional Starlark) reads a sheet and plans the cells to write back."
+needs = []

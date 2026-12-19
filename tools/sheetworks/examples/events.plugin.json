@@ -1,0 +1,32 @@
+{
+  "format": "sheetworks.plugin/1",
+  "name": "Event list",
+  "tables": [{
+    "entity": "bookings",
+    "sheet": {"name_any": ["Events 2027"], "name_matches": "(?i)^events"},
+    "header": {"row_contains": ["ID", "Event"]},
+    "key": ["id"],
+    "columns": {
+      "id":      {"header_any": ["ID"], "parse": "integer"},
+      "event":   {"header_any": ["Event"]},
+      "days":     {"header_any": ["Days"], "parse": "days", "required": false},
+      "start":    {"header_any": ["Start Time", "Start"], "parse": "time", "required": false},
+      "end":      {"header_any": ["End Time", "End"], "parse": "time", "required": false},
+      "location": {"header_any": ["Location", "Venue"], "required": false},
+      "seats":    {"header_any": ["Expected"], "parse": "integer", "required": false}
+    },
+    "skip_rows": [{"field": "event", "matches": "(?i)^cancel"}],
+    "script": "def transform(row):\n    loc = (row.get(\"location\") or \"\").strip()\n    return {\"online\": loc.upper().startswith(\"ONLINE\")}\n",
+    "knobs": [{
+      "field": "needs_venue",
+      "label": "Plan: needs a venue?",
+      "parse": "bool",
+      "rule": {"if": {"any": [{"field": "location", "is": "blank"}, {"field": "online", "equals": true}]}, "then": false, "else": true},
+      "assumption": "A blank or online location means the event needs no venue."
+    }],
+    "results": [
+      {"field": "assigned_venue", "label": "Plan: venue"},
+      {"field": "assigned_start", "label": "Plan: start", "parse": "time"}
+    ]
+  }]
+}
