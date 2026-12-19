@@ -48,6 +48,10 @@ pub struct Row {
     pub fields: BTreeMap<String, Value>,
     /// Where each field read from a cell came from (`'Q1 2026'!C5`).
     pub cells: BTreeMap<String, String>,
+    /// Every cell of the row under a header, as the workbook has it, keyed by its header text (or the column
+    /// letter, for a blank or repeated header): nothing the plugin does not map is lost.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub source: BTreeMap<String, crate::cells::Cell>,
     /// Fields the script added or replaced.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub derived: Vec<String>,
@@ -236,6 +240,26 @@ fn run_table(
         field: field.map(str::to_string),
         message,
     };
+    // What each column is called in `source`: its header text, or its letter when that is blank or repeated.
+    let heads: Vec<String> = (0..sheet.width())
+        .map(|c| {
+            sheet
+                .get(layout.header, c)
+                .map(|v| v.text().trim().to_string())
+                .unwrap_or_default()
+        })
+        .collect();
+    let names: Vec<String> = heads
+        .iter()
+        .enumerate()
+        .map(|(c, h)| {
+            if h.is_empty() || heads.iter().filter(|o| *o == h).count() > 1 {
+                column_name(c)
+            } else {
+                h.clone()
+            }
+        })
+        .collect();
     // Read every row below the header that has anything in it.
     let mut rows: Vec<Row> = Vec::new();
     for r in layout.header + 1..sheet.rows.len() {
@@ -250,6 +274,11 @@ fn run_table(
             derived: Vec::new(),
             knobs: BTreeMap::new(),
             results: BTreeMap::new(),
+            source: names
+                .iter()
+                .enumerate()
+                .filter_map(|(c, name)| Some((name.clone(), sheet.get(r, c)?.clone())))
+                .collect(),
         };
         for (field, column) in &table.columns {
             let Some(&c) = layout.cols.get(field) else {

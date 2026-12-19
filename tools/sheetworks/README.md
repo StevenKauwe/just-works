@@ -33,7 +33,8 @@ SheetWorks one pure function, the same natively and in WebAssembly, byte for byt
   - **script** (optional): Starlark for what a mapping can't say. It defines `transform(row)`, gets a row's parsed
     fields and returns fields to add or replace. Starlark has no files, network, clock, randomness, `load`, `while`
     or recursion, so a script is a pure function of its rows.
-- **Extract** (`sheetworks.extract/1`): the rows with their fields, the cell each came from, knob values and states,
+- **Extract** (`sheetworks.extract/1`): the rows with their fields, the cell each came from, every cell under a header as the workbook has it (`source`, so nothing unmapped is
+  lost), knob values and states,
   result values and states, the rows skipped, and every cell that could not be read, named by its address (`'Events 2027'!D7`).
 - **Writes** (`sheetworks.writes/1`): updates in (`{entity, key, field, value}`), cells out. Missing knob and result
   columns are added after the sheet's last column with their labels, each sheet's new columns shared out so two

@@ -64,6 +64,10 @@ fn reads_the_table() {
     assert_eq!(first.fields["start"], json!("09:00"));
     assert_eq!(first.fields["end"], json!("09:50"));
     assert_eq!(first.cells["start"], "'Events 2027'!D3");
+    // Nothing is stripped: every column under a header comes along as the workbook has it.
+    assert_eq!(first.source.len(), 7);
+    assert_eq!(first.source["Location"], Cell::Text("Hall A".into()));
+    assert_eq!(first.source["Start Time"], Cell::Number(0.375));
     assert_eq!(t.rows[1].fields["days"], json!("TR"));
     assert_eq!(t.rows[1].fields["start"], json!("13:30"));
     // The script's field, and the knob it feeds.
