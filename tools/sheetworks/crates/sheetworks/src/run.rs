@@ -97,7 +97,7 @@ pub struct ResultValue {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResultState {
-    /// The cell still holds what SheetWorks wrote (the workbook's `written`).
+    /// The cell still holds what SheetWorks wrote (the record sheet says so).
     Written,
     /// A person typed it: a decision to keep.
     Pinned,
@@ -136,10 +136,16 @@ pub(crate) fn locate<'w>(table: &Table, wb: &'w Workbook) -> Result<Layout<'w>, 
         .name_matches
         .as_deref()
         .and_then(|r| regex::Regex::new(r).ok());
+    // The record sheet is SheetWorks' own; no table is ever read from it.
+    let sheets = || {
+        wb.sheets
+            .iter()
+            .filter(|s| s.name != crate::cells::RECORD_SHEET)
+    };
     let sheet = wanted
         .iter()
-        .find_map(|w| wb.sheets.iter().find(|s| norm(&s.name) == *w))
-        .or_else(|| re.and_then(|re| wb.sheets.iter().find(|s| re.is_match(&s.name))))
+        .find_map(|w| sheets().find(|s| norm(&s.name) == *w))
+        .or_else(|| re.and_then(|re| sheets().find(|s| re.is_match(&s.name))))
         .ok_or("no sheet matches")?;
     let texts = |r: usize| -> Vec<String> {
         (0..sheet.width())
@@ -203,10 +209,11 @@ pub(crate) fn locate<'w>(table: &Table, wb: &'w Workbook) -> Result<Layout<'w>, 
 /// Run a plugin over a workbook. `plugin_json` is the plugin as stored, hashed as given.
 pub fn run(plugin_json: &str, wb: &Workbook) -> Result<Extract, String> {
     let plugin = Plugin::from_json(plugin_json)?;
+    let written = wb.written();
     let mut tables = Vec::new();
     let mut problems = Vec::new();
     for table in &plugin.tables {
-        match run_table(table, wb, &mut problems) {
+        match run_table(table, wb, &written, &mut problems) {
             Ok(t) => tables.push(t),
             Err(message) => problems.push(Problem {
                 entity: table.entity.clone(),
@@ -230,6 +237,7 @@ pub fn run(plugin_json: &str, wb: &Workbook) -> Result<Extract, String> {
 fn run_table(
     table: &Table,
     wb: &Workbook,
+    written: &crate::cells::Written,
     problems: &mut Vec<Problem>,
 ) -> Result<TableOut, String> {
     let layout = locate(table, wb)?;
@@ -363,7 +371,7 @@ fn run_table(
             // typed is theirs, and a value that does not parse is kept as it is, never written over.
             let typed = cell.as_ref().and_then(|&(c, ref at)| {
                 let v = sheet.get(r, c)?;
-                if wb.still_written(sheet, r, c) {
+                if Workbook::still_written(written, sheet, r, c) {
                     return None;
                 }
                 Some(parse::parse(knob.parse, v, wb.date_system).map_err(|e| {
@@ -402,7 +410,9 @@ fn run_table(
                 continue;
             };
             let (value, state) = match parse::parse(result.parse, v, wb.date_system) {
-                Ok(value) if wb.still_written(sheet, r, c) => (value, ResultState::Written),
+                Ok(value) if Workbook::still_written(written, sheet, r, c) => {
+                    (value, ResultState::Written)
+                }
                 Ok(value) => (value, ResultState::Pinned),
                 Err(e) => {
                     problems.push(problem(Some(at.clone()), Some(&result.field), e));

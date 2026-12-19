@@ -12,9 +12,23 @@ fn workbook() -> Workbook {
     Workbook::from_json(CELLS).unwrap()
 }
 
+/// A plan's writes to the workbook's own sheets, without the record sheet's.
+fn mine(p: &sheetworks::Plan) -> Vec<&sheetworks::write::CellWrite> {
+    p.writes
+        .iter()
+        .filter(|w| w.sheet != "_sheetworks")
+        .collect()
+}
+
 /// Apply a plan the way a spreadsheet engine would.
 fn apply(wb: &mut Workbook, plan: &sheetworks::Plan) {
     for w in &plan.writes {
+        if !wb.sheets.iter().any(|s| s.name == w.sheet) {
+            wb.sheets.push(sheetworks::cells::Sheet {
+                name: w.sheet.clone(),
+                rows: Vec::new(),
+            });
+        }
         let sheet = wb.sheets.iter_mut().find(|s| s.name == w.sheet).unwrap();
         let col = w
             .cell
@@ -37,8 +51,6 @@ fn apply(wb: &mut Workbook, plan: &sheetworks::Plan) {
         }
         r[col] = w.value.clone();
     }
-    // The holder passes back what it applied, so the engine knows its own values from a person's.
-    wb.written.extend(plan.writes.iter().cloned());
 }
 
 fn set(wb: &mut Workbook, sheet: &str, row: usize, col: usize, v: Cell) {
@@ -102,12 +114,12 @@ fn a_round_with_a_person_in_it() {
     // First import: every guess shown in its own column, after the table.
     let overlay: sheetworks::Plan =
         serde_json::from_str(&sheetworks::overlay_json(PLUGIN, CELLS).unwrap()).unwrap();
-    assert_eq!(overlay.writes[0].address, "'Events 2027'!H2");
+    assert_eq!(mine(&overlay)[0].address, "'Events 2027'!H2");
     assert_eq!(
-        overlay.writes[0].value,
+        mine(&overlay)[0].value,
         Some(Cell::Text("Plan: needs a venue?".into()))
     );
-    assert_eq!(overlay.writes.len(), 5, "a header and four guesses");
+    assert_eq!(mine(&overlay).len(), 5, "a header and four guesses");
     apply(&mut wb, &overlay);
     let x = run(PLUGIN, &wb).unwrap();
     let t = &x.tables[0];
@@ -143,6 +155,7 @@ fn a_round_with_a_person_in_it() {
     let shown: Vec<(&str, Option<&Cell>)> = p
         .writes
         .iter()
+        .filter(|w| w.sheet != "_sheetworks")
         .map(|w| (w.address.as_str(), w.value.as_ref()))
         .collect();
     assert_eq!(
@@ -214,6 +227,7 @@ fn bad_updates_are_named_and_the_rest_still_planned() {
     let shown: Vec<(&str, Option<&Cell>)> = p
         .writes
         .iter()
+        .filter(|w| w.sheet != "_sheetworks")
         .map(|w| (w.address.as_str(), w.value.as_ref()))
         .collect();
     assert_eq!(
@@ -251,8 +265,8 @@ fn overlay(plugin: &str, wb: &Workbook) -> sheetworks::Plan {
 }
 
 fn written(p: &sheetworks::Plan) -> Vec<(&str, Option<&Cell>)> {
-    p.writes
-        .iter()
+    mine(p)
+        .into_iter()
         .map(|w| (w.address.as_str(), w.value.as_ref()))
         .collect()
 }
@@ -303,12 +317,12 @@ fn two_updates_for_one_cell_plan_neither() {
         value: json!(v),
     };
     let p = plan(PLUGIN, &workbook(), &[update("Hall A"), update("Studio 2")]).unwrap();
-    assert!(p.writes.is_empty(), "{:?}", p.writes);
+    assert!(mine(&p).is_empty(), "{:?}", p.writes);
     assert_eq!(p.problems.len(), 1);
     assert_eq!(p.problems[0].cell.as_deref(), Some("'Events 2027'!F3"));
     // The same value twice is one write, not a clash.
     let p = plan(PLUGIN, &workbook(), &[update("Hall A"), update("Hall A")]).unwrap();
-    assert_eq!(p.writes.len(), 1);
+    assert_eq!(mine(&p).len(), 1);
 }
 
 #[test]
@@ -355,5 +369,45 @@ fn a_guess_follows_its_rule_until_a_person_changes_it() {
             .into_iter()
             .find(|w| w.0 == "'Events 2027'!H3"),
         Some(("'Events 2027'!H3", Some(&Cell::Text("No".into()))))
+    );
+}
+
+#[test]
+fn the_record_of_what_was_written_travels_in_the_workbook() {
+    let mut wb = workbook();
+    let first = overlay(PLUGIN, &wb);
+    assert_eq!(first.hide, ["_sheetworks"]);
+    apply(&mut wb, &first);
+    let record = wb.sheets.iter().find(|s| s.name == "_sheetworks").unwrap();
+    assert_eq!(
+        record.rows[0],
+        ["sheet", "cell", "value"].map(|h| Some(Cell::Text(h.into())))
+    );
+    // One record row per cell the overlay wrote: the header and four knobs.
+    assert_eq!(
+        record.rows.len(),
+        1 + first
+            .writes
+            .iter()
+            .filter(|w| w.sheet != "_sheetworks")
+            .filter(|w| w.sheet != "_sheetworks")
+            .count()
+    );
+    // The same overlay again changes no record.
+    let again = overlay(PLUGIN, &wb);
+    assert!(
+        again.writes.iter().all(|w| w.sheet != "_sheetworks"),
+        "{:?}",
+        again.writes
+    );
+    assert!(again.hide.is_empty());
+    // A workbook that lost its record sheet reads every written value as a person's.
+    let mut bare = wb.clone();
+    bare.sheets.retain(|s| s.name != "_sheetworks");
+    bare.sheets[1].rows[2][5] = None; // the guess for 1001 would change
+    let x = run(PLUGIN, &bare).unwrap();
+    assert_eq!(
+        x.tables[0].rows[0].knobs["needs_venue"].state,
+        KnobState::Set
     );
 }
