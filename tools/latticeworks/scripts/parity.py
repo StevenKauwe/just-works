@@ -98,6 +98,34 @@ def run_model(model, wasm):
     return results, checked
 
 
+def check_cli_hints():
+    command = [TARGET / "lattice", "solve", HERE / "example.json"]
+    baseline = json.loads(subprocess.check_output(command))
+    require(baseline["hint"] is None, "unexpected hint report")
+    with tempfile.TemporaryDirectory() as folder:
+        hint = Path(folder) / "hint.json"
+        for values, report in (
+            ([1, 0, 0], dict(given=3, feasible=True, objectives=[-1, 0])),
+            ([0, 0, 0], dict(given=3, feasible=False, objectives=None)),
+            ([None, 1, None], dict(given=1, feasible=False, objectives=None)),
+        ):
+            hint.write_text(json.dumps(values))
+            answer = json.loads(subprocess.check_output([*command, "--hint", hint]))
+            require(answer["hint"] == report, f"wrong hint report for {values}")
+            require(answer["status"] == baseline["status"] and answer["tiers"] == baseline["tiers"],
+                    "hint changed proof")
+        for value in ("{", "[1]", "[2,0,0]"):
+            hint.write_text(value)
+            failed = subprocess.run([*command, "--hint", hint], capture_output=True, text=True)
+            require(failed.returncode == 1 and failed.stderr.startswith("lattice:") and not failed.stdout,
+                    f"accepted invalid hint: {value}")
+        hint.write_text("[1,0,0]")
+        early = json.loads(subprocess.check_output([*command, "--max-nodes", "0", "--hint", hint]))
+        require(early["status"] == "feasible" and early["values"] == [1, 0, 0],
+                "lost checked incumbent at zero search budget")
+    print("CLI hint reports and invalid input passed")
+
+
 def check_case(path, review, wasm, external):
     name = path.name.split(".")[0]
     mode = "review" if review else "strict"
@@ -140,6 +168,7 @@ if __name__ == "__main__":
     parser.add_argument("--wasm", action="store_true")
     parser.add_argument("--exact", type=Path, help="optional local Python checker directory")
     args = parser.parse_args()
+    check_cli_hints()
     external = None
     if args.exact:
         sys.path.insert(0, str(args.exact.resolve()))

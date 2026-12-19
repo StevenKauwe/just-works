@@ -1,7 +1,7 @@
 //! Keep integer values in JSON text across the JavaScript boundary.
 use js_sys::Function;
 use jw_device::{Choice, Ran};
-use latticeworks::{Observer, Stats};
+use latticeworks::{Hint, Observer, Stats};
 use serde_json::json;
 use wasm_bindgen::prelude::*;
 #[cfg(feature = "wasm-threads")]
@@ -50,16 +50,23 @@ pub fn solve(
     limits: &str,
     device: &str,
     callback: Option<Function>,
+    hint: Option<String>,
 ) -> Result<String, JsValue> {
     let choice = device.parse::<Choice>().map_err(error)?;
     ran_on(choice, 1).map_err(error)?;
     let m = serde_json::from_str(model).map_err(error)?;
     let limits = serde_json::from_str(limits).map_err(error)?;
+    let hint = hint
+        .as_deref()
+        .map(serde_json::from_str::<Hint>)
+        .transpose()
+        .map_err(error)?;
     let mut events = Events {
         callback,
         error: None,
     };
-    let solution = latticeworks::solve_with(&m, limits, &mut events).map_err(error)?;
+    let solution =
+        latticeworks::solve_hinted(&m, limits, hint.as_ref(), &mut events).map_err(error)?;
     let mut result = json!(solution);
     if let Some(e) = events.error {
         return Err(e);

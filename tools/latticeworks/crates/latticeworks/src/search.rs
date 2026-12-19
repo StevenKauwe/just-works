@@ -80,6 +80,17 @@ pub fn solve_with(
     limits: Limits,
     observer: &mut dyn Observer,
 ) -> Result<Solution, String> {
+    solve_hinted(model, limits, None, observer)
+}
+
+/// Solve using an optional variable-indexed hint. Only a checked, complete
+/// assignment is an incumbent. Partial or infeasible hints only order branches.
+pub fn solve_hinted(
+    model: &Model,
+    limits: Limits,
+    hint: Option<&Hint>,
+    observer: &mut dyn Observer,
+) -> Result<Solution, String> {
     if limits.threads == Some(0) {
         return Err("worker count must be positive".into());
     }
@@ -95,7 +106,7 @@ pub fn solve_with(
         stopped: false,
     };
     model.validate()?;
-    let mut solution = optimize(model, &mut run, false)?;
+    let mut solution = optimize(model, &mut run, hint, false)?;
     if solution.status == Status::Infeasible {
         // Deletion gives an inclusion-minimal set, relative to all unnamed
         // constraints and assumptions. Remove repeated names as a group.
@@ -117,7 +128,7 @@ pub fn solve_with(
             }
             let mut trial = sub.clone();
             trial.constraints.retain(|c| c.name.as_ref() != Some(&name));
-            match optimize(&trial, &mut run, true)?.status {
+            match optimize(&trial, &mut run, None, true)?.status {
                 Status::Infeasible => {
                     sub = trial;
                     remaining.remove(&name);
@@ -303,8 +314,51 @@ fn packing_start(m: &Model, cost: &[i128]) -> Option<(Vec<i64>, Vec<i64>)> {
     Some((x, scores))
 }
 
-fn optimize(m: &Model, run: &mut Run, probe: bool) -> Result<Solution, String> {
+// Validate the input shape even for a partial hint. Only an independently
+// checked assignment can establish an upper bound or reach the observer.
+fn seed(
+    m: &Model,
+    hint: &Hint,
+    observer: &mut dyn Observer,
+    out: &mut Solution,
+) -> Result<(), String> {
+    if hint.values.len() != m.vars.len() {
+        return Err("hint has wrong length".into());
+    }
+    let mut given = 0;
+    for (v, (value, d)) in hint.values.iter().zip(&m.vars).enumerate() {
+        if let Some(x) = value {
+            if !(d.lo..=d.hi).contains(x) {
+                return Err(format!("hint for variable {v} out of range"));
+            }
+            given += 1;
+        }
+    }
+    let mut objectives = None;
+    if given == m.vars.len() {
+        let x: Vec<_> = hint.values.iter().flatten().copied().collect();
+        if let Ok(scores) = check::validated(m, &x) {
+            observer.solution(0, &x, &scores);
+            objectives = Some(scores);
+            out.values = Some(x);
+        }
+    }
+    out.hint = Some(HintReport {
+        given,
+        feasible: objectives.is_some(),
+        objectives,
+    });
+    Ok(())
+}
+
+fn optimize(
+    m: &Model,
+    run: &mut Run,
+    hint: Option<&Hint>,
+    probe: bool,
+) -> Result<Solution, String> {
     let mut out = Solution {
+        hint: None,
         status: Status::Unknown,
         values: None,
         tiers: vec![
@@ -319,12 +373,38 @@ fn optimize(m: &Model, run: &mut Run, probe: bool) -> Result<Solution, String> {
         core_minimal: false,
         stats: Stats::default(),
     };
-    let mut p = Problem::new(m);
+    if let Some(h) = hint {
+        seed(m, h, run.observer, &mut out)?;
+        if out.values.is_some() && m.minimize.is_empty() {
+            // A checked witness is a complete proof for a satisfaction model.
+            out.status = Status::Optimal;
+            return Ok(out);
+        }
+    }
+    let mut compiled = None;
     for t in 0..m.minimize.len().max(1) {
         run.tier = t;
         if !run.node() {
+            if t == 0
+                && let Some(scores) = out.hint.as_ref().and_then(|h| h.objectives.as_ref())
+            {
+                // The seed predates any search budget. Its score is an upper
+                // bound, not a proof; the model's box gives a valid lower bound.
+                let lower: i128 = m.minimize[0]
+                    .iter()
+                    .map(|&(v, c)| {
+                        i128::from(c) * i128::from(if c < 0 { m.vars[v].hi } else { m.vars[v].lo })
+                    })
+                    .sum();
+                out.tiers[0] = Tier {
+                    status: TierStatus::Feasible,
+                    value: Some(scores[0]),
+                    bound: Some(lower as i64),
+                };
+            }
             break;
         }
+        let p = compiled.get_or_insert_with(|| Problem::new(m));
         let mut cost = vec![0i128; p.vars.len()];
         if let Some(expr) = m.minimize.get(t) {
             for &(v, c) in expr {
@@ -356,6 +436,7 @@ fn optimize(m: &Model, run: &mut Run, probe: bool) -> Result<Solution, String> {
                 && !m.minimize.is_empty()
                 && (run.limits.time_ms.is_some() || run.limits.max_nodes.is_some())
                 && let Some((x, scores)) = packing_start(m, &cost)
+                && incumbent.is_none_or(|best| scores[t] < best)
             {
                 run.observer.solution(t, &x, &scores);
                 incumbent = Some(scores[t]);
@@ -370,7 +451,7 @@ fn optimize(m: &Model, run: &mut Run, probe: bool) -> Result<Solution, String> {
             Some((cert, basis.candidate()))
         });
         let mut cert = None;
-        let mut hint = None;
+        let mut relaxed_values = None;
         if let Some((c, x)) = relaxed {
             bound = bound.max(c.bound);
             cert = Some(c);
@@ -389,15 +470,18 @@ fn optimize(m: &Model, run: &mut Run, probe: bool) -> Result<Solution, String> {
                     incumbent = Some(val);
                 }
             }
-            hint = Some(x);
+            relaxed_values = Some(x);
         }
         if incumbent.is_none_or(|best| bound < best as i128) && !run.poll() {
             let mut search = Search {
                 m,
-                p: &p,
+                p,
                 run,
                 cost: &cost,
-                hint,
+                hint: BranchHint {
+                    supplied: hint.filter(|_| t == 0),
+                    relaxed: relaxed_values,
+                },
                 lp: lp.or_else(|| Simplex::new(&p.vars, &p.rows, &cost)),
                 best: incumbent,
                 values: &mut out.values,
@@ -442,12 +526,27 @@ fn optimize(m: &Model, run: &mut Run, probe: bool) -> Result<Solution, String> {
 fn objective(c: &[i128], x: &[i64]) -> i64 {
     c.iter().zip(x).map(|(&w, &v)| w * v as i128).sum::<i128>() as i64
 }
+// One ordering guide: explicit first-tier values take precedence over the
+// relaxation; missing coordinates retain the normal LP/cost preference.
+struct BranchHint<'a> {
+    supplied: Option<&'a Hint>,
+    relaxed: Option<Vec<i64>>,
+}
+impl BranchHint<'_> {
+    fn value(&self, v: Var, d: Domain) -> Option<i64> {
+        self.supplied
+            .and_then(|h| h.values[v])
+            .filter(|x| (d.lo..=d.hi).contains(x))
+            .or_else(|| self.relaxed.as_ref().map(|x| x[v]))
+    }
+}
+
 struct Search<'a, 'r> {
     m: &'a Model,
     p: &'a Problem<'a>,
     run: &'a mut Run<'r>,
     cost: &'a [i128],
-    hint: Option<Vec<i64>>,
+    hint: BranchHint<'a>,
     lp: Option<Simplex>,
     best: Option<i64>,
     values: &'a mut Option<Vec<i64>>,
@@ -539,8 +638,8 @@ impl Search<'_, '_> {
                 });
             if let Some(v) = split {
                 let d = state.vars[v];
-                let high = self.hint.as_ref().map_or(self.cost[v] < 0, |x| {
-                    2 * x[v] as i128 > d.hi as i128 + d.lo as i128
+                let high = self.hint.value(v, d).map_or(self.cost[v] < 0, |x| {
+                    2 * x as i128 > d.hi as i128 + d.lo as i128
                 });
                 state.decide(cp::Fact::split(v, d, high));
             } else {

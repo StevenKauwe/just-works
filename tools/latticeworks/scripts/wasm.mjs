@@ -29,7 +29,29 @@ if (process.argv[2]) {
     return false;
   }));
   assert.equal(answer.status, "optimal");
+  assert.equal(answer.hint, null);
   assert.deepEqual(events, ["progress", "solution"]);
+  const solutions = [];
+  const hinted = JSON.parse(solve(model, "{}", "cpu", message => {
+    if (message) {
+      const event = JSON.parse(message);
+      if (event.type === "solution") solutions.push(event);
+    }
+    return false;
+  }, "[0]"));
+  assert.deepEqual(solutions[0], {type: "solution", tier: 0, values: [0], objectives: [0]});
+  assert.deepEqual(hinted.hint, {given: 1, feasible: true, objectives: [0]});
+  assert.equal(hinted.status, answer.status);
+  assert.deepEqual(hinted.tiers, answer.tiers);
+  const early = JSON.parse(solve(model, '{"max_nodes":0}', "cpu", undefined, "[0]"));
+  assert.equal(early.status, "feasible");
+  assert.deepEqual(early.values, [0]);
+  const partialHint = JSON.parse(solve(model, "{}", "cpu", undefined, "[null]"));
+  assert.deepEqual(partialHint.hint, {given: 0, feasible: false, objectives: null});
+  assert.deepEqual(partialHint.tiers, answer.tiers);
+  for (const badHint of ["{", "[]", "[2]"]) {
+    assert.throws(() => solve(model, "{}", "cpu", undefined, badHint));
+  }
   assert.equal(JSON.parse(solve(model, "{}", "auto", () => true)).status, "unknown");
   assert.equal(JSON.parse(solve(model, '{"time_ms":0}', "auto")).status, "unknown");
   const conflict = JSON.stringify({

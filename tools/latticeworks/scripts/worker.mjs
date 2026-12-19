@@ -34,7 +34,11 @@ if (!isMainThread) {
     assert.equal(JSON.parse((await wait(2)).result).status, "unknown");
     worker.postMessage({ id: 3, model: "{}" });
     assert.match((await wait(3)).error, /vars/);
-    console.log("Worker solve, events, cancellation and error reporting passed");
+    worker.postMessage({ id: 4, model, hint: "[0]" });
+    const hinted = JSON.parse((await wait(4)).result);
+    assert.deepEqual(hinted.hint, {given: 1, feasible: true, objectives: [0]});
+    assert.equal(hinted.tiers[0].value, -2);
+    console.log("Worker solve, hints, events, cancellation and error reporting passed");
   } finally {
     await worker.terminate();
   }

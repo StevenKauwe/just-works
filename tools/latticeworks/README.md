@@ -41,7 +41,7 @@ only. The CLI reads plain paths and avoids the store because its TLS dependencie
 
 ## Model
 
-Use `latticeworks::{Model, Kind, Constraint, Lit, IntervalVar, Limits, solve, solve_with, check}`.
+Use `latticeworks::{Model, Kind, Constraint, Lit, IntervalVar, Limits, Hint, solve, solve_with, solve_hinted, check}`.
 [example.json](example.json) shows the serde representation. See [the public types](crates/latticeworks/src/model.rs)
 for the complete schema and [the tests](crates/latticeworks/tests/solver.rs) for examples.
 
@@ -76,6 +76,32 @@ equals `(c - Aᵀp)·x + p·(Ax)`. Rebuilding this identity in fixed-point integ
 and reduced-cost fixings on both variables and row activities. Ill-scaled, interrupted and infeasible LPs
 cannot by themselves establish integer infeasibility. Search falls back to propagation and branching.
 Large tightly coupled models can still require exponential search.
+
+## Start from a known assignment
+
+A hint is a JSON array in model variable order, with one integer or `null` per variable.
+Use `null` to leave a choice unspecified. The length must equal `vars.len()`, and every
+supplied integer must be in its original domain; otherwise the solver returns an input error.
+
+```sh
+printf '%s\n' '[1, 0, 1]' > /tmp/lattice-hint.json
+target/release/lattice solve tools/latticeworks/example.json --hint /tmp/lattice-hint.json
+```
+
+In Rust pass `Some(&Hint { values: vec![Some(1), Some(0), None] })` to
+`solve_hinted(&model, limits, hint, observer)`; `solve_with` is the same path without a hint.
+A complete assignment that satisfies all constraints and assumptions becomes the first incumbent
+and produces an ordinary `solution` callback. A partial or infeasible hint only suggests which
+values to try first. A hint does not change which assignments are feasible or remove the need
+to prove optimality.
+The solver retains a checked hint even with a zero-node or zero-time search budget. If there
+are no objectives, a checked hint already proves feasibility and no search is needed.
+
+The result has `hint: null` when no hint is passed. Otherwise `hint.given` counts the non-null
+entries, `hint.feasible` says whether the supplied assignment was complete and checked feasible,
+and `hint.objectives` holds its scores in model tier order (or `null` if it was not feasible).
+These fields describe the supplied hint, not the final solution. With no objectives, a feasible
+hint has `objectives: []`.
 
 ## Relative times and adjustable penalties
 
@@ -139,12 +165,14 @@ Without them only the single-worker package is needed. Keep JSON as strings for 
 const worker = new Worker("./web/worker.mjs", {type: "module"});
 worker.onmessage = ({data}) => console.log(data.id, data.event ?? data.result ?? data.error);
 const model = await (await fetch("./example.json")).text();
-worker.postMessage({id: 1, model, device: "auto", limits: '{"time_ms":5000}'});
+worker.postMessage({id: 1, model, device: "auto", limits: '{"time_ms":5000}', hint: "[1,0,1]"});
 ```
 
 To cancel in isolation-enabled browsers, pass a four-byte SharedArrayBuffer as `cancel` and call
 `Atomics.store(new Int32Array(cancel), 0, 1)` from the main thread. Otherwise terminate the worker.
-The direct wasm-bindgen exports are `solve(model, limits, device, callback?)` and `check(model, values)`.
+The direct wasm-bindgen exports are `solve(model, limits, device, callback?, hint?)` and
+`check(model, values)`. Pass the optional hint as JSON text, just like the model. If no callback
+is needed, pass `undefined` before the hint.
 The callback gets an empty string on cancellation polls and JSON on progress and solutions.
 
 ## Fidelity and handoff

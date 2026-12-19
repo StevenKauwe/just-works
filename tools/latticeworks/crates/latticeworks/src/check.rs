@@ -6,6 +6,11 @@ use std::collections::BTreeSet;
 /// Check the entire assignment (including assumptions) and recompute every tier.
 pub fn check(model: &Model, x: &[i64]) -> Result<Vec<i64>, String> {
     model.validate()?;
+    validated(model, x)
+}
+
+// The solve entry point has already validated the model itself.
+pub(crate) fn validated(model: &Model, x: &[i64]) -> Result<Vec<i64>, String> {
     if x.len() != model.vars.len() {
         return Err("assignment has wrong length".into());
     }
