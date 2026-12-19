@@ -17,9 +17,9 @@ SheetWorks one pure function, the same natively and in WebAssembly, byte for byt
 - **Cells** (`sheetworks.cells/1`): every sheet's name and its rows of cells, each `null`, a bool, a number or text.
   Dates and times come as whatever the reader gives: a spreadsheet serial number or text. A whole number past 2^53
   is refused rather than rounded: send it as text. `date_system` is `"1900"` (the default) or `"1904"`, from the
-  workbook's own setting, and says how date serials count. `written` lists the cells SheetWorks wrote that the holder
-  applied (the writes of the plans it applied, newest per cell), so a cell that still holds the engine's value is
-  never mistaken for a person's edit.
+  workbook's own setting, and says how date serials count. SheetWorks keeps its own record of the cells it
+  wrote in a hidden sheet, `_sheetworks` (`sheet`, `cell`, and the value as JSON), so a cell that still holds the
+  engine's value is never mistaken for a person's edit, and the record travels with the file. No table reads it.
 - **Plugin** (`sheetworks.plugin/1`): for each table, which sheet (by name or pattern), how to find the header row,
   which columns mean which fields and how to parse each one, which rows to skip, the key, and:
   - **knobs**: an assumption made visible. A knob has a rule (`if` a condition, `then` one value, `else` another)
@@ -36,7 +36,8 @@ SheetWorks one pure function, the same natively and in WebAssembly, byte for byt
 - **Extract** (`sheetworks.extract/1`): the rows with their fields, the cell each came from, every cell under a header as the workbook has it (`source`, so nothing unmapped is
   lost), knob values and states,
   result values and states, the rows skipped, and every cell that could not be read, named by its address (`'Events 2027'!D7`).
-- **Writes** (`sheetworks.writes/1`): updates in (`{entity, key, field, value}`), cells out. Missing knob and result
+- **Writes** (`sheetworks.writes/1`): updates in (`{entity, key, field, value}`), cells out, including the record
+  sheet's rows for them; `hide` names the sheets to keep hidden (create one that is missing). Missing knob and result
   columns are added after the sheet's last column with their labels, each sheet's new columns shared out so two
   tables never claim one. An update is refused and named, never guessed at, when its row's key is empty or on more
   than one row, or when another update wants a different value in the same cell. Values are written in the form the column

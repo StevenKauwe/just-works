@@ -1,5 +1,6 @@
 //! The workbook as the engine sees it: sheets of rows of cell values, read by whatever opened the file.
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The format tag of a cells document.
 pub const CELLS_FORMAT: &str = "sheetworks.cells/1";
@@ -79,12 +80,15 @@ pub struct Workbook {
     /// from the workbook's own setting.
     #[serde(default, skip_serializing_if = "is_1900")]
     pub date_system: crate::parse::DateSystem,
-    /// The cells SheetWorks last wrote that the holder applied, newest value per cell (the writes of every plan it
-    /// applied). A cell that still holds what was written reads back as the engine's own value, not a person's
-    /// edit: a guess stays a guess and a planned result is not a pin.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub written: Vec<crate::write::CellWrite>,
 }
+
+/// The hidden sheet in which SheetWorks records the cells it wrote, so the record travels with the workbook. Row 1 is
+/// `sheet`, `cell`, `value`; each later row is one cell and the value last written there, as JSON text. A plan keeps
+/// it up to date and names it in `hide`; whatever holds the workbook creates it when missing and keeps it hidden.
+pub const RECORD_SHEET: &str = "_sheetworks";
+
+/// What the record sheet says was written: (sheet, cell in A1 form) to its row there and the value.
+pub type Written = BTreeMap<(String, String), (usize, Option<Cell>)>;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -114,14 +118,30 @@ fn is_1900(d: &crate::parse::DateSystem) -> bool {
 }
 
 impl Workbook {
+    /// The cells the record sheet says SheetWorks wrote. A row that does not read (a person edited the sheet) is
+    /// left out, so that cell counts as a person's.
+    pub fn written(&self) -> Written {
+        let Some(record) = self.sheets.iter().find(|s| s.name == RECORD_SHEET) else {
+            return Written::new();
+        };
+        (1..record.rows.len())
+            .filter_map(|r| {
+                let text = |c| record.get(r, c).map(Cell::text);
+                let value: serde_json::Value = serde_json::from_str(&text(2)?).ok()?;
+                let value = match value {
+                    serde_json::Value::Null => None,
+                    v => Some(serde_json::from_value::<Cell>(v).ok()?),
+                };
+                Some(((text(0)?, text(1)?), (r, value)))
+            })
+            .collect()
+    }
+
     /// Whether the cell at a zero-based row and column still holds what SheetWorks last wrote there.
-    pub fn still_written(&self, sheet: &Sheet, row: usize, col: usize) -> bool {
-        let cell = a1(row, col);
-        self.written
-            .iter()
-            .rev()
-            .find(|w| w.sheet == sheet.name && w.cell == cell)
-            .is_some_and(|w| w.value.as_ref().filter(|c| !c.is_blank()) == sheet.get(row, col))
+    pub fn still_written(written: &Written, sheet: &Sheet, row: usize, col: usize) -> bool {
+        written
+            .get(&(sheet.name.clone(), a1(row, col)))
+            .is_some_and(|(_, v)| v.as_ref().filter(|c| !c.is_blank()) == sheet.get(row, col))
     }
 
     /// Read a cells document; a `format` other than [`CELLS_FORMAT`] is refused.

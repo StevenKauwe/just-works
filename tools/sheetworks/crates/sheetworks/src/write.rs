@@ -1,8 +1,9 @@
 //! Planning write-back: which cells to set so the workbook shows new values. Only cells a plugin maps are ever
 //! written, plus the headers of knob and result columns it adds after the table's last column. The plan is a list
-//! of cells; whatever holds the workbook (a spreadsheet engine) applies it, and passes the cells it applied back in
-//! the workbook's `written` next time, so the engine can tell its own values from a person's edits.
-use crate::cells::{Cell, Workbook, a1, address};
+//! of cells; whatever holds the workbook (a spreadsheet engine) applies it. A plan also records each cell it writes
+//! in the hidden record sheet ([`RECORD_SHEET`]), so the next run can tell the engine's own values from a person's
+//! edits, and the record travels with the workbook.
+use crate::cells::{Cell, RECORD_SHEET, Workbook, a1, address};
 use crate::parse;
 use crate::plugin::Plugin;
 use crate::run::{KnobState, Problem, kind_of, locate, run};
@@ -29,6 +30,9 @@ pub struct Update {
 pub struct Plan {
     pub format: String,
     pub writes: Vec<CellWrite>,
+    /// Sheets to keep hidden: the record sheet, when the plan writes to it. Create a sheet that is missing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hide: Vec<String>,
     /// Updates that could not be planned; the rest still are.
     pub problems: Vec<Problem>,
 }
@@ -178,6 +182,7 @@ pub fn plan(plugin_json: &str, wb: &Workbook, updates: &[Update]) -> Result<Plan
     for at in &clashes {
         cells.remove(at);
     }
+    let hide = record(wb, &mut cells);
     problems.sort();
     problems.dedup();
     Ok(Plan {
@@ -191,8 +196,50 @@ pub fn plan(plugin_json: &str, wb: &Workbook, updates: &[Update]) -> Result<Plan
                 value,
             })
             .collect(),
+        hide,
         problems,
     })
+}
+
+/// Add the record sheet's rows for every cell the plan writes, so the workbook remembers them. Returns the sheets
+/// to hide.
+fn record(
+    wb: &Workbook,
+    cells: &mut BTreeMap<(String, usize, usize), Option<Cell>>,
+) -> Vec<String> {
+    let written = wb.written();
+    let record = wb.sheets.iter().find(|s| s.name == RECORD_SHEET);
+    let mut next = record.map_or(0, |s| s.rows.len()).max(1);
+    let mut rows = Vec::new();
+    for ((sheet, row, col), value) in cells.iter() {
+        let cell = a1(*row, *col);
+        let json = serde_json::to_string(value).unwrap_or_else(|_| "null".into());
+        match written.get(&(sheet.clone(), cell.clone())) {
+            Some((_, old)) if old == value => {}
+            Some(&(r, _)) => rows.push((r, None, json)),
+            None => {
+                rows.push((next, Some((sheet.clone(), cell)), json));
+                next += 1;
+            }
+        }
+    }
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let header_missing = record.is_none_or(|s| s.get(0, 0).is_none());
+    if header_missing {
+        for (c, h) in ["sheet", "cell", "value"].into_iter().enumerate() {
+            cells.insert((RECORD_SHEET.into(), 0, c), Some(Cell::Text(h.into())));
+        }
+    }
+    for (r, new, json) in rows {
+        if let Some((sheet, cell)) = new {
+            cells.insert((RECORD_SHEET.into(), r, 0), Some(Cell::Text(sheet)));
+            cells.insert((RECORD_SHEET.into(), r, 1), Some(Cell::Text(cell)));
+        }
+        cells.insert((RECORD_SHEET.into(), r, 2), Some(Cell::Text(json)));
+    }
+    vec![RECORD_SHEET.into()]
 }
 
 /// The updates that show every assumed knob in its column: what a first import writes so a person can see and
