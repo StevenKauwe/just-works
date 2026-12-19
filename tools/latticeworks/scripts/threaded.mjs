@@ -56,7 +56,8 @@ if (workerData) {
     assert.deepEqual(answer.tiers, expected.tiers);
     const scores = JSON.parse(single.check(model, JSON.stringify(answer.values)));
     assert.deepEqual(scores, expected.tiers.map(t => t.value));
-    assert.deepEqual(answer.hint, {given: expected.values.length, feasible: true, objectives: scores});
+    const kept = answer.values.filter((value, i) => value === expected.values[i]).length;
+    assert.deepEqual(answer.hint, {given: expected.values.length, feasible: true, objectives: scores, kept});
     console.log(`Threaded worker matched single-CPU optima ${scores}, 4 workers, ${size} gzip bytes`);
   } finally {
     await Promise.all(children.map(t => t.terminate()));

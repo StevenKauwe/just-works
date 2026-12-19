@@ -36,7 +36,7 @@ if (!isMainThread) {
     assert.match((await wait(3)).error, /vars/);
     worker.postMessage({ id: 4, model, hint: "[0]" });
     const hinted = JSON.parse((await wait(4)).result);
-    assert.deepEqual(hinted.hint, {given: 1, feasible: true, objectives: [0]});
+    assert.deepEqual(hinted.hint, {given: 1, feasible: true, objectives: [0], kept: 0});
     assert.equal(hinted.tiers[0].value, -2);
     console.log("Worker solve, hints, events, cancellation and error reporting passed");
   } finally {

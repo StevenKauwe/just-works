@@ -91,9 +91,12 @@ target/release/lattice solve tools/latticeworks/example.json --hint /tmp/lattice
 In Rust pass `Some(&Hint { values: vec![Some(1), Some(0), None] })` to
 `solve_hinted(&model, limits, hint, observer)`; `solve_with` is the same path without a hint.
 A complete assignment that satisfies all constraints and assumptions becomes the first incumbent
-and produces an ordinary `solution` callback. A partial or infeasible hint only suggests which
-values to try first. A hint does not change which assignments are feasible or remove the need
-to prove optimality.
+and produces an ordinary `solution` callback. The solver never emits a complete but infeasible
+hint as a solution event. With a partial or infeasible hint it briefly tries to keep suggested
+values and fill the gaps before ordinary search. Only a completed, independently checked
+assignment can emit an event. That attempt shares the search budget; its restrictions are
+discarded before exact search, so it cannot change feasibility or justify an objective proof.
+For a changed one-hot choice, use `null` for the whole group if the old choice no longer applies.
 The solver retains a checked hint even with a zero-node or zero-time search budget. If there
 are no objectives, a checked hint already proves feasibility and no search is needed.
 
@@ -101,7 +104,9 @@ The result has `hint: null` when no hint is passed. Otherwise `hint.given` count
 entries, `hint.feasible` says whether the supplied assignment was complete and checked feasible,
 and `hint.objectives` holds its scores in model tier order (or `null` if it was not feasible).
 These fields describe the supplied hint, not the final solution. With no objectives, a feasible
-hint has `objectives: []`.
+hint has `objectives: []`. The report's `hint.kept` is the number of supplied values that match
+the final assignment (or `null` if none was found). It counts variables, not groups or sections,
+and is not a tie-breaker.
 
 ## Relative times and adjustable penalties
 

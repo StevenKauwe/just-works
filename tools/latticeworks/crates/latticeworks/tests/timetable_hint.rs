@@ -1,4 +1,7 @@
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
 
 use latticeworks::{Hint, Kind, Limits, Model, Observer, Status, check, solve_hinted};
 
@@ -59,14 +62,14 @@ fn timetable(zones: usize, sections: usize, slots: usize, rooms: usize) -> (Mode
 
 struct Clock {
     start: Instant,
-    first: Option<Duration>,
+    first: Option<(Duration, i64)>,
 }
 
 impl Observer for Clock {
-    fn solution(&mut self, tier: usize, _: &[i64], _: &[i64]) {
+    fn solution(&mut self, tier: usize, _: &[i64], scores: &[i64]) {
         assert_eq!(tier, 0);
         if self.first.is_none() {
-            self.first = Some(self.start.elapsed());
+            self.first = Some((self.start.elapsed(), scores[0]));
         }
     }
 }
@@ -76,7 +79,7 @@ fn sample(
     hint: Option<&Hint>,
     feasible: bool,
     expected: i64,
-) -> (Duration, Duration) {
+) -> (Duration, Duration, i64, u64, usize) {
     let mut clock = Clock {
         start: Instant::now(),
         first: None,
@@ -85,7 +88,7 @@ fn sample(
         model,
         Limits {
             threads: Some(1),
-            time_ms: Some(60_000),
+            time_ms: Some(30_000),
             ..Limits::default()
         },
         hint,
@@ -94,19 +97,29 @@ fn sample(
     .unwrap();
     let total = clock.start.elapsed();
 
-    assert_eq!(result.status, Status::Optimal);
+    assert_eq!(result.status, Status::Optimal, "{:?}", result.stats);
     assert_eq!(result.tiers[0].value, Some(expected));
-    assert_eq!(check(model, &result.values.unwrap()).unwrap(), [expected]);
+    let values = result.values.unwrap();
+    assert_eq!(check(model, &values).unwrap(), [expected]);
+    let mut kept = 0;
     match (hint, result.hint) {
         (None, None) => {}
-        (Some(_), Some(report)) => {
-            assert_eq!(report.given, model.vars.len());
+        (Some(h), Some(report)) => {
+            assert_eq!(report.given, h.values.iter().flatten().count());
+            kept = h
+                .values
+                .iter()
+                .zip(&values)
+                .filter(|(a, v)| **a == Some(**v))
+                .count();
             assert_eq!(report.feasible, feasible);
             assert_eq!(report.objectives, feasible.then(|| vec![expected]));
+            assert_eq!(report.kept, Some(kept));
         }
         _ => panic!("hint report presence does not match request"),
     }
-    (clock.first.expect("no incumbent"), total)
+    let (first, first_score) = clock.first.expect("no incumbent");
+    (first, total, first_score, result.stats.nodes, kept)
 }
 
 /// Flip exactly floor(5% * n) Boolean choices spread evenly across the grid.
@@ -119,48 +132,181 @@ fn corrupt(hint: &Hint) -> Hint {
     damaged
 }
 
+/// Spread unsupplied sections across the term, including every column of each.
+fn withhold_sections(model: &Model, hint: &Hint) -> Hint {
+    let mut partial = hint.clone();
+    let groups: Vec<_> = model
+        .constraints
+        .iter()
+        .filter_map(|constraint| {
+            if let Kind::ExactlyOne(choices) = &constraint.kind {
+                Some(choices)
+            } else {
+                None
+            }
+        })
+        .collect();
+    let count = groups.len() / 20;
+    for group in groups.iter().step_by(20).take(count) {
+        for &var in *group {
+            partial.values[var] = None;
+        }
+    }
+    partial
+}
+
+/// The preferred time shares rooms, instructors and equipment. Three sections
+/// form a conflict triangle; pairs of triangles compete for a fourth room, and
+/// neighboring pods share rooms at the backup times. A half-preferred point
+/// is feasible in the relaxation but not as a timetable.
+fn interacting(pods: usize) -> (Model, Hint, i64) {
+    assert!(pods.is_multiple_of(2));
+    let mut model = Model::default();
+    let mut capacity = BTreeMap::<_, Vec<_>>::new();
+    let mut instructors = BTreeMap::<_, Vec<_>>::new();
+    let mut tools = BTreeMap::<_, Vec<_>>::new();
+    let mut score = Vec::new();
+    let mut seed = Vec::new();
+    let mut twice_fractional = Vec::new();
+    for pod in 0..pods {
+        for section in 0..3 {
+            let instructor = (pod, usize::from(section != 0));
+            let preferred = if pod.is_multiple_of(2) { 2 } else { 1 };
+            let backup = 1 + usize::from(section == 2);
+            let selected = if section == preferred { 0 } else { backup };
+            let choices = (0..3)
+                .map(|slot| {
+                    let var = model.bool_var();
+                    seed.push(Some(i64::from(slot == selected)));
+                    twice_fractional.push(i64::from(slot == 0 || slot == backup));
+                    let room = if slot == 0 {
+                        if section < 2 { (pod, 0) } else { (pod / 2, 1) }
+                    } else {
+                        // A shares the next pod's backup room with C; at the
+                        // other time the same rooms may host different sections.
+                        ((pod + usize::from(section == 0)) % pods, section % 2)
+                    };
+                    capacity.entry((slot, room)).or_default().push(var);
+                    instructors.entry((slot, instructor)).or_default().push(var);
+                    if slot == 0 {
+                        if section != 1 {
+                            tools.entry(pod).or_default().push(var);
+                        }
+                        score.push((var, -(section as i64 + 2)));
+                    }
+                    var
+                })
+                .collect();
+            model.add(Kind::ExactlyOne(choices));
+        }
+    }
+    for row in capacity
+        .into_values()
+        .chain(instructors.into_values())
+        .chain(tools.into_values())
+    {
+        if row.len() > 1 {
+            model.add(Kind::AtMostOne(row));
+        }
+    }
+    model.minimize(score);
+    let expected = -7 * (pods / 2) as i64;
+    assert_eq!(
+        check(&model, &seed.iter().copied().flatten().collect::<Vec<_>>()).unwrap(),
+        [expected]
+    );
+    for c in &model.constraints {
+        let (row, exact) = match &c.kind {
+            Kind::ExactlyOne(row) => (row, true),
+            Kind::AtMostOne(row) => (row, false),
+            _ => unreachable!(),
+        };
+        let lhs: i64 = row.iter().map(|&v| twice_fractional[v]).sum();
+        assert!(lhs <= 2 && (!exact || lhs == 2));
+    }
+    let lp_witness: i64 = model.minimize[0]
+        .iter()
+        .map(|&(v, a)| a * twice_fractional[v])
+        .sum();
+    assert!(lp_witness < 2 * expected);
+    (model, Hint { values: seed }, expected)
+}
+
 #[test]
 fn timetable_warm_start_is_equivalent() {
-    let (model, hint, expected) = timetable(1, 8, 5, 3);
+    let (model, hint, expected) = timetable(1, 22, 5, 5);
     let damaged = corrupt(&hint);
+    let partial = withhold_sections(&model, &hint);
     sample(&model, None, false, expected);
     sample(&model, Some(&hint), true, expected);
+    sample(&model, Some(&partial), false, expected);
     sample(&model, Some(&damaged), false, expected);
+}
+
+fn profile(
+    label: &str,
+    model: &Model,
+    hint: &Hint,
+    expected: i64,
+    runs: usize,
+) -> [(Duration, Duration); 4] {
+    let damaged = corrupt(hint);
+    let partial = withhold_sections(model, hint);
+    let cases = [
+        ("no hint", None, false),
+        ("optimal hint", Some(hint), true),
+        ("5% of sections withheld", Some(&partial), false),
+        ("5% of values flipped", Some(&damaged), false),
+    ];
+    eprintln!(
+        "{label}: {} Boolean choices, {} constraints, optimum {expected}",
+        model.vars.len(),
+        model.constraints.len()
+    );
+
+    // Interleave modes so short-term load does not always affect the same case.
+    let mut best = [(Duration::MAX, Duration::MAX); 4];
+    for _ in 0..runs {
+        for (i, &(label, input, feasible)) in cases.iter().enumerate() {
+            let (first, total, first_score, nodes, kept) = sample(model, input, feasible, expected);
+            let given = input.map_or(0, |h| h.values.iter().flatten().count());
+            eprintln!(
+                "{label}: first={first:?} (score {first_score}), total={total:?}, nodes={nodes}, kept={kept}/{given}"
+            );
+            best[i].0 = best[i].0.min(first);
+            best[i].1 = best[i].1.min(total);
+        }
+    }
+    for ((label, _, _), (first, total)) in cases.into_iter().zip(best) {
+        eprintln!("{label} (best of {runs}): first={first:?} total={total:?}");
+    }
+    best
 }
 
 // cargo test --release --locked -p latticeworks --test timetable_hint timetable_warm_start_profile -- --nocapture
 #[test]
 #[cfg_attr(debug_assertions, ignore = "release-only wall-clock profile")]
 fn timetable_warm_start_profile() {
-    const RUNS: usize = 3;
     let (model, hint, expected) = timetable(3, 528, 22, 26);
-    let damaged = corrupt(&hint);
-    let cases = [
-        ("no hint", None, false),
-        ("optimal hint", Some(&hint), true),
-        ("5% of values flipped", Some(&damaged), false),
-    ];
-    eprintln!(
-        "{} Boolean choices, {} constraints, optimum {expected}",
-        model.vars.len(),
-        model.constraints.len()
+    let best = profile(
+        "large independent-zone timetable",
+        &model,
+        &hint,
+        expected,
+        3,
     );
-
-    // Interleave modes so short-term load does not always affect the same case.
-    let mut best = [(Duration::MAX, Duration::MAX); 3];
-    for _ in 0..RUNS {
-        for (i, &(label, input, feasible)) in cases.iter().enumerate() {
-            let (first, total) = sample(&model, input, feasible, expected);
-            eprintln!("{label}: first={first:?} total={total:?}");
-            best[i].0 = best[i].0.min(first);
-            best[i].1 = best[i].1.min(total);
-        }
-    }
-    for ((label, _, _), (first, total)) in cases.into_iter().zip(best) {
-        eprintln!("{label} (best of {RUNS}): first={first:?} total={total:?}");
-    }
     assert!(
         best[1].0 < best[0].0 / 4,
         "feasible hint must yield the first incumbent at least 4× faster: {best:?}"
+    );
+    assert!(
+        best[2].0 < best[0].0 / 4,
+        "whole-section partial hint must give a checked incumbent before exact LP: {best:?}"
+    );
+    let (model, hint, expected) = interacting(16);
+    let tighter = profile("interacting timetable", &model, &hint, expected, 3);
+    assert!(
+        tighter[0].0 < tighter[0].1 / 4,
+        "the interacting fixture must exercise search after its first incumbent: {tighter:?}"
     );
 }

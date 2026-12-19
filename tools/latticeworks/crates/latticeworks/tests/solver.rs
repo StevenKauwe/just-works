@@ -22,6 +22,13 @@ fn assert_same_completed_proof(
     assert_eq!(actual.core_minimal, expected.core_minimal);
     let scores = |s: &Solution| s.values.as_ref().map(|x| check(model, x).unwrap());
     assert_eq!(scores(&actual), scores(expected));
+    let kept = actual.values.as_ref().map(|xs| {
+        xs.iter()
+            .zip(&hint.values)
+            .filter(|(x, v)| Some(**x) == **v)
+            .count()
+    });
+    assert_eq!(actual.hint.as_ref().unwrap().kept, kept);
     actual
 }
 fn brute(m: &Model) -> Option<Vec<i64>> {
@@ -727,7 +734,8 @@ fn an_empty_satisfaction_hint_is_a_witness_not_a_missing_hint() {
         Some(HintReport {
             given: 0,
             feasible: true,
-            objectives: Some(vec![])
+            objectives: Some(vec![]),
+            kept: Some(0)
         })
     );
     model.add(Kind::Clause(vec![]));
@@ -740,7 +748,67 @@ fn an_empty_satisfaction_hint_is_a_witness_not_a_missing_hint() {
         Some(HintReport {
             given: 0,
             feasible: false,
-            objectives: None
+            objectives: None,
+            kept: None
         })
     );
+}
+
+#[test]
+fn a_dived_candidate_is_checked_before_emission_and_can_be_improved() {
+    let mut model = Model::default();
+    let a = model.bool_var();
+    let b = model.bool_var();
+    model.add(Kind::ExactlyOne(vec![a, b]));
+    model.minimize(vec![(b, -2)]);
+    let bad = Hint {
+        values: vec![Some(1), Some(1)],
+    };
+    let mut events = HintEvents {
+        stop_after_solution: true,
+        ..Default::default()
+    };
+    let stopped = solve_hinted(&model, Limits::default(), Some(&bad), &mut events).unwrap();
+    assert_eq!(events.solutions, [(0, vec![1, 0], vec![0])]);
+    assert_eq!(stopped.stats.lp_solves, 0);
+    assert_eq!(stopped.status, Status::Feasible);
+    assert_eq!(stopped.tiers[0].bound, Some(-2));
+    assert_eq!(
+        stopped.hint,
+        Some(HintReport {
+            given: 2,
+            feasible: false,
+            objectives: None,
+            kept: Some(1)
+        })
+    );
+    let limits = Limits {
+        max_nodes: Some(1),
+        ..Limits::default()
+    };
+    let final_answer = solve_hinted(&model, limits, Some(&bad), &mut ()).unwrap();
+    assert_eq!(final_answer.status, Status::Optimal);
+    assert_eq!(final_answer.values, Some(vec![0, 1]));
+}
+
+#[test]
+fn initial_completion_backtracks_past_a_plausible_but_impossible_hint() {
+    let mut model = Model::default();
+    let guard = model.bool_var();
+    let vars: Vec<_> = (0..3).map(|_| model.bool_var()).collect();
+    model.add(Constraint::from(Kind::AllDifferent(vars)).only_if(Lit::yes(guard)));
+    model.minimize(vec![(guard, -1)]);
+    let mut events = HintEvents {
+        stop_after_solution: true,
+        ..Default::default()
+    };
+    let bad = Hint {
+        values: vec![Some(1), None, None, None],
+    };
+    let result = solve_hinted(&model, Limits::default(), Some(&bad), &mut events).unwrap();
+    assert_eq!(result.status, Status::Feasible);
+    assert_eq!(result.stats.lp_solves, 0);
+    assert_eq!(events.solutions.len(), 1);
+    assert_eq!(events.first().1[guard], 0);
+    assert_eq!(result.hint.unwrap().kept, Some(0));
 }

@@ -8,7 +8,18 @@ await init({ module_or_path: bytes });
 if (process.argv[2]) {
   const data = readFileSync(process.argv[2], "utf8");
   const native = JSON.parse(readFileSync(process.argv[3], "utf8"));
-  const answer = JSON.parse(solve(data, '{"seed":1729,"time_ms":60000}', "auto"));
+  const hint = process.argv[4] ? readFileSync(process.argv[4], "utf8") : undefined;
+  const callback = hint === undefined ? undefined : message => {
+    if (message) {
+      const event = JSON.parse(message);
+      if (event.type === "solution") {
+        assert.deepEqual(JSON.parse(check(data, JSON.stringify(event.values))), event.objectives);
+      }
+    }
+    return false;
+  };
+  const answer = JSON.parse(solve(data, '{"seed":1729,"time_ms":60000}', "auto", callback, hint));
+  assert.deepEqual(answer.hint, native.hint);
   assert.equal(answer.status, native.status);
   assert.deepEqual(answer.tiers, native.tiers);
   assert.deepEqual(answer.core, native.core);
@@ -40,14 +51,14 @@ if (process.argv[2]) {
     return false;
   }, "[0]"));
   assert.deepEqual(solutions[0], {type: "solution", tier: 0, values: [0], objectives: [0]});
-  assert.deepEqual(hinted.hint, {given: 1, feasible: true, objectives: [0]});
+  assert.deepEqual(hinted.hint, {given: 1, feasible: true, objectives: [0], kept: 0});
   assert.equal(hinted.status, answer.status);
   assert.deepEqual(hinted.tiers, answer.tiers);
   const early = JSON.parse(solve(model, '{"max_nodes":0}', "cpu", undefined, "[0]"));
   assert.equal(early.status, "feasible");
   assert.deepEqual(early.values, [0]);
   const partialHint = JSON.parse(solve(model, "{}", "cpu", undefined, "[null]"));
-  assert.deepEqual(partialHint.hint, {given: 0, feasible: false, objectives: null});
+  assert.deepEqual(partialHint.hint, {given: 0, feasible: false, objectives: null, kept: 0});
   assert.deepEqual(partialHint.tiers, answer.tiers);
   for (const badHint of ["{", "[]", "[2]"]) {
     assert.throws(() => solve(model, "{}", "cpu", undefined, badHint));

@@ -356,6 +356,9 @@ pub struct HintReport {
     pub feasible: bool,
     /// Scores of the original hint, not of the final solution.
     pub objectives: Option<Vec<i64>>,
+    /// Supplied values still present in the final assignment, or None if there is no assignment.
+    #[serde(default)]
+    pub kept: Option<usize>,
 }
 
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]

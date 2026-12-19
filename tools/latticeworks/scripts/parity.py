@@ -98,32 +98,65 @@ def run_model(model, wasm):
     return results, checked
 
 
-def check_cli_hints():
-    command = [TARGET / "lattice", "solve", HERE / "example.json"]
-    baseline = json.loads(subprocess.check_output(command))
-    require(baseline["hint"] is None, "unexpected hint report")
-    with tempfile.TemporaryDirectory() as folder:
-        hint = Path(folder) / "hint.json"
-        for values, report in (
-            ([1, 0, 0], dict(given=3, feasible=True, objectives=[-1, 0])),
-            ([0, 0, 0], dict(given=3, feasible=False, objectives=None)),
-            ([None, 1, None], dict(given=1, feasible=False, objectives=None)),
-        ):
+def check_hints(wasm):
+    def command(model):
+        return [TARGET / "lattice", "solve", model, "--seed", "1729", "--time-ms", "60000"]
+
+    def solve_hints(model, cases, folder):
+        cmd = command(model)
+        baseline = json.loads(subprocess.check_output(cmd))
+        require(baseline["hint"] is None, "unexpected hint report")
+        hint, out = folder / "hint.json", folder / "solution.json"
+        for values, report in cases:
             hint.write_text(json.dumps(values))
-            answer = json.loads(subprocess.check_output([*command, "--hint", hint]))
+            raw = subprocess.check_output([*cmd, "--hint", hint])
+            answer = json.loads(raw)
             require(answer["hint"] == report, f"wrong hint report for {values}")
             require(answer["status"] == baseline["status"] and answer["tiers"] == baseline["tiers"],
                     "hint changed proof")
+            if wasm:
+                out.write_bytes(raw)
+                subprocess.check_output(["node", HERE / "scripts/wasm.mjs", model, out, hint])
+
+    with tempfile.TemporaryDirectory() as temp:
+        folder = Path(temp)
+        example = HERE / "example.json"
+        solve_hints(example, (
+            ([1, 0, 0], dict(given=3, feasible=True, objectives=[-1, 0], kept=2)),
+            ([0, 0, 0], dict(given=3, feasible=False, objectives=None, kept=1)),
+            ([None, 1, None], dict(given=1, feasible=False, objectives=None, kept=0)),
+        ), folder)
+        hint = folder / "hint.json"
+        cmd = command(example)
         for value in ("{", "[1]", "[2,0,0]"):
             hint.write_text(value)
-            failed = subprocess.run([*command, "--hint", hint], capture_output=True, text=True)
+            failed = subprocess.run([*cmd, "--hint", hint], capture_output=True, text=True)
             require(failed.returncode == 1 and failed.stderr.startswith("lattice:") and not failed.stdout,
                     f"accepted invalid hint: {value}")
         hint.write_text("[1,0,0]")
-        early = json.loads(subprocess.check_output([*command, "--max-nodes", "0", "--hint", hint]))
-        require(early["status"] == "feasible" and early["values"] == [1, 0, 0],
+        early = json.loads(subprocess.check_output([*cmd, "--max-nodes", "0", "--hint", hint]))
+        require(early["status"] == "feasible" and early["values"] == [1, 0, 0] and early["hint"]["kept"] == 3,
                 "lost checked incumbent at zero search budget")
-    print("CLI hint reports and invalid input passed")
+
+        # Two sections share a room at two times. When the first section's
+        # old time is closed to it, both must move; a third remains unchanged.
+        closure = folder / "room_closure.json"
+        closure.write_text(json.dumps({
+            "vars": [dict(lo=0, hi=1)] * 6,
+            "constraints": [
+                {"kind": {"exactly_one": [i, i + 1]}} for i in (0, 2, 4)
+            ] + [
+                {"kind": {"at_most_one": [0, 2]}},
+                {"kind": {"at_most_one": [1, 3]}},
+                {"kind": {"clause": [dict(var=0, positive=False)]}},
+            ],
+            "minimize": [[[4, -1]]],
+        }))
+        solve_hints(closure, (
+            ([1, 0, 0, 1, 1, 0], dict(given=6, feasible=False, objectives=None, kept=2)),
+            ([None, None, 0, 1, 1, 0], dict(given=4, feasible=False, objectives=None, kept=2)),
+        ), folder)
+    print(f"CLI hint reports, invalid input and room repair passed (WASM parity={wasm})")
 
 
 def check_case(path, review, wasm, external):
@@ -168,7 +201,7 @@ if __name__ == "__main__":
     parser.add_argument("--wasm", action="store_true")
     parser.add_argument("--exact", type=Path, help="optional local Python checker directory")
     args = parser.parse_args()
-    check_cli_hints()
+    check_hints(args.wasm)
     external = None
     if args.exact:
         sys.path.insert(0, str(args.exact.resolve()))
