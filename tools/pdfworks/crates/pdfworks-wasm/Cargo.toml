@@ -1,0 +1,20 @@
+[package]
+name = "pdfworks-wasm"
+version = "0.1.0"
+edition.workspace = true
+description = "JavaScript bindings for pdfworks"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+pdfworks = { path = "../pdfworks" }
+wasm-bindgen = { workspace = true }
+js-sys = "0.3"
+
+[lints]
+workspace = true

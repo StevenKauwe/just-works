@@ -17,7 +17,9 @@ platform (MyCityWebsite) uses it. Status: idea, in progress, shipped, rejected.
 | Colour conversion to sRGB (ICC) | idea | ImageWorks keeps an RGB profile and drops others; moxcms (already under image) could convert instead | [ImageWorks](tools/imageworks) | maybe |
 | Image compression analysis (perceptual quality, SSIM) | idea | Choose an encode quality per photo without a service | | maybe |
 | OCR of photos and scans | idea | Tesseract or cloud OCR; needs a small model in WASM | | maybe: evidence uploads |
-| PDF text extraction and page thumbnails | idea | pdf.js or server tools; a Rust PDF reader in WASM | | maybe: evidence uploads |
+| PDF text extraction and page thumbnails | shipped | pdf.js or server tools did this; hayro (pure Rust) parses and draws, PDFWorks joins glyphs into words and lines | [PDFWorks](tools/pdfworks) | not yet: maybe evidence uploads |
+| PDF text in reading order by position, and passwords | idea | PDFWorks keeps drawing order and refuses password-protected files; sort lines and columns by position, take a password | [PDFWorks](tools/pdfworks) | maybe |
+| Smaller and faster PDF engine | idea | PDFWorks' WebAssembly is 5.3 MB (2.1 MB gzipped) and draws on one core; measure leaving out JPEG 2000 and JBIG2, and vello_cpu's threads natively | [PDFWorks](tools/pdfworks) | maybe |
 | PDF redaction | idea | Remove text and metadata for real, not with black boxes | | maybe |
 | Full-text search index for a static site | idea | Algolia or a search server; build the index at publish, query in WASM | | maybe: customer sites |
 | Spell and grammar checking | idea | Grammarly-like checks with a local dictionary | | maybe: portal editing |
