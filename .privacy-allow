@@ -5,3 +5,6 @@
 noreply@anthropic\.com
 Claude (Opus|Sonnet|Haiku|Fable)( [0-9.]+)?
 https://claude\.ai/code/session_\w+
+# hayro, the public PDF crate PDFWorks is built on: its repository and its Rust paths.
+https://github\.com/LaurenzV/hayro
+hayro::\S+

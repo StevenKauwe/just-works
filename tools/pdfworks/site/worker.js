@@ -1,0 +1,87 @@
+// PDFWorks worker: runs the wasm engine off the page's thread. It keeps the current PDF open and sends each
+// page back as soon as it is ready. A newer file stops the older run.
+import init, { Pdf } from './pkg/pdfworks_wasm.js';
+
+const MAX_PAGES = 200;
+const THUMB = 256;
+
+const words = (error) => error?.message || String(error);
+
+// If the engine cannot load, say so once now and again for every request.
+const ready = init().then(
+  () => null,
+  (error) => {
+    const fatal = words(error);
+    self.postMessage({ fatal });
+    return fatal;
+  },
+);
+
+let current = 0; // The id of the newest file. A run with an older id stops.
+let pdf = null; // The open PDF of the newest file.
+
+// One page: its size, text and picture. A part that fails is reported in its own error field.
+function page(id, index) {
+  const out = { id, page: index };
+  const transfer = [];
+  try {
+    const [width, height] = pdf.size(index);
+    out.size = [width, height];
+  } catch {
+    out.size = null;
+  }
+  try {
+    out.text = pdf.text(index);
+  } catch (error) {
+    out.textError = words(error);
+  }
+  let thumb;
+  try {
+    thumb = pdf.thumbnail(index, THUMB, THUMB, 'auto');
+    const png = thumb.png;
+    out.png = png.buffer;
+    out.width = thumb.width;
+    out.height = thumb.height;
+    out.device = { ...thumb.device };
+    transfer.push(png.buffer);
+  } catch (error) {
+    out.thumbError = words(error);
+  } finally {
+    thumb?.free();
+  }
+  self.postMessage(out, transfer);
+}
+
+self.addEventListener('message', async ({ data }) => {
+  const { id, bytes } = data;
+  current = id;
+  const fatal = await ready;
+  if (id !== current) return;
+  if (fatal) {
+    self.postMessage({ id, error: fatal, fatal });
+    return;
+  }
+  pdf?.free();
+  pdf = null;
+  let total;
+  try {
+    pdf = new Pdf(new Uint8Array(bytes));
+    total = pdf.pages;
+  } catch (error) {
+    self.postMessage({ id, error: words(error) });
+    return;
+  }
+  const shown = Math.min(total, MAX_PAGES);
+  self.postMessage({ id, total, shown });
+  for (let index = 0; index < shown; index += 1) {
+    // Let a newer file's message in between pages.
+    await new Promise((resolve) => setTimeout(resolve));
+    if (id !== current) return;
+    try {
+      page(id, index);
+    } catch (error) {
+      self.postMessage({ id, page: index, size: null, textError: words(error), thumbError: words(error) });
+    }
+  }
+  self.postMessage({ id, done: true });
+});

@@ -1,0 +1,83 @@
+// The WebAssembly build against the native command line on the sample PDF: the same text, byte for byte, and
+// thumbnails of the same size whose pixels agree within a measured tolerance (the two builds round differently).
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { inflateSync } from "node:zlib";
+
+const require = createRequire(import.meta.url);
+const { Pdf } = require("../pkg/node/pdfworks_wasm.js");
+const sample = resolve(import.meta.dirname, "../crates/pdfworks/tests/data/sample.pdf");
+const target = process.env.CARGO_TARGET_DIR || resolve(import.meta.dirname, "../../../target");
+const cli = join(target, "release/pdfworks");
+
+// An 8-bit RGB PNG's pixels (PNG filters undone).
+function pixels(png) {
+  let at = 8, width, height, idat = [];
+  while (at < png.length) {
+    const len = png.readUInt32BE(at), type = png.toString("latin1", at + 4, at + 8);
+    const body = png.subarray(at + 8, at + 8 + len);
+    if (type === "IHDR") [width, height] = [body.readUInt32BE(0), body.readUInt32BE(4)];
+    if (type === "IDAT") idat.push(body);
+    at += 12 + len;
+  }
+  const raw = inflateSync(Buffer.concat(idat)), stride = width * 3, out = Buffer.alloc(stride * height);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)], row = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    for (let x = 0; x < stride; x++) {
+      const a = x >= 3 ? out[y * stride + x - 3] : 0, b = y ? out[(y - 1) * stride + x] : 0;
+      const c = x >= 3 && y ? out[(y - 1) * stride + x - 3] : 0;
+      const p = a + b - c, pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+      const pred = [0, a, b, (a + b) >> 1, pa <= pb && pa <= pc ? a : pb <= pc ? b : c][filter];
+      out[y * stride + x] = (row[x] + pred) & 255;
+    }
+  }
+  return { width, height, out };
+}
+
+const pdf = new Pdf(readFileSync(sample));
+const tmp = mkdtempSync(join(tmpdir(), "pdfworks-"));
+try {
+  assert.equal(pdf.pages, 2);
+  const native = JSON.parse(execFileSync(cli, ["text", sample, "--json"], { encoding: "utf8" }));
+  for (let i = 0; i < pdf.pages; i++) {
+    assert.equal(pdf.text(i), native.text[i].text, `page ${i + 1} text`);
+    for (const side of [256, 1024]) {
+      const out = join(tmp, `${i}-${side}.png`);
+      const report = JSON.parse(execFileSync(cli, [
+        "thumbnail", sample, "--page", String(i + 1), "--width", String(side), "--height", String(side),
+        "--no-store", "--out", out, "--json",
+      ], { encoding: "utf8" }));
+      const thumb = pdf.thumbnail(i, side, side, "auto");
+      try {
+        assert.equal(thumb.width, report.width);
+        assert.equal(thumb.height, report.height);
+        assert.equal(thumb.device.kind, "cpu");
+        const a = pixels(Buffer.from(thumb.png)), b = pixels(readFileSync(out));
+        let total = 0, worst = 0;
+        for (let k = 0; k < a.out.length; k++) {
+          const d = Math.abs(a.out[k] - b.out[k]);
+          total += d;
+          worst = Math.max(worst, d);
+        }
+        const mean = total / a.out.length;
+        // Measured: identical (mean 0, worst 0). The mildest real defect, the page drawn one pixel to the side, gives
+        // a mean of 0.24 (page 1 at 256 px) to 1.28 (page 2) and a worst pixel of 255 at an edge: the bars sit halfway.
+        assert.ok(mean < 0.12, `page ${i + 1} at ${side}: mean difference ${mean}, worst ${worst}`);
+        assert.ok(worst < 128, `page ${i + 1} at ${side}: worst difference ${worst}`);
+        console.log(`page ${i + 1} at ${side} px: ${thumb.width}×${thumb.height}, mean difference ${mean.toFixed(4)}, worst ${worst}`);
+      } finally {
+        thumb.free();
+      }
+    }
+  }
+  assert.throws(() => pdf.thumbnail(0, 256, 256, "gpu"), /no GPU path/);
+  assert.throws(() => pdf.text(5), /no page 6/);
+  assert.throws(() => new Pdf(new Uint8Array([1, 2, 3])), /not a PDF/);
+} finally {
+  pdf.free();
+  rmSync(tmp, { recursive: true, force: true });
+}

@@ -1,0 +1,3 @@
+summary = "PDFs read in the browser: each page's text, and page thumbnails as PNG, natively or in WebAssembly."
+needs = []
+web = "dist"

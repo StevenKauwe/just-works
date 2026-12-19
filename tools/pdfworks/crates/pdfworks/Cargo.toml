@@ -1,0 +1,17 @@
+[package]
+name = "pdfworks"
+version = "0.1.0"
+edition.workspace = true
+description = "Read the text of each PDF page and render page thumbnails, natively and in the browser"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+hayro = "0.10.0"
+png = "0.18.1"
+jw-device = { path = "../../../../shared/jw-device" }
+
+[lints]
+workspace = true

@@ -42,6 +42,7 @@ shows it, and `jw queue run gpu -- <command>` puts any command in it: [docs/queu
 | [ImageWorks](tools/imageworks) | Pictures ready for the web: turned upright, shrunk to fit with Lanczos3 and encoded as JPEG, PNG or lossless WebP with nothing but the pixels and the colour profile, natively or in the browser. |
 | [InverseDesignWorks](tools/inversedesignworks) | A workbook-driven decision engine: inputs with bounds and constraints, outcomes predicted by TabICL, and an evolutionary search for the rows that best meet your goals. |
 | [LatticeWorks](tools/latticeworks) | Solve integer and Boolean models with ranked objectives and named conflicts. Independent LPs run in parallel on CPU cores natively and in WebAssembly. |
+| [PDFWorks](tools/pdfworks) | PDFs read on the device: each page's text in words and lines, and page thumbnails as PNG, natively or in the browser. |
 | [PhotoWorks](tools/photoworks) | Photos safe to share: strips location, camera and editing details from JPEG, PNG and WebP without re-encoding a pixel, natively or in the browser (50 KB of WebAssembly). |
 | [PriorWorks](tools/priorworks) | TabICL v2 tabular prediction in safe Rust: fit and predict natively or entirely in the browser ([try it](https://stevenkauwe.github.io/tabicl-anywhere/)) |
 | [SheetWorks](tools/sheetworks) | Workbooks as the way in: a reviewed JSON mapping, with Starlark for what a mapping can't say, reads a sheet into typed rows, makes every assumption a visible knob column and plans the exact cells to write back, natively or in the browser. |
