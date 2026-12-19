@@ -1,6 +1,7 @@
 //! Opt-in revisions of normal BrushWorks programs. Storage belongs to the CLI, not the painter.
 
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -9,7 +10,10 @@ use std::{
 use brushworks_program::Program;
 use clap::{Args, Subcommand};
 use jw_store::{Input, Options, Spec, Store};
-use serde_json::{Value, json};
+use serde_json::{
+    json,
+    value::{RawValue, to_raw_value},
+};
 use sha2::{Digest, Sha256};
 
 use crate::{CliResult, TOOL};
@@ -76,6 +80,19 @@ impl Document {
             return Err("the complete Studio program exceeds 1 MiB".into());
         }
         Ok(Self { program, bytes })
+    }
+
+    fn append_pass(&self, pass: &[u8]) -> Result<Self> {
+        // Keep the new pass raw until the program parser can report repeated fields.
+        // A Value would discard earlier occurrences before that validator saw them.
+        let mut fields: BTreeMap<String, Box<RawValue>> = serde_json::from_slice(&self.bytes)?;
+        let raw = fields
+            .get_mut("passes")
+            .ok_or("expected the program's passes array")?;
+        let mut passes: Vec<&RawValue> = serde_json::from_str(raw.get())?;
+        passes.push(serde_json::from_slice(pass)?);
+        *raw = to_raw_value(&passes)?;
+        Self::normalized(&serde_json::to_vec(&fields)?)
     }
 }
 
@@ -179,14 +196,7 @@ pub(super) fn run(command: Command) -> CliResult {
             save: flags,
         } => {
             let revision = load(&store, &parent)?;
-            let mut value: Value = serde_json::from_slice(&revision.document.bytes)?;
-            let pass: Value = serde_json::from_slice(&read_input(&pass)?)?;
-            value
-                .get_mut("passes")
-                .and_then(Value::as_array_mut)
-                .ok_or("expected the program's passes array")?
-                .push(pass);
-            let document = Document::normalized(&serde_json::to_vec(&value)?)?;
+            let document = revision.document.append_pass(&read_input(&pass)?)?;
             save(&store, &document, Some(&revision.id), None, flags)
         }
         Command::Branch {

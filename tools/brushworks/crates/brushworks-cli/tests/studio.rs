@@ -290,3 +290,69 @@ fn studio_current_snapshot_does_not_need_ancestor_file_to_replay() {
     assert!(!Path::exists(&t.program_file(id(&first))));
     assert_eq!(t.render(id(&child), "after.png", &[]).1, before);
 }
+
+#[test]
+fn studio_rejects_duplicate_pass_fields_like_normal_render() {
+    let t = Test::new();
+    let first = t.start(&["--name", "ambiguous"]);
+    let before = fs::read(t.program_file(id(&first))).unwrap();
+    let ground = blank().to_string();
+
+    // Write raw JSON. Constructing a Value here would discard the duplicate before either command saw it.
+    for (field, pass) in [
+        (
+            "items",
+            r##"{"name":"sweep","items":[{"stroke":{"seed":33,"tool":"flat","path":[[9,58],[91,25]],"width":15,"color":"#a0cbb6"}}],"items":[]}"##,
+        ),
+        (
+            "dry",
+            r#"{"name":"dry layer","dry":true,"dry":false,"items":[]}"#,
+        ),
+    ] {
+        fs::write(t.root.join("pass.json"), pass).unwrap();
+        let full = ground.replace(r#""passes":[]"#, &format!(r#""passes":[{pass}]"#));
+        assert_ne!(ground, full);
+        fs::write(t.root.join("painting.json"), full).unwrap();
+        let error = format!("duplicate field \x60{field}\x60");
+        t.error(
+            &[
+                "render",
+                "painting.json",
+                "--device",
+                "cpu",
+                "--no-store",
+                "--out",
+                "invalid.png",
+            ],
+            None,
+            &error,
+        );
+        t.error(
+            &[
+                "studio",
+                "apply",
+                "@ambiguous",
+                "pass.json",
+                "--name",
+                "ambiguous",
+                "--json",
+            ],
+            None,
+            &error,
+        );
+        assert!(!t.root.join("invalid.png").exists());
+        assert_eq!(
+            fs::read_dir(t.root.join("store/artifacts"))
+                .unwrap()
+                .count(),
+            1
+        );
+        assert_eq!(
+            fs::read_to_string(t.root.join("store/names/brushworks/ambiguous"))
+                .unwrap()
+                .trim(),
+            id(&first),
+        );
+        assert_eq!(fs::read(t.program_file(id(&first))).unwrap(), before);
+    }
+}
