@@ -359,8 +359,12 @@ pub async fn fit_raw_async(m: &Model, x: &[f32], y: &[f32], rows: usize, feature
                 let mut ws = Ws::new(e, a1.heads, a1.ff, chunk.max(inds));
                 let mut softs: Vec<Soft> = (0..inds).map(|_| Soft::new(a1.heads, e)).collect();
                 let (mut kt, mut vt) = (vec![0.0f32; e * chunk], vec![0.0f32; e * chunk]);
-                let mut kv = vec![0.0f32; 2 * e];
+                // normalised tokens and what a matrix product makes of them, for a batch of cells or all the inducing points
+                let tokens = BATCH.max(inds);
+                let (mut tn, mut kv) = (vec![0.0f32; tokens * e], vec![0.0f32; tokens * 2 * e]);
+                let (mut att, mut ff) = (vec![0.0f32; inds * e], vec![0.0f32; inds * a1.ff]);
                 let mut hidden = vec![0.0f32; inds * e];
+                let mut cells_ws = CellWs::new(e, a1.heads, m.col[0].a2.ff, inds);
                 for dg in 0..digits {
                 if dg > 0 {
                     src.copy_from_slice(&plain);
@@ -377,41 +381,48 @@ pub async fn fit_raw_async(m: &Model, x: &[f32], y: &[f32], rows: usize, feature
                     softs.iter_mut().for_each(|s| s.reset());
                     for r0 in (0..rows).step_by(chunk) {
                         let rc = chunk.min(rows - r0);
-                        for r in 0..rc {
-                            layer_norm(simd, &src[(r0 + r) * e..(r0 + r + 1) * e], &a1.n1w, &a1.n1b, &mut ws.t);
-                            linear(simd, &a1.in_w[e * e..], &a1.in_b[e..], &ws.t, &mut kv);
-                            for j in 0..e {
-                                kt[j * rc + r] = kv[j];
-                                vt[j * rc + r] = kv[e + j];
+                        for first in (0..rc).step_by(BATCH) {
+                            let n = BATCH.min(rc - first);
+                            for (i, t) in tn[..n * e].chunks_exact_mut(e).enumerate() {
+                                let r = r0 + first + i;
+                                layer_norm(simd, &src[r * e..(r + 1) * e], &a1.n1w, &a1.n1b, t);
+                            }
+                            linear(simd, &a1.in_w[e * e..], &a1.in_b[e..], &tn[..n * e], &mut kv[..n * 2 * e]);
+                            for (i, kv) in kv[..n * 2 * e].chunks_exact(2 * e).enumerate() {
+                                for j in 0..e {
+                                    kt[j * rc + first + i] = kv[j];
+                                    vt[j * rc + first + i] = kv[e + j];
+                                }
                             }
                         }
                         for (i, s) in softs.iter_mut().enumerate() {
                             s.update(simd, &ind_q[bi][i * e..(i + 1) * e], &kt[..e * rc], &vt[..e * rc], rc, &mut ws.sc, &mut ws.tmp);
                         }
                     }
-                    for (i, s) in softs.iter_mut().enumerate() {
+                    for (s, att) in softs.iter_mut().zip(att.chunks_exact_mut(e)) {
                         s.finish();
-                        let hid = &mut hidden[i * e..(i + 1) * e];
-                        linear(simd, &a1.out_w, &a1.out_b, &s.acc, hid);
-                        for j in 0..e {
-                            hid[j] += isab.ind[i * e + j];
-                        }
-                        feed_forward(simd, a1.ff1_w(), a1.ff2_w(), hid, &mut ws.t, &mut ws.h);
+                        att.copy_from_slice(&s.acc);
                     }
+                    linear(simd, &a1.out_w, &a1.out_b, &att, &mut hidden);
+                    for (h, ind) in hidden.iter_mut().zip(&isab.ind) {
+                        *h += ind;
+                    }
+                    feed_forward(simd, a1.ff1_w(), a1.ff2_w(), &mut hidden, &mut tn[..inds * e], &mut ff[..inds * a1.ff]);
                     // their keys and values for the second attention: this is what prediction reuses
                     let a2 = &isab.a2;
                     let (rk, rv) = rec[bi * 2 * e * inds..(bi + 1) * 2 * e * inds].split_at_mut(e * inds);
-                    for i in 0..inds {
-                        layer_norm(simd, &hidden[i * e..(i + 1) * e], &a2.n1w, &a2.n1b, &mut ws.t);
-                        linear(simd, &a2.in_w[e * e..], &a2.in_b[e..], &ws.t, &mut kv);
+                    for (x, t) in hidden.chunks_exact(e).zip(tn.chunks_exact_mut(e)) {
+                        layer_norm(simd, x, &a2.n1w, &a2.n1b, t);
+                    }
+                    linear(simd, &a2.in_w[e * e..], &a2.in_b[e..], &tn[..inds * e], &mut kv[..inds * 2 * e]);
+                    for (i, kv) in kv[..inds * 2 * e].chunks_exact(2 * e).enumerate() {
                         for j in 0..e {
                             rk[j * inds + i] = kv[j];
                             rv[j * inds + i] = kv[e + j];
                         }
                     }
-                    for cell in src.chunks_exact_mut(e) {
-                        cached_block(simd, a2, a2_scale, rk, rv, inds, cell, &mut ws);
-                    }
+                    let (rk, rv): (&[f32], &[f32]) = (rk, rv);
+                    cached_blocks(simd, a2, a2_scale, move |_| (rk, rv), inds, src, &mut cells_ws);
                 }
                 if digits > 1 {
                     for (a, b) in sum.iter_mut().zip(src.iter()) {
@@ -638,31 +649,37 @@ pub async fn fit_raw_async(m: &Model, x: &[f32], y: &[f32], rows: usize, feature
             let scale = &scale[..];
             let name = format!("{prefix}n{ni}_kv{l}");
             // keys and values of every training row, chunk by chunk
-            let fill = |ws: &mut Ws, two: &mut [f32], kvc: &mut [f32], hc: &[f32]| {
-                with_simd!(|simd| [b: &'a crate::model::Block, ws: &'a mut Ws, two: &'a mut [f32], kvc: &'a mut [f32], hc: &'a [f32]] -> () {
+            let fill = |tn: &mut [f32], two: &mut [f32], kvc: &mut [f32], hc: &[f32]| {
+                with_simd!(|simd| [b: &'a crate::model::Block, tn: &'a mut [f32], two: &'a mut [f32], kvc: &'a mut [f32], hc: &'a [f32]] -> () {
                     let d = b.d;
                     let rc = hc.len() / d;
                     let (kt, vt) = kvc.split_at_mut(d * rc);
-                    for r in 0..rc {
-                        layer_norm(simd, &hc[r * d..(r + 1) * d], &b.n1w, &b.n1b, &mut ws.t);
-                        linear(simd, &b.in_w[d * d..], &b.in_b[d..], &ws.t, two);
-                        for j in 0..d {
-                            kt[j * rc + r] = two[j];
-                            vt[j * rc + r] = two[d + j];
+                    for (batch, hc) in hc.chunks(BATCH * d).enumerate() {
+                        let len = hc.len();
+                        for (x, t) in hc.chunks_exact(d).zip(tn.chunks_exact_mut(d)) {
+                            layer_norm(simd, x, &b.n1w, &b.n1b, t);
+                        }
+                        linear(simd, &b.in_w[d * d..], &b.in_b[d..], &tn[..len], &mut two[..2 * len]);
+                        for (i, two) in two[..2 * len].chunks_exact(2 * d).enumerate() {
+                            let r = batch * BATCH + i;
+                            for j in 0..d {
+                                kt[j * rc + r] = two[j];
+                                vt[j * rc + r] = two[d + j];
+                            }
                         }
                     }
                 });
             };
-            let new = || (Ws::new(d, b.heads, b.ff, 1), vec![0.0f32; 2 * d], vec![0.0f32; if in_mem { 0 } else { 2 * d * chunk }]);
+            let new = || (vec![0.0f32; BATCH * d], vec![0.0f32; BATCH * 2 * d], vec![0.0f32; if in_mem { 0 } else { 2 * d * chunk }]);
             if in_mem {
-                kv.par_chunks_mut(2 * d * chunk).zip(hcur.par_chunks(chunk * d)).enumerate().try_for_each_init(new, |(ws, two, _), (ci, (kvc, hc))| {
-                    fill(ws, two, kvc, hc);
+                kv.par_chunks_mut(2 * d * chunk).zip(hcur.par_chunks(chunk * d)).enumerate().try_for_each_init(new, |(tn, two, _), (ci, (kvc, hc))| {
+                    fill(tn, two, kvc, hc);
                     out.write_bytes_at(&name, ci * full, &pack(kvc))
                 })?;
             } else {
-                hcur.par_chunks(chunk * d).enumerate().try_for_each_init(new, |(ws, two, buf), (ci, hc)| {
+                hcur.par_chunks(chunk * d).enumerate().try_for_each_init(new, |(tn, two, buf), (ci, hc)| {
                     let kvc = &mut buf[..2 * hc.len()];
-                    fill(ws, two, kvc, hc);
+                    fill(tn, two, kvc, hc);
                     if let Some(sp) = &side {
                         sp.write(ci * 2 * d * chunk, kvc)?;
                     }
@@ -706,22 +723,20 @@ pub async fn fit_raw_async(m: &Model, x: &[f32], y: &[f32], rows: usize, feature
                 continue;
             }
             // every training row attends to all training rows; a batch of queries shares each chunk while it is hot
-            let qb = 32;
             let kv = &kv[..];
             let (back, base): (Option<&dyn ReadAt>, u64) = match &side {
                 _ if in_mem => (None, 0),
                 Some(Spill::Disk(f, _)) => (Some(f), 0),
                 _ => (Some(&*out.file), out.entry(&name).offset),
             };
-            hcur.par_chunks_mut(qb * d).try_for_each_init(
-            || (Ws::new(d, b.heads, b.ff, chunk), (0..qb).map(|_| Soft::new(b.heads, d)).collect::<Vec<_>>(), vec![0.0f32; qb * d], vec![0.0f32; if in_mem { 0 } else { 2 * d * chunk }]),
-            |(ws, softs, qc, buf), hc| -> io::Result<()> {
-                with_simd!(|simd| [b: &'a crate::model::Block, scale: &'a [f32], kv: &'a [f32], back: Option<&'a dyn ReadAt>, base: u64, rows: usize, chunk: usize, ws: &'a mut Ws, softs: &'a mut [Soft], hc: &'a mut [f32], qc: &'a mut [f32], buf: &'a mut [f32]] -> io::Result<()> {
+            hcur.par_chunks_mut(BATCH * d).try_for_each_init(
+            || (Ws::new(d, b.heads, b.ff, chunk), (0..BATCH).map(|_| Soft::new(b.heads, d)).collect::<Vec<_>>(), vec![0.0f32; BATCH * d], vec![0.0f32; if in_mem { 0 } else { 2 * d * chunk }], (vec![0.0f32; BATCH * d], vec![0.0f32; BATCH * d], vec![0.0f32; BATCH * b.ff])),
+            |(ws, softs, qc, buf, (tn, att, ff)), hc| -> io::Result<()> {
+                with_simd!(|simd| [b: &'a crate::model::Block, scale: &'a [f32], kv: &'a [f32], back: Option<&'a dyn ReadAt>, base: u64, rows: usize, chunk: usize, ws: &'a mut Ws, softs: &'a mut [Soft], hc: &'a mut [f32], qc: &'a mut [f32], buf: &'a mut [f32], tn: &'a mut [f32], att: &'a mut [f32], ff: &'a mut [f32]] -> io::Result<()> {
                     let d = b.d;
                     let n = hc.len() / d;
-                    for i in 0..n {
-                        query(simd, b.query_w(), scale, &hc[i * d..(i + 1) * d], &mut ws.t, &mut ws.h64, &mut ws.mm, &mut qc[i * d..(i + 1) * d]);
-                    }
+                    let len = n * d;
+                    query(simd, b.query_w(), scale, hc, &mut tn[..len], &mut ws.h64, &mut ws.mm, &mut qc[..len]);
                     softs.iter_mut().for_each(|s| s.reset());
                     for (ci, r0) in (0..rows).step_by(chunk).enumerate() {
                         let rc = chunk.min(rows - r0);
@@ -737,15 +752,15 @@ pub async fn fit_raw_async(m: &Model, x: &[f32], y: &[f32], rows: usize, feature
                             softs[i].update(simd, &qc[i * d..(i + 1) * d], kt, vt, rc, &mut ws.sc, &mut ws.tmp);
                         }
                     }
-                    for i in 0..n {
-                        softs[i].finish();
-                        let x = &mut hc[i * d..(i + 1) * d];
-                        linear(simd, &b.out_w, &b.out_b, &softs[i].acc, &mut ws.t);
-                        for j in 0..d {
-                            x[j] += ws.t[j];
-                        }
-                        feed_forward(simd, b.ff1_w(), b.ff2_w(), x, &mut ws.t, &mut ws.h);
+                    for (s, att) in softs.iter_mut().zip(att.chunks_exact_mut(d)).take(n) {
+                        s.finish();
+                        att.copy_from_slice(&s.acc);
                     }
+                    linear(simd, &b.out_w, &b.out_b, &att[..len], &mut tn[..len]);
+                    for (x, t) in hc.iter_mut().zip(&tn[..len]) {
+                        *x += t;
+                    }
+                    feed_forward(simd, b.ff1_w(), b.ff2_w(), hc, &mut tn[..len], &mut ff[..n * b.ff]);
                     Ok(())
                 })
             },

@@ -307,51 +307,47 @@ pub fn embed(m: &Model, c: &Cache, x: &[f32], n: usize, opts: &PredictOpts) -> i
         c.bundle.read_f32_at(&name, g0 * rec_len, &mut recs[..gc * rec_len])?;
         let (recs, scale) = (&recs[..gc * rec_len], &scale[..]);
         let items: Vec<(&mut [f32], &[f32])> = tok.chunks_exact_mut(tokens * e).zip(x.chunks_exact(feats)).collect();
+        let a2 = &m.col[0].a2;
         each(
             items,
-            || Ws::new(e, m.col_heads, m.col[0].a2.ff, inds),
-            |ws, (t, xr)| {
-                with_simd!(|simd| [m: &'a Model, ws: &'a mut Ws, t: &'a mut [f32], xr: &'a [f32], recs: &'a [f32], scale: &'a [f32], g0: usize, gc: usize, digits: usize] -> () {
-                    let (e, inds) = (m.e, m.inds);
-                    let rec_len = recs.len() / gc;
+            // with several label digits: each digit's result, and their running sum
+            || (CellWs::new(e, m.col_heads, a2.ff, inds), vec![0.0f32; if digits > 1 { gc * e } else { 0 }], vec![0.0f32; if digits > 1 { gc * e } else { 0 }]),
+            |(ws, one, sum), (t, xr)| {
+                with_simd!(|simd| [m: &'a Model, ws: &'a mut CellWs, one: &'a mut [f32], sum: &'a mut [f32], t: &'a mut [f32], xr: &'a [f32], recs: &'a [f32], scale: &'a [f32], g0: usize, gc: usize, digits: usize] -> () {
+                    let (e, inds, nb) = (m.e, m.inds, m.col.len());
+                    let (rec_len, per) = (recs.len() / gc, 2 * e * inds);
                     let mut vals = [0.0f32; 8];
                     let vals = &mut vals[..m.group];
-                    for gi in 0..gc {
-                        let g = g0 + gi;
-                        let cell = &mut t[(m.cls + g) * e..(m.cls + g + 1) * e];
-                        group_values(xr, g, m.group, vals);
+                    // this row's cells for the groups just read, one after another
+                    let cells = &mut t[(m.cls + g0) * e..(m.cls + g0 + gc) * e];
+                    for (gi, cell) in cells.chunks_exact_mut(e).enumerate() {
+                        group_values(xr, g0 + gi, m.group, vals);
                         if vals.iter().all(|v| *v == -100.0) {
                             cell.fill(-100.0);
                         } else {
                             linear(simd, &m.in_w, &m.in_b, vals, cell);
                         }
-                        let per = 2 * e * inds;
-                        let nb = m.col.len();
-                        if digits == 1 {
+                    }
+                    // group `gi`'s keys and values for block `at` of the stored ones
+                    let keys = move |at: usize| move |gi: usize| recs[gi * rec_len + at * per..gi * rec_len + (at + 1) * per].split_at(e * inds);
+                    if digits == 1 {
+                        for (bi, isab) in m.col.iter().enumerate() {
+                            cached_blocks(simd, &isab.a2, scale, keys(bi), inds, cells, ws);
+                        }
+                    } else {
+                        // once per label digit, then the average (as at fit time)
+                        sum.fill(0.0);
+                        for dg in 0..digits {
+                            one.copy_from_slice(cells);
                             for (bi, isab) in m.col.iter().enumerate() {
-                                let (rk, rv) = recs[gi * rec_len + bi * per..gi * rec_len + (bi + 1) * per].split_at(e * inds);
-                                cached_block(simd, &isab.a2, scale, rk, rv, inds, cell, ws);
+                                cached_blocks(simd, &isab.a2, scale, keys(dg * nb + bi), inds, one, ws);
                             }
-                        } else {
-                            // once per label digit, then the average (as at fit time)
-                            let mut plain = [0.0f32; 512];
-                            let mut sum = [0.0f32; 512];
-                            let mut one = [0.0f32; 512];
-                            plain[..e].copy_from_slice(cell);
-                            for dg in 0..digits {
-                                one[..e].copy_from_slice(&plain[..e]);
-                                for (bi, isab) in m.col.iter().enumerate() {
-                                    let at = gi * rec_len + (dg * nb + bi) * per;
-                                    let (rk, rv) = recs[at..at + per].split_at(e * inds);
-                                    cached_block(simd, &isab.a2, scale, rk, rv, inds, &mut one[..e], ws);
-                                }
-                                for i in 0..e {
-                                    sum[i] += one[i];
-                                }
+                            for (s, v) in sum.iter_mut().zip(one.iter()) {
+                                *s += *v;
                             }
-                            for i in 0..e {
-                                cell[i] = sum[i] / digits as f32;
-                            }
+                        }
+                        for (cell, s) in cells.iter_mut().zip(sum.iter()) {
+                            *cell = *s / digits as f32;
                         }
                     }
                 });
