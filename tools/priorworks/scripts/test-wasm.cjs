@@ -9,7 +9,7 @@
 const fs = require("fs"), path = require("path");
 const build = process.argv[2] || "simd";
 if (!["simd", "relaxed", "scalar"].includes(build)) { console.error(`unknown build ${build}: simd, relaxed or scalar`); process.exit(2); }
-const { Weights, combineProba, defaultTemperature, toBundle, calibrate, memoryBytes } = require(`../pkg/node-${build}/priorworks_wasm.js`);
+const { WeightsBuilder, combineProba, defaultTemperature, toBundle, calibrate, memoryBytes } = require(`../pkg/node-${build}/priorworks_wasm.js`);
 console.log(`engine build: ${build}`);
 const root = path.join(__dirname, "..");
 const fx = path.join(root, "fixtures"), small = path.join(root, "crates", "priorworks", "tests", "data");
@@ -24,6 +24,13 @@ function bundle(file) {
   return out;
 }
 function fail(msg) { console.error(msg); process.exit(1); }
+// Weights from a weight file handed over in pieces of `size` bytes (an odd number by default, so that tensors and
+// numbers are cut in the middle).
+function load(bytes, size = 65521) {
+  const builder = new WeightsBuilder();
+  for (let at = 0; at < bytes.length; at += size) builder.push(bytes.subarray(at, at + size));
+  return builder.finish();
+}
 function worstOf(a, b) { let w = 0; for (let i = 0; i < a.length; i++) w = Math.max(w, Math.abs(a[i] - b[i])); return w; }
 // the web page's copy of the weights: parts listed in a .json beside them
 function halfWeights(kind) {
@@ -71,7 +78,7 @@ function regress(weights, label, file, members, tol, kv) {
 
 if (full) {
   let t = Date.now();
-  const weights = new Weights(fs.readFileSync(path.join(fx, "classifier-v2.tirs")));
+  const weights = load(fs.readFileSync(path.join(fx, "classifier-v2.tirs")));
   console.log(`weights loaded in ${Date.now() - t} ms`);
   classify(weights, "table-b", path.join(fx, "table-b.tirs"), 3, 2e-4);
   classify(weights, "table-a", path.join(fx, "table-a.tirs"), 8, 2e-4);
@@ -82,25 +89,32 @@ if (full) {
   const same = fs.existsSync(onDisk) ? Buffer.compare(Buffer.from(half), fs.readFileSync(onDisk)) === 0 : null;
   console.log(`half-size weights: ${(fullBytes.length / 1e6).toFixed(1)} MB -> ${(half.length / 1e6).toFixed(1)} MB${same === null ? "" : same ? " (identical to fixtures/classifier-v2-half.tirs)" : " (DIFFERS from fixtures/classifier-v2-half.tirs)"}`);
   if (same === false) fail("MISMATCH");
-  classify(new Weights(half), "table-a, half weights, 16-bit fitted model", path.join(fx, "table-a.tirs"), 8, 2e-3, "i16");
+  classify(load(half), "table-a, half weights, 16-bit fitted model", path.join(fx, "table-a.tirs"), 8, 2e-3, "i16");
   const ck = path.join(root, "ref", "ckpt", "tabicl-regressor-v2-20260212.ckpt");
   if (fs.existsSync(ck)) {
     t = Date.now();
-    const reg = new Weights(fs.readFileSync(ck));
+    const reg = load(toBundle(fs.readFileSync(ck), false));
     console.log(`regression checkpoint converted and loaded in ${Date.now() - t} ms; isRegression = ${reg.isRegression}`);
     regress(reg, "reg-b (16-bit cache)", path.join(fx, "reg-b.tirs"), 1, 2e-2, "i16");
   }
 } else {
   console.log("fixtures/ not generated: using the small committed data (tests/data, models/)");
   // the tiny model, from its PyTorch checkpoint, at full precision: only rounding separates it from the reference
-  const tiny = new Weights(fs.readFileSync(path.join(small, "tiny-clf.ckpt")));
+  const tiny = load(toBundle(fs.readFileSync(path.join(small, "tiny-clf.ckpt")), false));
   classify(tiny, "tiny-table", path.join(small, "tiny-table.tirs"), 8, 1e-5);
   classify(tiny, "tiny-many (14 classes)", path.join(small, "tiny-many.tirs"), 2, 1e-5);
-  const tinyReg = new Weights(fs.readFileSync(path.join(small, "tiny-reg.ckpt")));
+  const tinyReg = load(toBundle(fs.readFileSync(path.join(small, "tiny-reg.ckpt")), false));
   if (!tinyReg.isRegression) fail("the tiny regression checkpoint was not recognised as one");
+  // a file that stops early is refused, wherever it stops
+  const whole = toBundle(fs.readFileSync(path.join(small, "tiny-clf.ckpt")), false);
+  for (const length of [10, 100, whole.length >> 1]) {
+    let refused = false;
+    try { load(whole.subarray(0, length)); } catch (e) { refused = /stop/.test(e.message); }
+    if (!refused) fail(`weights cut off after ${length} bytes were not refused`);
+  }
   regress(tinyReg, "tiny-reg-b", path.join(small, "tiny-reg-b.tirs"), 1, 1e-4, "f32");
   // the real model at 16 bits against the reference's full-precision answers (see tests/reference.rs for why 5e-3)
-  classify(new Weights(halfWeights("classifier")), "table-b, 16-bit weights", path.join(small, "table-b.tirs"), 3, 5e-3);
-  regress(new Weights(halfWeights("regressor")), "reg-b, 16-bit weights", path.join(small, "reg-b.tirs"), 1, 0.04, "f32");
+  classify(load(halfWeights("classifier")), "table-b, 16-bit weights", path.join(small, "table-b.tirs"), 3, 5e-3);
+  regress(load(halfWeights("regressor")), "reg-b, 16-bit weights", path.join(small, "reg-b.tirs"), 1, 0.04, "f32");
 }
 console.log(`engine memory ${(memoryBytes() / 1e6).toFixed(0)} MB; inner-loop speed here: ${(Math.max(...Array.from({ length: 16 }, () => calibrate(25))) / 1e9).toFixed(2)} billion multiply-adds a second (best of 16 short bursts)`);

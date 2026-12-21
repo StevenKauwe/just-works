@@ -4,14 +4,37 @@
 //! column embedding, non-interleaved rotary positions in the row stage, pre-norm blocks, GELU, and the
 //! "qassmax-mlp-elementwise" scalable softmax. `Model::load` refuses anything else rather than guess.
 
-use crate::store::Bundle;
+use crate::store::{Bundle, Entry, HEAD, f16_to_f32, index_len, parse_index};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io;
 
 fn bad(msg: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg)
 }
 
+/// Where a model's tensors come from: a bundle read by ranges (`Bundle`), or one that arrived piece by piece
+/// (`ModelBuilder`). Loading asks for each tensor once.
+pub trait Tensors {
+    fn has(&self, name: &str) -> bool;
+    fn f32s(&self, name: &str) -> io::Result<Vec<f32>>;
+    fn bytes(&self, name: &str) -> io::Result<Vec<u8>>;
+}
+
+impl Tensors for Bundle {
+    fn has(&self, name: &str) -> bool {
+        Bundle::has(self, name)
+    }
+    fn f32s(&self, name: &str) -> io::Result<Vec<f32>> {
+        Bundle::f32s(self, name)
+    }
+    fn bytes(&self, name: &str) -> io::Result<Vec<u8>> {
+        Bundle::bytes(self, name)
+    }
+}
+
 /// Scalable softmax ("QASSMax"): queries are multiplied by `base(log n) * (1 + tanh(query_mlp(q)))`.
+#[derive(PartialEq)]
 pub struct Ssmax {
     pub b0w: Vec<f32>,
     pub b0b: Vec<f32>,
@@ -24,6 +47,7 @@ pub struct Ssmax {
 }
 
 /// One pre-norm attention block: `x += attn(norm1 x); x += l2(gelu(l1(norm2 x)))`.
+#[derive(PartialEq)]
 pub struct Block {
     pub d: usize,
     pub heads: usize,
@@ -49,7 +73,7 @@ impl Block {
         self.d / self.heads
     }
 
-    pub fn load(b: &Bundle, p: &str, heads: usize, q_only: bool) -> io::Result<Block> {
+    pub fn load(b: &impl Tensors, p: &str, heads: usize, q_only: bool) -> io::Result<Block> {
         let g = |n: &str| b.f32s(&format!("{p}.{n}"));
         let n1w = g("norm1.weight")?;
         let d = n1w.len();
@@ -99,6 +123,7 @@ impl Block {
 }
 
 /// One induced set-attention block of the column stage.
+#[derive(PartialEq)]
 pub struct Isab {
     /// Inducing points attend to the column's training cells (fitting only).
     pub a1: Option<Block>,
@@ -107,6 +132,7 @@ pub struct Isab {
     pub ind: Vec<f32>,
 }
 
+#[derive(PartialEq)]
 pub struct Model {
     /// Width of the column and row stages (128).
     pub e: usize,
@@ -199,7 +225,7 @@ impl Model {
         }
     }
 
-    pub fn load(bundle: &Bundle, how: Load) -> io::Result<Model> {
+    pub fn load(bundle: &impl Tensors, how: Load) -> io::Result<Model> {
         let cfg = String::from_utf8(bundle.bytes("config.json")?).map_err(|e| bad(e.to_string()))?;
         let want = [
             ("col_feature_group", "same"),
@@ -269,5 +295,123 @@ impl Model {
             dec2w: bundle.f32s("icl_predictor.decoder.2.weight")?,
             dec2b: bundle.f32s("icl_predictor.decoder.2.bias")?,
         })
+    }
+}
+
+/// One tensor as it is kept once all of it has arrived.
+enum Arrived {
+    /// 32-bit floats, and 16-bit ones widened.
+    Floats(Vec<f32>),
+    Bytes(Vec<u8>),
+}
+
+/// The tensors a builder holds; loading takes each one out, so nothing is held twice.
+struct Held(RefCell<HashMap<String, Arrived>>);
+
+impl Tensors for Held {
+    fn has(&self, name: &str) -> bool {
+        self.0.borrow().contains_key(name)
+    }
+    fn f32s(&self, name: &str) -> io::Result<Vec<f32>> {
+        match self.0.borrow_mut().remove(name) {
+            Some(Arrived::Floats(v)) => Ok(v),
+            Some(Arrived::Bytes(_)) => Err(bad(format!("{name}: is not a tensor of floats"))),
+            None => Err(bad(format!("bundle has no tensor named {name}"))),
+        }
+    }
+    fn bytes(&self, name: &str) -> io::Result<Vec<u8>> {
+        match self.0.borrow_mut().remove(name) {
+            Some(Arrived::Bytes(v)) => Ok(v),
+            Some(Arrived::Floats(_)) => Err(bad(format!("{name}: is not a tensor of bytes"))),
+            None => Err(bad(format!("bundle has no tensor named {name}"))),
+        }
+    }
+}
+
+/// A model loaded from a weight bundle that arrives piece by piece (a download, a stream), without holding the
+/// file: each tensor is decoded as soon as all of it is there, and only the unfinished one is kept as bytes.
+/// `push` the pieces in order, however they are cut, then `finish`. A bundle stores its tensors in the order of
+/// its index, which is what makes this possible.
+pub struct ModelBuilder {
+    how: Load,
+    /// The header and the index while they are still arriving.
+    head: Vec<u8>,
+    /// The tensors the index lists, once it is there.
+    entries: Option<Vec<Entry>>,
+    /// The tensor now arriving, how far into the file the pieces so far reach, and that tensor's bytes so far.
+    next: usize,
+    at: u64,
+    part: Vec<u8>,
+    held: Held,
+}
+
+/// Move bytes from the front of `from` to `to` until `to` holds `len`; how many were moved.
+fn fill<'a>(to: &mut Vec<u8>, from: &mut &'a [u8], len: usize) -> usize {
+    let whole: &'a [u8] = from;
+    let n = len.saturating_sub(to.len()).min(whole.len());
+    to.extend_from_slice(&whole[..n]);
+    *from = &whole[n..];
+    n
+}
+
+impl ModelBuilder {
+    pub fn new(how: Load) -> ModelBuilder {
+        ModelBuilder { how, head: Vec::new(), entries: None, next: 0, at: 0, part: Vec::new(), held: Held(RefCell::new(HashMap::new())) }
+    }
+
+    /// The next piece of the file. An error means this is not a weight bundle that can be loaded; the builder is
+    /// of no further use then.
+    pub fn push(&mut self, mut piece: &[u8]) -> io::Result<()> {
+        if self.entries.is_none() {
+            fill(&mut self.head, &mut piece, HEAD);
+            if self.head.len() < HEAD {
+                return Ok(());
+            }
+            let end = HEAD + index_len(&self.head)?;
+            fill(&mut self.head, &mut piece, end);
+            if self.head.len() < end {
+                return Ok(());
+            }
+            let entries = parse_index(self.head.split_off(HEAD))?;
+            let mut last = end as u64;
+            for e in &entries {
+                if e.offset < last {
+                    return Err(bad(format!("{}: the tensors are not stored in the order of the index", e.name)));
+                }
+                last = e.offset + e.nbytes;
+            }
+            (self.entries, self.at, self.head) = (Some(entries), end as u64, Vec::new());
+        }
+        let entries = self.entries.as_deref().unwrap_or_default();
+        while let Some(e) = entries.get(self.next) {
+            // the padding before the tensor
+            let skip = e.offset.saturating_sub(self.at).min(piece.len() as u64) as usize;
+            (self.at, piece) = (self.at + skip as u64, &piece[skip..]);
+            if self.at < e.offset {
+                break;
+            }
+            self.at += fill(&mut self.part, &mut piece, e.nbytes as usize) as u64;
+            if (self.part.len() as u64) < e.nbytes {
+                break;
+            }
+            let tensor = match e.dtype.as_str() {
+                "float32" => Arrived::Floats(bytemuck::pod_collect_to_vec(&self.part)),
+                "float16" => Arrived::Floats(self.part.chunks_exact(2).map(|b| f16_to_f32(u16::from_le_bytes([b[0], b[1]]))).collect()),
+                _ => Arrived::Bytes(self.part.clone()),
+            };
+            self.held.0.get_mut().insert(e.name.clone(), tensor);
+            self.part.clear();
+            self.next += 1;
+        }
+        Ok(())
+    }
+
+    /// The model, once every piece has been pushed. An error if the file stopped early or lacks a tensor.
+    pub fn finish(self) -> io::Result<Model> {
+        match &self.entries {
+            Some(e) if self.next == e.len() => Model::load(&self.held, self.how),
+            Some(e) => Err(io::Error::new(io::ErrorKind::UnexpectedEof, format!("the weights stop early: {} of {} tensors arrived", self.next, e.len()))),
+            None => Err(io::Error::new(io::ErrorKind::UnexpectedEof, "the weights stop before the end of their index")),
+        }
     }
 }

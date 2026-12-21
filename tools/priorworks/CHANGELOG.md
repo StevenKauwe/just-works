@@ -8,6 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- In JavaScript, weights are loaded with `new WeightsBuilder()`, `push(piece)` and `finish()`, which decode each
+  tensor as it arrives instead of holding the file; `new Weights(bytes)` is gone. A published `.ckpt` goes through
+  `toBundle` first. Rust has the same as `model::ModelBuilder`.
+
 - Fitting now uses a GPU by default when available. Prediction does so from 1,000 new rows.
   `--device auto|cpu|gpu` replaces `--gpu`. Every build includes GPU support and the `gpu` feature is gone.
   Fit and predict report which device ran.
