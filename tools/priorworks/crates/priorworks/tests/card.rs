@@ -22,7 +22,7 @@ fn card() -> Option<Arc<Gpu>> {
     static CARD: OnceLock<Option<Arc<Gpu>>> = OnceLock::new();
     CARD.get_or_init(|| match priorworks::wait::block_on(jw_device::gpu()).and_then(|a| Gpu::new(a).map_err(|e| e.to_string())) {
         Ok(g) => {
-            println!("graphics card: {}", g.ran);
+            println!("graphics card: {}, 16-bit multiplies: {}", g.ran, g.half());
             Some(Arc::new(g))
         }
         Err(e) => {
@@ -31,6 +31,16 @@ fn card() -> Option<Arc<Gpu>> {
         }
     })
     .clone()
+}
+
+/// The same card opened as one without 16-bit arithmetic, or `None` where `card` is already that (or there is none).
+/// Such a card's shaders would otherwise go untested on a machine whose card has 16-bit arithmetic.
+fn full_precision_card() -> Option<Arc<Gpu>> {
+    card().filter(|g| g.half())?;
+    let adapter = priorworks::wait::block_on(jw_device::gpu()).expect("there was a card a moment ago");
+    let full = priorworks::wait::block_on(Gpu::new_full_precision(adapter)).expect("the card opens without 16-bit arithmetic");
+    assert!(!full.half());
+    Some(Arc::new(full))
 }
 
 /// The tests share one card; this keeps its working-memory budget (which some of them change) to one test at
@@ -148,8 +158,8 @@ fn a_model_the_shaders_are_not_written_for_is_the_cpus() {
 }
 
 /// Fit `name` on the CPU, then predict `test_rows` rows on the CPU and with all stages on the card.
-fn classifier_on_card(name: &str, test_rows: usize, members: usize, kv: Kv) {
-    let (Some(gpu), Some(m), Some(t)) = (card(), weights("classifier-v2.tirs"), table(name, test_rows)) else {
+fn classifier_on_card(card: Option<Arc<Gpu>>, name: &str, test_rows: usize, members: usize, kv: Kv) {
+    let (Some(gpu), Some(m), Some(t)) = (card, weights("classifier-v2.tirs"), table(name, test_rows)) else {
         return eprintln!("fixtures or card missing, skipping {name}");
     };
     let _one = exclusive();
@@ -174,27 +184,27 @@ fn classifier_on_card(name: &str, test_rows: usize, members: usize, kv: Kv) {
 
 #[test]
 fn card_predicts_like_cpu_one_row() {
-    classifier_on_card("table-a", 1, 2, Kv::F32);
+    classifier_on_card(card(), "table-a", 1, 2, Kv::F32);
 }
 
 #[test]
 fn card_predicts_like_cpu_many_rows() {
-    classifier_on_card("table-b", 300, 2, Kv::F32);
+    classifier_on_card(card(), "table-b", 300, 2, Kv::F32);
 }
 
 #[test]
 fn card_predicts_like_cpu_more_than_ten_classes() {
-    classifier_on_card("many-a", 40, 1, Kv::F32);
+    classifier_on_card(card(), "many-a", 40, 1, Kv::F32);
 }
 
 #[test]
 fn card_predicts_like_cpu_sixteen_bit_cache() {
-    classifier_on_card("table-a", 64, 2, Kv::I16);
+    classifier_on_card(card(), "table-a", 64, 2, Kv::I16);
 }
 
 /// Fitting on the card writes a cache that predicts what the CPU's does.
-fn fit_on_card_matches(name: &str, members: usize) {
-    let (Some(gpu), Some(m), Some(t)) = (card(), weights("classifier-v2.tirs"), table(name, 50)) else {
+fn fit_on_card_matches(card: Option<Arc<Gpu>>, name: &str, members: usize) {
+    let (Some(gpu), Some(m), Some(t)) = (card, weights("classifier-v2.tirs"), table(name, 50)) else {
         return eprintln!("fixtures or card missing, skipping {name}");
     };
     let _one = exclusive();
@@ -213,13 +223,23 @@ fn fit_on_card_matches(name: &str, members: usize) {
 }
 
 #[test]
+fn full_precision_card_predicts_like_cpu() {
+    classifier_on_card(full_precision_card(), "table-b", 300, 2, Kv::F32);
+}
+
+#[test]
+fn full_precision_card_fit_matches_cpu_fit() {
+    fit_on_card_matches(full_precision_card(), "table-b", 2);
+}
+
+#[test]
 fn card_fit_matches_cpu_fit() {
-    fit_on_card_matches("table-b", 2);
+    fit_on_card_matches(card(), "table-b", 2);
 }
 
 #[test]
 fn card_fit_matches_cpu_fit_more_than_ten_classes() {
-    fit_on_card_matches("many-a", 1);
+    fit_on_card_matches(card(), "many-a", 1);
 }
 
 #[test]

@@ -161,8 +161,9 @@ stages of fitting and prediction. Label-digit tables keep their column stage on 
   (PyTorch uses half precision and the card's matrix hardware, which WGSL cannot reach), plus, in fitting,
   about 0.5 s of copying cells between main and graphics memory. Tried and not kept: holding all attention
   scores in graphics memory between two passes, 4 x 8 register blocks, four queries per invocation in the
-  in-context attention. Not tried: folding each layer norm into the matrix after it, half-precision floats where
-  the card offers them. In a browser, more than 10 classes is left to the processor by default (the column stage
+  in-context attention. Where the card has 16-bit arithmetic (`shader-f16`) the large matrix products use it,
+  with a second, 16-bit copy of the weights in graphics memory; the sums, the norms and attention stay at full
+  precision. Not tried: folding each layer norm into the matrix after it. In a browser, more than 10 classes is left to the processor by default (the column stage
   then runs on one processor thread beside the card).
 * Browser: streaming a model over the network instead of holding it in memory.
 * Gradient training (pre-training or fine-tuning).

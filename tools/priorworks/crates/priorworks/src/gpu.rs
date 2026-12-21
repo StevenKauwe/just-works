@@ -64,7 +64,6 @@ struct C { nq: u32, n: u32, parts: u32, heads: u32, d: u32, ff: u32, out_n: u32,
 struct L { n1w: u32, n1b: u32, qw: u32, qb: u32, s0w: u32, s0b: u32, s2w: u32, s2b: u32, ow: u32, ob: u32, n2w: u32, n2b: u32, l1w: u32, l1b: u32, l2w: u32, l2b: u32, layer: u32, kw: u32, kb: u32, vw: u32, vb: u32, p0: u32, p1: u32, p2: u32 }
 @group(0) @binding(0) var<uniform> c: C;
 @group(0) @binding(1) var<uniform> l: L;
-@group(0) @binding(2) var<storage, read> w: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> x0: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read> x1: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read> x2: array<vec4<f32>>;
@@ -88,9 +87,6 @@ fn erf(x: f32) -> f32 {
     return select(far, q * x * 1.1283791671, a < 0.5);
 }
 fn gelu(x: f32) -> f32 { return 0.5 * x * (1.0 + erf(x * 0.70710678)); }
-
-// element j of the vector starting at four-vector `off` of the weights
-fn wat(off: u32, j: u32) -> f32 { return w[off + j / 4u][j % 4u]; }
 
 // The `linear` passes apply one of the layer's matrices, chosen by c.sel: 0 query, 1 key, 2 value projection,
 // 3 attention output (adds x1, the block's input), 4 first feed-forward layer (through the GELU), 5 second
@@ -117,6 +113,14 @@ fn lin_b() -> u32 {
 }
 fn lin_in() -> u32 { return select(c.d, c.ff, c.sel == 5u); }
 fn lin_out() -> u32 { return select(c.d, c.ff, c.sel == 4u); }
+"#;
+
+// The layer's weights as 32-bit floats. (Binding 2; `linear` can take them as 16-bit floats instead.)
+const WEIGHTS_F32: &str = r#"
+@group(0) @binding(2) var<storage, read> w: array<vec4<f32>>;
+
+// element j of the vector starting at four-vector `off` of the weights
+fn wat(off: u32, j: u32) -> f32 { return w[off + j / 4u][j % 4u]; }
 "#;
 
 const SHADER_STAGE: &str = r#"
@@ -310,12 +314,18 @@ fn dec(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 "#;
 
+// The four numbers `linear` writes at a time, after STAGE_HEAD and before one of the BLOCK_ pieces.
+const OUTPUT4: &str = r#"
+@group(0) @binding(6) var<storage, read_write> o: array<vec4<f32>>;
+"#;
+
 // The network's matrices applied to many rows at once. One invocation makes a 4 x 4 block of outputs (4 rows of
 // the input, 4 rows of the weights): each step of its loop fetches 8 four-vectors and does 64 multiplications
 // with them, where one output per invocation would fetch 2 for every 4. (4 x 8 blocks were tried and were a
 // fifth slower: too much for the registers.)
-const SHADER_LINEAR: &str = r#"
-@group(0) @binding(6) var<storage, read_write> o: array<vec4<f32>>;
+// `linear`'s weights as they are: one four-vector of them, and the 4 x 4 block of products.
+const BLOCK_F32: &str = r#"
+fn weights(i: u32) -> vec4<f32> { return w[i]; }
 
 // rows r0..r0+3 of x0 (n4 four-vectors wide) times the four weight rows starting at four-vector `off`:
 // the 16 dot products, as [row][output]
@@ -331,7 +341,29 @@ fn block(off: u32, r0: u32, n4: u32) -> mat4x4<f32> {
     }
     return mat4x4<f32>(a0, a1, a2, a3);
 }
+"#;
 
+// The same for a card with 16-bit arithmetic: half the bytes of weights to fetch, and the multiplications in 16
+// bits. The sums over a row are kept in 32 bits.
+const BLOCK_F16: &str = r#"
+@group(0) @binding(2) var<storage, read> w: array<vec4<f16>>;
+fn weights(i: u32) -> vec4<f32> { return vec4<f32>(w[i]); }
+
+fn block(off: u32, r0: u32, n4: u32) -> mat4x4<f32> {
+    var a0 = vec4<f32>(0.0); var a1 = a0; var a2 = a0; var a3 = a0;
+    let xo = r0 * n4;
+    for (var i = 0u; i < n4; i++) {
+        let m = mat4x4<f16>(w[off + i], w[off + n4 + i], w[off + 2u * n4 + i], w[off + 3u * n4 + i]);
+        a0 += vec4<f32>(vec4<f16>(x0[xo + i]) * m);
+        a1 += vec4<f32>(vec4<f16>(x0[xo + n4 + i]) * m);
+        a2 += vec4<f32>(vec4<f16>(x0[xo + 2u * n4 + i]) * m);
+        a3 += vec4<f32>(vec4<f16>(x0[xo + 3u * n4 + i]) * m);
+    }
+    return mat4x4<f32>(a0, a1, a2, a3);
+}
+"#;
+
+const SHADER_NORMS: &str = r#"
 // x0 = h, x1 = its rows' statistics. o = norm1(h), a four-vector per invocation.
 @compute @workgroup_size(64)
 fn norm1(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -351,7 +383,10 @@ fn norm2(@builtin(global_invocation_id) id: vec3<u32>) {
     let st = x1[ix / d4];
     o[ix] = (x0[ix] - st.x) * st.y * w[l.n2w + ix % d4] + w[l.n2b + ix % d4];
 }
+"#;
 
+// `linear` itself, after OUTPUT4 and one of the BLOCK_ pieces.
+const SHADER_LINEAR: &str = r#"
 // A matrix of the layer (see `lin_w`) applied to the rows of x0. Invocation ix works on rows 4 * (ix / out4)..
 // and outputs 4 * (ix % out4).. (out4 = four-vectors of output per row), so consecutive invocations share
 // their input rows, which a workgroup then fetches once.
@@ -362,7 +397,7 @@ fn linear(@builtin(global_invocation_id) id: vec3<u32>) {
     let r0 = (ix / o4) * 4u; let jb = ix % o4;
     if (r0 >= c.nq) { return; }
     let a = block(lin_w() + jb * 4u * n4, r0, n4);
-    let bias = w[lin_b() + jb];
+    let bias = weights(lin_b() + jb);
     for (var r = 0u; r < 4u; r++) {
         if (r0 + r >= c.nq) { break; }
         let at = (r0 + r) * o4 + jb;
@@ -939,12 +974,30 @@ impl Gpu {
 
     /// `new` for a browser, where opening the device has to be waited for.
     pub async fn new_async(adapter: wgpu::Adapter) -> io::Result<Gpu> {
+        Gpu::request(adapter, wgpu::Features::SHADER_F16).await
+    }
+
+    /// `new_async` with the shaders of a card without 16-bit arithmetic, so that a card with it can test them.
+    #[doc(hidden)]
+    pub async fn new_full_precision(adapter: wgpu::Adapter) -> io::Result<Gpu> {
+        Gpu::request(adapter, wgpu::Features::empty()).await
+    }
+
+    /// Whether the card multiplies by the weights in 16 bits.
+    pub fn half(&self) -> bool {
+        self.device.features().contains(wgpu::Features::SHADER_F16)
+    }
+
+    /// Open `adapter` with those of the features `wanted` that it has.
+    async fn request(adapter: wgpu::Adapter, wanted: wgpu::Features) -> io::Result<Gpu> {
         let info = adapter.get_info();
         let limits = adapter.limits();
         let max_binding = (limits.max_storage_buffer_binding_size as usize).min(limits.max_buffer_size as usize);
         let align = limits.min_storage_buffer_offset_alignment as usize;
-        let (device, queue) =
-            adapter.request_device(&wgpu::DeviceDescriptor { label: Some("priorworks"), required_limits: limits, ..Default::default() }).await.map_err(|e| fail("could not be opened", e))?;
+        let (device, queue) = adapter
+            .request_device(&wgpu::DeviceDescriptor { label: Some("priorworks"), required_features: adapter.features() & wanted, required_limits: limits, ..Default::default() })
+            .await
+            .map_err(|e| fail("could not be opened", e))?;
         // What the card objects to (out of memory, most of all) is kept for the call in progress to report as
         // an error, instead of stopping the program.
         let trouble: Arc<Mutex<Option<String>>> = Arc::default();
@@ -1810,8 +1863,18 @@ impl Stage {
             entries: &[slot(0, wgpu::BufferBindingType::Uniform), slot(1, wgpu::BufferBindingType::Uniform), slot(2, ro), slot(3, ro), slot(4, ro), slot(5, ro), slot(6, rw)],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("stage"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
-        let main = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("stage"), source: wgpu::ShaderSource::Wgsl(format!("{STAGE_HEAD}{SHADER_STAGE}").into()) });
-        let lin = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("linear"), source: wgpu::ShaderSource::Wgsl(format!("{STAGE_HEAD}{SHADER_LINEAR}").into()) });
+        let main = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("stage"), source: wgpu::ShaderSource::Wgsl(format!("{STAGE_HEAD}{WEIGHTS_F32}{SHADER_STAGE}").into()) });
+        let lin = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("linear"),
+            source: wgpu::ShaderSource::Wgsl(format!("{STAGE_HEAD}{WEIGHTS_F32}{OUTPUT4}{BLOCK_F32}{SHADER_NORMS}{SHADER_LINEAR}").into()),
+        });
+        // the large matrix products, with 16-bit weights if the device was opened with 16-bit arithmetic
+        let half = device.features().contains(wgpu::Features::SHADER_F16).then(|| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("linear-f16"),
+                source: wgpu::ShaderSource::Wgsl(format!("enable f16;\n{STAGE_HEAD}{OUTPUT4}{BLOCK_F16}{SHADER_LINEAR}").into()),
+            })
+        });
         let make = |module: &wgpu::ShaderModule, entry: &str| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
@@ -1835,7 +1898,7 @@ impl Stage {
             stats: make(&main, "stats"),
             norm1: make(&lin, "norm1"),
             norm2: make(&lin, "norm2"),
-            linear: make(&lin, "linear"),
+            linear: make(half.as_ref().unwrap_or(&lin), "linear"),
             linear1: make(&main, "linear1"),
             sshid: make(&main, "sshid"),
             ssout: make(&main, "ssout"),
@@ -1856,16 +1919,40 @@ impl Stage {
     }
 }
 
-/// The in-context weights of a model in graphics memory (about 80 MB), shared by every tenant using that model.
+/// One layer's weights on the card: the weights and the block of offsets into them (what a `Block` is where a
+/// pass wants 32-bit weights), and the same two as `linear` takes them.
+struct Block {
+    full: (wgpu::Buffer, wgpu::Buffer),
+    /// `full` again, or with the weights as 16-bit floats on a card that multiplies in 16 bits (see `BLOCK_F16`).
+    linear: (wgpu::Buffer, wgpu::Buffer),
+}
+
+impl std::ops::Deref for Block {
+    type Target = (wgpu::Buffer, wgpu::Buffer);
+    fn deref(&self) -> &Self::Target {
+        &self.full
+    }
+}
+
+impl Block {
+    /// Graphics memory the block takes.
+    fn size(&self) -> usize {
+        let copy = if self.linear.0 == self.full.0 { 0 } else { self.linear.0.size() };
+        (self.full.0.size() + self.full.1.size() + copy) as usize
+    }
+}
+
+/// The in-context weights of a model in graphics memory (about 80 MB, half as much again on a card that keeps a
+/// 16-bit copy), shared by every tenant using that model.
 pub struct GpuWeights {
     /// Per layer, then the final norm and decoder: the weights and the block of offsets into them.
-    blocks: Vec<(wgpu::Buffer, wgpu::Buffer)>,
+    blocks: Vec<Block>,
     /// The column stage's cached-attention blocks, and the row stage's blocks followed by its closing norm.
-    col: Vec<(wgpu::Buffer, wgpu::Buffer)>,
-    row: Vec<(wgpu::Buffer, wgpu::Buffer)>,
+    col: Vec<Block>,
+    row: Vec<Block>,
     /// For fitting (empty otherwise): the column blocks in which the inducing points attend to the training
     /// cells, the inducing points themselves `[inducing][e]` per block, and the attention built for them.
-    col1: Vec<(wgpu::Buffer, wgpu::Buffer)>,
+    col1: Vec<Block>,
     ind: Vec<Vec<f32>>,
     col_att: Option<Att>,
     /// 1 / sqrt(head width) of the column stage.
@@ -1917,7 +2004,13 @@ impl GpuWeights {
             data.resize(data.len().max(4), 0.0);
             let w = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("weights"), contents: bytemuck::cast_slice(&data), usage: wgpu::BufferUsages::STORAGE });
             let u = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("offsets"), contents: bytemuck::cast_slice(&offs), usage: wgpu::BufferUsages::UNIFORM });
-            (w, u)
+            let linear = if gpu.half() {
+                let half: Vec<u16> = data.iter().map(|v| crate::store::f32_to_f16(*v)).collect();
+                gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("weights-f16"), contents: bytemuck::cast_slice(&half), usage: wgpu::BufferUsages::STORAGE })
+            } else {
+                w.clone()
+            };
+            Block { linear: (linear, u.clone()), full: (w, u) }
         };
         // a model loaded for fitting has the pieces prediction leaves out
         // the fitting shaders, for a model loaded for fitting that the card computes (see `takes_heads`)
@@ -2024,7 +2117,7 @@ impl GpuWeights {
             table.extend(m.rope_freqs.iter().map(|f| (p as f32 * f).cos()));
             table.extend(m.rope_freqs.iter().map(|f| (p as f32 * f).sin()));
         }
-        let size = |v: &[(wgpu::Buffer, wgpu::Buffer)]| v.iter().map(|(a, b)| (a.size() + b.size()) as usize).sum::<usize>();
+        let size = |v: &[Block]| v.iter().map(Block::size).sum::<usize>();
         let bytes = size(&blocks) + size(&col) + size(&row) + size(&col1) + (input.0.size() + input.1.size()) as usize + (m.cls_tokens.len() + table.len()) * 4;
         GpuWeights {
             bytes,
@@ -2357,22 +2450,19 @@ impl Gpu {
     /// Matrix `sel` of `block` (see the shader's `lin_w`) applied to `rows` rows of `x0`, giving `wide` numbers
     /// per row in `o`; `x1` is what the matrices that close a residual branch add.
     #[allow(clippy::too_many_arguments)]
-    fn lin(
-        &self, pass: &mut wgpu::ComputePass, skip: &Skip, tag: &str, p: &Params, sel: usize, block: &(wgpu::Buffer, wgpu::Buffer), x0: &wgpu::Buffer, x1: &wgpu::Buffer, o: &wgpu::Buffer, rows: usize,
-        wide: usize,
-    ) {
+    fn lin(&self, pass: &mut wgpu::ComputePass, skip: &Skip, tag: &str, p: &Params, sel: usize, block: &Block, x0: &wgpu::Buffer, x1: &wgpu::Buffer, o: &wgpu::Buffer, rows: usize, wide: usize) {
         let st = &self.stage;
         if rows * wide <= FEW_OUTPUTS {
             self.run(pass, skip, tag, &st.linear1, &p.sel[sel], block, [x0, x1, &st.dummy], o, rows * wide);
         } else {
-            self.run(pass, skip, tag, &st.linear, &p.sel[sel], block, [x0, x1, &st.dummy], o, rows.div_ceil(4) * wide / 4);
+            self.run(pass, skip, tag, &st.linear, &p.sel[sel], &block.linear, [x0, x1, &st.dummy], o, rows.div_ceil(4) * wide / 4);
         }
     }
 
     /// The start of a block for the `rows` tokens in `h`: their first layer norm (into `w.xn`) and their query
     /// projection (into `w.q0`). `stage` is the skip letter of the stage; the steps add their own (N, Q).
     #[allow(clippy::too_many_arguments)]
-    fn head(&self, pass: &mut wgpu::ComputePass, skip: &Skip, stage: &str, p: &Params, block: &(wgpu::Buffer, wgpu::Buffer), h: &wgpu::Buffer, w: &Work, rows: usize, d: usize) {
+    fn head(&self, pass: &mut wgpu::ComputePass, skip: &Skip, stage: &str, p: &Params, block: &Block, h: &wgpu::Buffer, w: &Work, rows: usize, d: usize) {
         let st = &self.stage;
         let no = &st.dummy;
         let tag = |kind: &str| format!("{stage}{kind}");
@@ -2384,7 +2474,7 @@ impl Gpu {
     /// The rest of a block once the attention output is in `w.att`: `h += out(att)`, then the feed-forward
     /// network. The steps' own skip letters are O, N, F and G.
     #[allow(clippy::too_many_arguments)]
-    fn tail(&self, pass: &mut wgpu::ComputePass, skip: &Skip, stage: &str, p: &Params, block: &(wgpu::Buffer, wgpu::Buffer), h: &wgpu::Buffer, w: &Work, rows: usize, d: usize, ff: usize) {
+    fn tail(&self, pass: &mut wgpu::ComputePass, skip: &Skip, stage: &str, p: &Params, block: &Block, h: &wgpu::Buffer, w: &Work, rows: usize, d: usize, ff: usize) {
         let st = &self.stage;
         let no = &st.dummy;
         let tag = |kind: &str| format!("{stage}{kind}");
@@ -2411,10 +2501,7 @@ impl Gpu {
 
     /// One of those blocks, with the working buffers and parameters `column_blocks` makes.
     #[allow(clippy::too_many_arguments)]
-    fn column_block(
-        &self, pass: &mut wgpu::ComputePass, skip: &Skip, gw: &GpuWeights, b: &(wgpu::Buffer, wgpu::Buffer), kb: &wgpu::Buffer, vb: &wgpu::Buffer, nq: usize, g: usize, ct: &wgpu::Buffer, w: &Work,
-        p: &Params,
-    ) {
+    fn column_block(&self, pass: &mut wgpu::ComputePass, skip: &Skip, gw: &GpuWeights, b: &Block, kb: &wgpu::Buffer, vb: &wgpu::Buffer, nq: usize, g: usize, ct: &wgpu::Buffer, w: &Work, p: &Params) {
         let (e, cells) = (gw.e, nq * g);
         self.head(pass, skip, "c", p, b, ct, w, cells, e);
         self.run(pass, skip, "cx", &gw.col_few, &p.sel[0], b, [&w.q0, kb, vb], &w.att, g * gw.col_heads * nq.div_ceil(4));
