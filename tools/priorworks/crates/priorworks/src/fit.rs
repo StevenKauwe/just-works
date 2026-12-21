@@ -63,6 +63,12 @@ pub trait Attend: Send + Sync {
     fn columns<'a>(&'a self, _m: &'a Model, _cells: &'a mut [f32], _rows: usize, _groups: usize, _ind_q: &'a [Vec<f32>], _rec: &'a mut [f32]) -> Later<'a, io::Result<()>> {
         unreachable!("column_batch said the column stage is not offered")
     }
+    /// Room on the accelerator for every training cell to stay between the column and the row stage, so that
+    /// they are not copied back and sent again: `None` (the default) if there is none, and then `columns` and
+    /// `rows` above do those stages. It covers a whole table of `rows` rows and `features` feature groups.
+    fn keep<'a>(&'a self, _m: &'a Model, _rows: usize, _features: usize) -> Option<Box<dyn Kept + 'a>> {
+        None
+    }
     fn row_batch(&self, _m: &Model, _features: usize) -> usize {
         0
     }
@@ -77,6 +83,17 @@ pub trait Attend: Send + Sync {
     fn in_context<'a>(&'a self, _m: &'a Model, _h: &'a [f32], _rows: usize, _scales: &'a [f32], _sink: &'a mut dyn FnMut(usize, &[f32], &[f32]) -> io::Result<()>) -> Later<'a, io::Result<bool>> {
         crate::wait::ready(Ok(false))
     }
+}
+
+/// The column and row stages of one table with the cells left on the accelerator between them (`Attend::keep`).
+/// What it holds is given back when it is dropped.
+pub trait Kept {
+    /// How many feature groups `columns` takes at a time, and how many rows `rows`.
+    fn batches(&self) -> (usize, usize);
+    /// `Attend::columns` for the next `groups` feature groups (in order, from the first), keeping the cells.
+    fn columns<'a>(&'a mut self, cells: &'a [f32], groups: usize, ind_q: &'a [Vec<f32>], rec: &'a mut [f32]) -> Later<'a, io::Result<()>>;
+    /// `Attend::rows` for the rows from `first` on, once `columns` has had every group.
+    fn rows<'a>(&'a mut self, first: usize, reps: &'a mut [f32]) -> Later<'a, io::Result<()>>;
 }
 
 /// An optional accelerator for fitting (see `Attend`).
@@ -322,7 +339,15 @@ pub async fn fit_raw_async(m: &Model, x: &[f32], y: &[f32], rows: usize, feature
     let a2_scale = vec![1.0 / (m.col[0].a2.hd() as f32).sqrt(); e];
     let rec_len = digits * nb * 2 * e * inds;
     let emb_len = rows * features * e;
-    let mut spill = if emb_len * 4 <= opts.mem_budget {
+    // the column stage on an accelerator is for tables with one label digit
+    let mut kept = match &opts.accel.0 {
+        Some(acc) if digits == 1 => acc.keep(m, rows, features),
+        _ => None,
+    };
+    // the cells between the column and the row stage, unless the accelerator keeps them
+    let mut spill = if kept.is_some() {
+        Spill::Mem(Vec::new())
+    } else if emb_len * 4 <= opts.mem_budget {
         Spill::Mem(vec![0.0f32; emb_len])
     } else {
         let p = opts.scratch.clone().unwrap_or_else(std::env::temp_dir).join(format!("priorworks-emb-{}-{prefix:.8}.tmp", std::process::id()).replace('/', "_"));
@@ -429,29 +454,41 @@ pub async fn fit_raw_async(m: &Model, x: &[f32], y: &[f32], rows: usize, feature
         }
         out.write_f32_at(&col_name, g * rec_len, &rec)
     };
+    // the cells of `gn` feature groups from `g0` on, row by row: the input layer and the target's embedding
+    let input_cells = |g0: usize, gn: usize| {
+        let mut cells = vec![0.0f32; rows * gn * e];
+        cells.par_chunks_mut(gn * e).enumerate().for_each(|(r, row)| {
+            let mut vals = [0.0f32; 8];
+            let vals = &mut vals[..m.group];
+            for (gi, cell) in row.chunks_exact_mut(e).enumerate() {
+                group_values(&x[r * features..(r + 1) * features], g0 + gi, m.group, vals);
+                if vals.iter().all(|v| *v == -100.0) {
+                    cell.fill(-100.0);
+                } else {
+                    linear(pulp::Scalar::new(), &m.in_w, &m.in_b, vals, cell);
+                }
+                m.add_y(&m.col_y, y[r], cell);
+            }
+        });
+        cells
+    };
     // how many feature groups the accelerator takes at a time, if it does this stage at all
     let col_batch = match &opts.accel.0 {
         Some(acc) if digits == 1 => acc.column_batch(m, rows),
         _ => 0,
     };
-    if let (Some(acc), true) = (&opts.accel.0, col_batch > 0) {
+    if let Some(kept) = &mut kept {
+        let batch = kept.batches().0;
+        for g0 in (0..features).step_by(batch) {
+            let gn = batch.min(features - g0);
+            let mut rec = vec![0.0f32; gn * rec_len];
+            kept.columns(&input_cells(g0, gn), gn, &ind_q, &mut rec).await?;
+            out.write_f32_at(&col_name, g0 * rec_len, &rec)?;
+        }
+    } else if let (Some(acc), true) = (&opts.accel.0, col_batch > 0) {
         for g0 in (0..features).step_by(col_batch) {
             let gn = col_batch.min(features - g0);
-            // these groups' cells, row by row: the input layer and the target's embedding
-            let mut cells = vec![0.0f32; rows * gn * e];
-            cells.par_chunks_mut(gn * e).enumerate().for_each(|(r, row)| {
-                let mut vals = [0.0f32; 8];
-                let vals = &mut vals[..m.group];
-                for (gi, cell) in row.chunks_exact_mut(e).enumerate() {
-                    group_values(&x[r * features..(r + 1) * features], g0 + gi, m.group, vals);
-                    if vals.iter().all(|v| *v == -100.0) {
-                        cell.fill(-100.0);
-                    } else {
-                        linear(pulp::Scalar::new(), &m.in_w, &m.in_b, vals, cell);
-                    }
-                    m.add_y(&m.col_y, y[r], cell);
-                }
-            });
+            let mut cells = input_cells(g0, gn);
             let mut rec = vec![0.0f32; gn * rec_len];
             acc.columns(m, &mut cells, rows, gn, &ind_q, &mut rec).await?;
             out.write_f32_at(&col_name, g0 * rec_len, &rec)?;
@@ -497,7 +534,12 @@ pub async fn fit_raw_async(m: &Model, x: &[f32], y: &[f32], rows: usize, feature
     let rope = &rope;
     let mut reps_all = vec![0.0f32; rows * d];
     let row_batch = opts.accel.0.as_ref().map_or(0, |acc| acc.row_batch(m, features));
-    if let (Some(acc), true) = (&opts.accel.0, row_batch > 0) {
+    if let Some(kept) = &mut kept {
+        let batch = kept.batches().1;
+        for (bi, reps) in reps_all.chunks_mut(batch * d).enumerate() {
+            kept.rows(bi * batch, reps).await?;
+        }
+    } else if let (Some(acc), true) = (&opts.accel.0, row_batch > 0) {
         for (bi, reps) in reps_all.chunks_mut(row_batch * d).enumerate() {
             let (r0, n) = (bi * row_batch, reps.len() / d);
             // these rows' cells, row by row
@@ -547,6 +589,8 @@ pub async fn fit_raw_async(m: &Model, x: &[f32], y: &[f32], rows: usize, feature
         )?;
     }
     drop(spill);
+    // (before the in-context stage, which needs the accelerator's memory)
+    drop(kept);
 
     if trace {
         eprintln!("fit: row stage done at {:.2} s", clock.elapsed().as_secs_f64());

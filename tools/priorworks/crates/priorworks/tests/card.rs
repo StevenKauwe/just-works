@@ -11,6 +11,7 @@ use priorworks::model::{Load, Model};
 use priorworks::predict::{CardAttend, IclWeights, PredictOpts, Stats};
 use priorworks::store::Bundle;
 use priorworks::table::{Classifier, ClassifierOpts, Regressor, fit_classifier, fit_regressor};
+use priorworks::wait::Later;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, OnceLock};
@@ -423,4 +424,61 @@ fn per_layer_attention_matches_plain_attention() {
     let rate = priorworks::wait::block_on(gpu.calibrate(20.0)).unwrap();
     println!("card attention speed: {:.1} billion multiply-adds a second", rate / 1e9);
     assert!(rate > 1e8, "{rate}");
+}
+
+/// The card with nowhere to keep the cells between the column and the row stage, so that they are copied back
+/// and sent again: what a table too large for its working memory gets.
+struct NoRoom(Arc<Gpu>);
+
+impl Attend for NoRoom {
+    fn attend<'a>(&'a self, q: &'a [f32], kv: &'a [f32], rows: usize, chunk: usize, d: usize, heads: usize) -> Later<'a, std::io::Result<Vec<f32>>> {
+        self.0.attend(q, kv, rows, chunk, d, heads)
+    }
+    fn attend_fits(&self, rows: usize, d: usize) -> bool {
+        self.0.attend_fits(rows, d)
+    }
+    fn column_batch(&self, m: &Model, rows: usize) -> usize {
+        self.0.column_batch(m, rows)
+    }
+    fn columns<'a>(&'a self, m: &'a Model, cells: &'a mut [f32], rows: usize, groups: usize, ind_q: &'a [Vec<f32>], rec: &'a mut [f32]) -> Later<'a, std::io::Result<()>> {
+        self.0.columns(m, cells, rows, groups, ind_q, rec)
+    }
+    fn row_batch(&self, m: &Model, features: usize) -> usize {
+        self.0.row_batch(m, features)
+    }
+    fn rows<'a>(&'a self, m: &'a Model, cells: &'a [f32], n: usize, reps: &'a mut [f32]) -> Later<'a, std::io::Result<()>> {
+        self.0.rows(m, cells, n, reps)
+    }
+}
+
+/// Fitting on the card gives the CPU's answers whether the cells stay on the card between the stages or not, and
+/// however little working memory it has: large budgets keep them, smaller ones take the stages in more batches or
+/// copy the cells back, and the smallest leave stages to the CPU.
+#[test]
+fn card_fit_matches_cpu_fit_in_any_working_memory() {
+    let (Some(gpu), Some(m), Some(t)) = (card(), weights("classifier-v2.tirs"), table("table-b", 50)) else {
+        return eprintln!("fixtures or card missing, skipping");
+    };
+    let _one = exclusive();
+    let (pc, pg) = (scratch("memory-cpu"), scratch("memory-card"));
+    let mut opts = ClassifierOpts { n_estimators: 1, ..Default::default() };
+    fit_classifier(&m, &t.x, &t.y_classes, t.n, t.h, &pc, &opts).unwrap();
+    let cpu = proba(&m, &Bundle::open(&pc).unwrap(), &t, None, &Stats::default());
+    let mut check = |accel: Accel, what: &str| {
+        opts.fit.accel = accel;
+        fit_classifier(&m, &t.x, &t.y_classes, t.n, t.h, &pg, &opts).unwrap();
+        let bad = worst(&cpu, &proba(&m, &Bundle::open(&pg).unwrap(), &t, None, &Stats::default()));
+        println!("fitted on the card, {what}: worst probability difference {bad:.2e}");
+        assert!(bad < 1e-3, "{what}");
+    };
+    check(Accel(Some(Arc::new(NoRoom(gpu.clone())))), "cells copied back");
+    for shift in 0..9 {
+        let budget = priorworks::gpu::WORK_BUDGET >> shift;
+        gpu.release();
+        gpu.set_work_budget(budget);
+        check(Accel(Some(gpu.clone())), &format!("{} MB of working memory", budget >> 20));
+        assert_eq!(gpu.overdrawn(), 0);
+    }
+    gpu.set_work_budget(priorworks::gpu::WORK_BUDGET);
+    let _ = (std::fs::remove_file(pc), std::fs::remove_file(pg));
 }

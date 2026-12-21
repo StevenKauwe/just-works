@@ -39,7 +39,7 @@
 //! batches to it, and leaves to the CPU what does not fit even one at a time. `Gpu::release` gives back the idle
 //! working buffers and the cached fitting weights; `VramTier::evict` the fitted models.
 
-use crate::fit::Attend;
+use crate::fit::{Attend, Kept};
 use crate::model::Model;
 use crate::predict::{AttendCached, Cache, layer_rows};
 use crate::store::Bundle;
@@ -1416,6 +1416,126 @@ impl Gpu {
             .collect())
     }
 
+    /// The column stage for the `g` feature groups whose cells are in `ct` (`[rows][g][e]`, replaced by the
+    /// cells after the stage), recording their keys and values in `rec` (see `Attend::columns`). The new cells
+    /// are also copied back and returned if `back`. The caller holds the working memory (`columns_need`).
+    #[allow(clippy::too_many_arguments)]
+    async fn column_stage(&self, gw: &GpuWeights, ct: &wgpu::Buffer, rows: usize, g: usize, ind_q: &[Vec<f32>], rec: &mut [f32], back: bool) -> io::Result<Option<Vec<f32>>> {
+        let t = web_time::Instant::now();
+        let (e, inds, heads) = (gw.e, gw.inds, gw.col_heads);
+        let (n, toks) = (rows * g, g * inds);
+        let blocks = gw.ind.len();
+        let fetch = {
+            let (st, at) = (&self.stage, gw.col_att.as_ref().expect("a model loaded for fitting"));
+            let no = &st.dummy;
+            let skip = Skip(String::new());
+            // keys per coordinate once padded to whole blocks of 16
+            let per = rows.div_ceil(16) * 16;
+            let (w, wi) = (self.work(n, e, 2 * e, n), self.work(toks, e, 2 * e, toks));
+            let (kc, vr) = (self.storage(g * e * per), self.storage(n * e));
+            let wk = self.att_work(at, inds, rows, heads);
+            let ones = self.upload(&vec![1.0f32; e]);
+            // the cells as tokens (and, for the few-keys attention, `rows` queries per set of keys, g apart);
+            // the same cells as `rows` keys in each of g sets; the inducing points of all groups as tokens
+            let p = self.params([n, inds, rows, heads, e, 2 * e, 0, g, 1, 0, g, 1]);
+            let pt = self.params([rows, per, g, heads, e, 2 * e, 0, 1, 1, 0, 0, 0]);
+            let pi = self.params([toks, inds, 1, heads, e, 2 * e, 0, 1, 1, 0, 0, 0]);
+            // per block: the inducing points (every group starts from the same ones), their queries, and the keys
+            // and values they end up with
+            let hid: Vec<_> = gw.ind.iter().map(|ind| self.fill(&ind.repeat(g))).collect();
+            let qt: Vec<_> = ind_q.iter().map(|q| self.fill(&queries_by_four(q, e, None))).collect();
+            let kv2: Vec<_> = gw.ind.iter().map(|_| (self.storage(toks * e), self.storage(toks * e))).collect();
+            let mut enc = self.device.create_command_encoder(&Default::default());
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                let pass = &mut pass;
+                for (bi, (a1, a2)) in gw.col1.iter().zip(&gw.col).enumerate() {
+                    // every cell's key and value, then each group's laid out as one set of keys
+                    self.run(pass, &skip, "", &st.stats, &p.sel[0], a1, [ct, no, no], &w.st, n);
+                    self.run(pass, &skip, "", &st.norm1, &p.sel[0], a1, [ct, &w.st, no], &w.xn, n * e / 4);
+                    self.lin(pass, &skip, "", &p, 1, a1, &w.xn, no, &w.q0, n, e);
+                    self.lin(pass, &skip, "", &p, 2, a1, &w.xn, no, &w.att, n, e);
+                    self.run(pass, &skip, "", &st.turnk, &pt.sel[0], a1, [&w.q0, no, no], &kc, g * e * per);
+                    self.run(pass, &skip, "", &st.turnv, &pt.sel[0], a1, [&w.att, no, no], &vr, n * e);
+                    // the inducing points attend to their group's cells
+                    for gi in 0..g {
+                        self.attention(
+                            pass,
+                            at,
+                            &wk,
+                            0..wk.np.div_ceil(wk.qb),
+                            inds,
+                            rows,
+                            e,
+                            heads,
+                            0,
+                            &qt[bi],
+                            At(&kc, gi * e * per * 4),
+                            At(&vr, gi * rows * e * 4),
+                            &ones,
+                            At(&wi.att, gi * inds * e * 4),
+                            "",
+                        );
+                    }
+                    self.tail(pass, &skip, "", &pi, a1, &hid[bi], &wi, toks, e, 2 * e);
+                    // their keys and values for the second attention: this is what prediction reuses
+                    let (k2, v2) = &kv2[bi];
+                    self.run(pass, &skip, "", &st.stats, &pi.sel[0], a2, [&hid[bi], no, no], &wi.st, toks);
+                    self.run(pass, &skip, "", &st.norm1, &pi.sel[0], a2, [&hid[bi], &wi.st, no], &wi.xn, toks * e / 4);
+                    self.lin(pass, &skip, "", &pi, 1, a2, &wi.xn, no, k2, toks, e);
+                    self.lin(pass, &skip, "", &pi, 2, a2, &wi.xn, no, v2, toks, e);
+                    // and every cell attends to its group's inducing points, as in prediction
+                    self.column_block(pass, &skip, &gw, a2, k2, v2, rows, g, ct, &w, &p);
+                }
+            }
+            let mut what: Vec<(&wgpu::Buffer, usize)> = if back { vec![(ct, n * e)] } else { Vec::new() };
+            for (k2, v2) in &kv2 {
+                what.push((k2, toks * e));
+                what.push((v2, toks * e));
+            }
+            self.fetch(enc, &what)
+        };
+        self.settled();
+        let recorded = t.elapsed().as_secs_f64() * 1e3;
+        let mut got = self.fetched(fetch).await?.into_iter();
+        trace(|| format!("gpu: column stage for {g} groups: recorded {recorded:.0} ms, answer back {:.0} ms", t.elapsed().as_secs_f64() * 1e3));
+        let after = if back { got.next() } else { None };
+        let got: Vec<_> = got.collect();
+        // the record keeps keys and values coordinate by coordinate, the keys without the 1 / sqrt(head width)
+        let per_block = 2 * e * inds;
+        for (bi, kv) in got.chunks_exact(2).enumerate() {
+            for gi in 0..g {
+                let (rk, rv) = rec[(gi * blocks + bi) * per_block..][..per_block].split_at_mut(e * inds);
+                for i in 0..inds {
+                    for j in 0..e {
+                        rk[j * inds + i] = kv[0][(gi * inds + i) * e + j] / gw.col_inv;
+                        rv[j * inds + i] = kv[1][(gi * inds + i) * e + j];
+                    }
+                }
+            }
+        }
+        Ok(after)
+    }
+
+    /// The row stage for the `n` rows whose cells are in `ct` (`[n][features][e]`) once `enc`'s commands have run,
+    /// their representations copied back into `reps`. The caller holds the working memory (`rows_need`).
+    async fn row_pass(&self, gw: &GpuWeights, mut enc: wgpu::CommandEncoder, ct: &wgpu::Buffer, n: usize, features: usize, reps: &mut [f32]) -> io::Result<()> {
+        let t = web_time::Instant::now();
+        let fetch = {
+            let hb = self.storage(n * gw.d);
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                self.row_stage(&mut pass, &Skip(String::new()), gw, n, features, ct, &hb);
+            }
+            self.fetch(enc, &[(&hb, n * gw.d)])
+        };
+        self.settled();
+        let recorded = t.elapsed().as_secs_f64() * 1e3;
+        reps.copy_from_slice(&self.fetched(fetch).await?[0]);
+        trace(|| format!("gpu: row stage for {n} rows: recorded {recorded:.0} ms, answer back {:.0} ms", t.elapsed().as_secs_f64() * 1e3));
+        Ok(())
+    }
+
     /// Working memory the column stage of fitting borrows for `g` feature groups of `rows` rows.
     fn columns_need(&self, m: &Model, rows: usize, g: usize) -> usize {
         let (e, inds, nb) = (m.e, m.inds, m.col.len());
@@ -1534,105 +1654,28 @@ impl Attend for Gpu {
     fn columns<'a>(&'a self, m: &'a Model, cells: &'a mut [f32], rows: usize, g: usize, ind_q: &'a [Vec<f32>], rec: &'a mut [f32]) -> Later<'a, io::Result<()>> {
         Box::pin(async move {
             let gw = self.fit_weights(m);
-            let t = web_time::Instant::now();
-            let (e, inds, heads) = (gw.e, gw.inds, gw.col_heads);
-            let (n, toks) = (rows * g, g * inds);
-            let blocks = gw.ind.len();
-            let hold = self.reserve(self.columns_need(m, rows, g))?;
+            let _hold = self.reserve(self.columns_need(m, rows, g))?;
             self.stages.fetch_add(1, Relaxed);
             self.new_call();
-            let fetch = {
-                let (st, at) = (&self.stage, gw.col_att.as_ref().expect("a model loaded for fitting"));
-                let no = &st.dummy;
-                let skip = Skip(String::new());
-                // keys per coordinate once padded to whole blocks of 16
-                let per = rows.div_ceil(16) * 16;
-                let ct = self.fill(cells);
-                let (w, wi) = (self.work(n, e, 2 * e, n), self.work(toks, e, 2 * e, toks));
-                let (kc, vr) = (self.storage(g * e * per), self.storage(n * e));
-                let wk = self.att_work(at, inds, rows, heads);
-                let ones = self.upload(&vec![1.0f32; e]);
-                // the cells as tokens (and, for the few-keys attention, `rows` queries per set of keys, g apart);
-                // the same cells as `rows` keys in each of g sets; the inducing points of all groups as tokens
-                let p = self.params([n, inds, rows, heads, e, 2 * e, 0, g, 1, 0, g, 1]);
-                let pt = self.params([rows, per, g, heads, e, 2 * e, 0, 1, 1, 0, 0, 0]);
-                let pi = self.params([toks, inds, 1, heads, e, 2 * e, 0, 1, 1, 0, 0, 0]);
-                // per block: the inducing points (every group starts from the same ones), their queries, and the keys
-                // and values they end up with
-                let hid: Vec<_> = gw.ind.iter().map(|ind| self.fill(&ind.repeat(g))).collect();
-                let qt: Vec<_> = ind_q.iter().map(|q| self.fill(&queries_by_four(q, e, None))).collect();
-                let kv2: Vec<_> = gw.ind.iter().map(|_| (self.storage(toks * e), self.storage(toks * e))).collect();
-                let mut enc = self.device.create_command_encoder(&Default::default());
-                {
-                    let mut pass = enc.begin_compute_pass(&Default::default());
-                    let pass = &mut pass;
-                    for (bi, (a1, a2)) in gw.col1.iter().zip(&gw.col).enumerate() {
-                        // every cell's key and value, then each group's laid out as one set of keys
-                        self.run(pass, &skip, "", &st.stats, &p.sel[0], a1, [&ct, no, no], &w.st, n);
-                        self.run(pass, &skip, "", &st.norm1, &p.sel[0], a1, [&ct, &w.st, no], &w.xn, n * e / 4);
-                        self.lin(pass, &skip, "", &p, 1, a1, &w.xn, no, &w.q0, n, e);
-                        self.lin(pass, &skip, "", &p, 2, a1, &w.xn, no, &w.att, n, e);
-                        self.run(pass, &skip, "", &st.turnk, &pt.sel[0], a1, [&w.q0, no, no], &kc, g * e * per);
-                        self.run(pass, &skip, "", &st.turnv, &pt.sel[0], a1, [&w.att, no, no], &vr, n * e);
-                        // the inducing points attend to their group's cells
-                        for gi in 0..g {
-                            self.attention(
-                                pass,
-                                at,
-                                &wk,
-                                0..wk.np.div_ceil(wk.qb),
-                                inds,
-                                rows,
-                                e,
-                                heads,
-                                0,
-                                &qt[bi],
-                                At(&kc, gi * e * per * 4),
-                                At(&vr, gi * rows * e * 4),
-                                &ones,
-                                At(&wi.att, gi * inds * e * 4),
-                                "",
-                            );
-                        }
-                        self.tail(pass, &skip, "", &pi, a1, &hid[bi], &wi, toks, e, 2 * e);
-                        // their keys and values for the second attention: this is what prediction reuses
-                        let (k2, v2) = &kv2[bi];
-                        self.run(pass, &skip, "", &st.stats, &pi.sel[0], a2, [&hid[bi], no, no], &wi.st, toks);
-                        self.run(pass, &skip, "", &st.norm1, &pi.sel[0], a2, [&hid[bi], &wi.st, no], &wi.xn, toks * e / 4);
-                        self.lin(pass, &skip, "", &pi, 1, a2, &wi.xn, no, k2, toks, e);
-                        self.lin(pass, &skip, "", &pi, 2, a2, &wi.xn, no, v2, toks, e);
-                        // and every cell attends to its group's inducing points, as in prediction
-                        self.column_block(pass, &skip, &gw, a2, k2, v2, rows, g, &ct, &w, &p);
-                    }
-                }
-                let mut what: Vec<(&wgpu::Buffer, usize)> = vec![(&ct, n * e)];
-                for (k2, v2) in &kv2 {
-                    what.push((k2, toks * e));
-                    what.push((v2, toks * e));
-                }
-                self.fetch(enc, &what)
-            };
-            self.settled();
-            let recorded = t.elapsed().as_secs_f64() * 1e3;
-            let got = self.fetched(fetch).await?;
-            drop(hold);
-            trace(|| format!("gpu: column stage for {g} groups: recorded {recorded:.0} ms, answer back {:.0} ms", t.elapsed().as_secs_f64() * 1e3));
-            cells.copy_from_slice(&got[0]);
-            // the record keeps keys and values coordinate by coordinate, the keys without the 1 / sqrt(head width)
-            let per_block = 2 * e * inds;
-            for (bi, kv) in got[1..].chunks_exact(2).enumerate() {
-                for gi in 0..g {
-                    let (rk, rv) = rec[(gi * blocks + bi) * per_block..][..per_block].split_at_mut(e * inds);
-                    for i in 0..inds {
-                        for j in 0..e {
-                            rk[j * inds + i] = kv[0][(gi * inds + i) * e + j] / gw.col_inv;
-                            rv[j * inds + i] = kv[1][(gi * inds + i) * e + j];
-                        }
-                    }
-                }
+            let ct = self.fill(cells);
+            if let Some(after) = self.column_stage(&gw, &ct, rows, g, ind_q, rec, true).await? {
+                cells.copy_from_slice(&after);
             }
             Ok(())
         })
+    }
+
+    fn keep<'a>(&'a self, m: &'a Model, rows: usize, features: usize) -> Option<Box<dyn Kept + 'a>> {
+        let (col_batch, row_batch) = (self.column_batch(m, rows), self.row_batch(m, features));
+        if col_batch == 0 || row_batch == 0 {
+            return None;
+        }
+        // every cell of the table, and on top of it what the larger of the two stages borrows for a batch
+        let held: usize = (0..features).step_by(col_batch).map(|g0| self.bk(rows * col_batch.min(features - g0) * m.e)).sum();
+        let need = held + self.columns_need(m, rows, col_batch.min(features)).max(self.rows_need(m, row_batch.min(rows), features));
+        // all of it now or none: waiting for more while holding some could leave two fits waiting for each other
+        let hold = self.try_reserve(need).ok().flatten()?;
+        Some(Box::new(KeptCells { gpu: self, gw: self.fit_weights(m), rows, features, col_batch, row_batch, cells: Vec::new(), _hold: hold }))
     }
 
     fn row_batch(&self, m: &Model, features: usize) -> usize {
@@ -1647,25 +1690,11 @@ impl Attend for Gpu {
         Box::pin(async move {
             let gw = self.fit_weights(m);
             let features = cells.len() / (n * gw.e);
-            let t = web_time::Instant::now();
-            let hold = self.reserve(self.rows_need(m, n, features))?;
+            let _hold = self.reserve(self.rows_need(m, n, features))?;
             self.stages.fetch_add(1, Relaxed);
             self.new_call();
-            let fetch = {
-                let (ct, hb) = (self.fill(cells), self.storage(n * gw.d));
-                let mut enc = self.device.create_command_encoder(&Default::default());
-                {
-                    let mut pass = enc.begin_compute_pass(&Default::default());
-                    self.row_stage(&mut pass, &Skip(String::new()), &gw, n, features, &ct, &hb);
-                }
-                self.fetch(enc, &[(&hb, n * gw.d)])
-            };
-            self.settled();
-            let recorded = t.elapsed().as_secs_f64() * 1e3;
-            reps.copy_from_slice(&self.fetched(fetch).await?[0]);
-            drop(hold);
-            trace(|| format!("gpu: row stage for {n} rows: recorded {recorded:.0} ms, answer back {:.0} ms", t.elapsed().as_secs_f64() * 1e3));
-            Ok(())
+            let ct = self.fill(cells);
+            self.row_pass(&gw, self.device.create_command_encoder(&Default::default()), &ct, n, features, reps).await
         })
     }
 
@@ -1733,6 +1762,69 @@ impl Attend for Gpu {
             }
             Ok(true)
         })
+    }
+}
+
+/// The column and row stages of one table with the cells staying in graphics memory between them (`Gpu::keep`).
+struct KeptCells<'a> {
+    gpu: &'a Gpu,
+    gw: Arc<GpuWeights>,
+    rows: usize,
+    features: usize,
+    col_batch: usize,
+    row_batch: usize,
+    /// The cells after the column stage, one buffer per batch of feature groups: how many groups, and
+    /// `[rows][groups][e]`.
+    cells: Vec<(usize, Loan<'a>)>,
+    /// The working memory for the cells and for one batch of either stage.
+    _hold: Reserved<'a>,
+}
+
+impl Kept for KeptCells<'_> {
+    fn batches(&self) -> (usize, usize) {
+        (self.col_batch, self.row_batch)
+    }
+
+    fn columns<'a>(&'a mut self, cells: &'a [f32], groups: usize, ind_q: &'a [Vec<f32>], rec: &'a mut [f32]) -> Later<'a, io::Result<()>> {
+        Box::pin(async move {
+            let gpu = self.gpu;
+            gpu.stages.fetch_add(1, Relaxed);
+            gpu.new_call();
+            let ct = gpu.fill(cells);
+            gpu.column_stage(&self.gw, &ct, self.rows, groups, ind_q, rec, false).await?;
+            self.cells.push((groups, ct));
+            Ok(())
+        })
+    }
+
+    fn rows<'a>(&'a mut self, first: usize, reps: &'a mut [f32]) -> Later<'a, io::Result<()>> {
+        Box::pin(async move {
+            let (gpu, e, features) = (self.gpu, self.gw.e, self.features);
+            let n = reps.len() / self.gw.d;
+            gpu.stages.fetch_add(1, Relaxed);
+            gpu.new_call();
+            // gather these rows' cells, group batch by group batch, into one buffer row by row
+            let ct = gpu.storage(n * features * e);
+            let mut enc = gpu.device.create_command_encoder(&Default::default());
+            let mut g0 = 0;
+            for (groups, from) in &self.cells {
+                let len = (groups * e * 4) as u64;
+                for r in 0..n {
+                    enc.copy_buffer_to_buffer(from, (first + r) as u64 * len, &ct, (((r * features + g0) * e) * 4) as u64, len);
+                }
+                g0 += groups;
+            }
+            assert_eq!(g0, features, "the row stage comes after every feature group's column stage");
+            gpu.row_pass(&self.gw, enc, &ct, n, features, reps).await
+        })
+    }
+}
+
+impl Drop for KeptCells<'_> {
+    fn drop(&mut self) {
+        // back to the pool; everything that reads them has been handed to the card
+        self.cells.clear();
+        self.gpu.settled();
     }
 }
 
