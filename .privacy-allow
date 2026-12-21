@@ -8,3 +8,8 @@ https://claude\.ai/code/session_\w+
 # hayro, the public PDF crate PDFWorks is built on: its repository and its Rust paths.
 https://github\.com/LaurenzV/hayro
 hayro::\S+
+# ocrs and rten, the public OCR engine and network runtime OCRWorks is built on: their repositories and model files.
+https://github\.com/robertknight/(ocrs|rten|ocrs-models)
+https://huggingface\.co/robertknight/ocrs\S*
+ocrs
+rten

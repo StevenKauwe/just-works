@@ -1,0 +1,50 @@
+# ocrworks: the text in photos and scans, natively and in the browser. Recipes run in tools/ocrworks.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+crates := "-p ocrworks -p ocrworks-cli -p ocrworks-wasm"
+target := env("CARGO_TARGET_DIR", "../../target")
+
+default:
+    @just --list ocrworks
+
+# What CI runs: formatting, lints (native and wasm), the tests (optimised: the networks are far too slow without),
+# the docs, and the WebAssembly build under Node against the native command line. Builds the page first.
+check: web
+    cargo fmt {{crates}} --check
+    cargo clippy {{crates}} --all-targets --locked -- -D warnings
+    cargo clippy -p ocrworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+    cargo test -p ocrworks -p ocrworks-cli --release --locked
+    RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
+    node scripts/test-wasm.mjs
+
+# The command line, e.g. `just ocrworks cli read notice.jpg`.
+cli *args:
+    cargo run -q --release --locked -p ocrworks-cli -- {{args}}
+
+# The engine for the browser (pkg/web) and for Node (pkg/node): one build, no threads, with 128-bit SIMD (every
+# browser since 2023). It has a target folder of its own, so its flags don't rebuild the other tools' crates.
+wasm:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    RUSTFLAGS="-C target-feature=+simd128" cargo build --locked --release -p ocrworks-wasm --target wasm32-unknown-unknown --target-dir "{{target}}/wasm-simd"
+    built="{{target}}/wasm-simd/wasm32-unknown-unknown/release/ocrworks_wasm.wasm"
+    rm -rf pkg/web pkg/node
+    wasm-bindgen --target web --remove-name-section --out-dir pkg/web "$built"
+    wasm-bindgen --target nodejs --out-dir pkg/node "$built"
+    echo "ocrworks_wasm_bg.wasm: $(wc -c < pkg/web/ocrworks_wasm_bg.wasm | tr -d ' ') bytes, $(gzip -9c pkg/web/ocrworks_wasm_bg.wasm | wc -c | tr -d ' ') gzipped"
+
+# The page in dist/: site/ with the engine and the networks' pinned weights beside it. Serve dist/ from any static
+# host.
+web: wasm
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build -p ocrworks-cli --release --locked
+    rm -rf dist
+    mkdir -p dist/pkg dist/weights
+    cp site/index.html site/app.js site/worker.js dist/
+    cp pkg/web/ocrworks_wasm.js pkg/web/ocrworks_wasm_bg.wasm dist/pkg/
+    { read -r detection; read -r recognition; } < <("{{target}}/release/ocrworks" weights)
+    cp "$detection" dist/weights/text-detection.onnx
+    cp "$recognition" dist/weights/text-recognition.onnx
+    cp LICENSE-weights dist/weights/
+    du -ah dist

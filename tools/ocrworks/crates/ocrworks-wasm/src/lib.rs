@@ -1,0 +1,81 @@
+//! ocrworks for JavaScript: `new Engine(detection, recognition)` with the networks' bytes, then `read(bytes)` or
+//! `readRgba(width, height, rgba)` for each image.
+use ocrworks::Choice;
+use serde::Serialize;
+use std::str::FromStr;
+use wasm_bindgen::prelude::*;
+
+/// The two pinned network files to fetch: `{detection, recognition}`, each `{file, url, bytes, sha256}`.
+#[wasm_bindgen]
+pub fn weights() -> Result<JsValue, JsError> {
+    #[derive(Serialize)]
+    struct Both {
+        detection: ocrworks::Weights,
+        recognition: ocrworks::Weights,
+    }
+    to_js(&Both {
+        detection: ocrworks::DETECTION,
+        recognition: ocrworks::RECOGNITION,
+    })
+}
+
+/// The two networks, loaded once (see ocrworks::Engine). Throws an Error when the bytes are not the pinned weights.
+#[wasm_bindgen]
+pub struct Engine(ocrworks::Engine);
+
+#[wasm_bindgen]
+impl Engine {
+    #[wasm_bindgen(constructor)]
+    pub fn new(detection: Vec<u8>, recognition: Vec<u8>) -> Result<Engine, JsError> {
+        Ok(Engine(ocrworks::Engine::new(detection, recognition)?))
+    }
+
+    /// Read a PNG, JPEG or WebP file's bytes: `{width, height, text, lines: [{text, bbox, words: [{text, bbox}]}],
+    /// device}`, each bbox `{x, y, width, height}` in the upright image's pixels. `device` is "auto" (the default),
+    /// "cpu" or "gpu".
+    pub fn read(&self, bytes: &[u8], device: Option<String>) -> Result<JsValue, JsError> {
+        self.page(|| ocrworks::Image::decode(bytes), device)
+    }
+
+    /// Read RGBA pixels, as a canvas's `getImageData(...).data` holds them; returns what `read` does.
+    #[wasm_bindgen(js_name = readRgba)]
+    pub fn read_rgba(
+        &self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+        device: Option<String>,
+    ) -> Result<JsValue, JsError> {
+        self.page(|| ocrworks::Image::from_rgba(width, height, rgba), device)
+    }
+}
+
+impl Engine {
+    fn page(
+        &self,
+        image: impl FnOnce() -> Result<ocrworks::Image, ocrworks::Error>,
+        device: Option<String>,
+    ) -> Result<JsValue, JsError> {
+        #[derive(Serialize)]
+        struct Read {
+            #[serde(flatten)]
+            page: ocrworks::Page,
+            text: String,
+            device: ocrworks::Ran,
+        }
+        let choice =
+            Choice::from_str(device.as_deref().unwrap_or("auto")).map_err(|e| JsError::new(&e))?;
+        let device = ocrworks::device(choice).map_err(|e| JsError::new(&e))?;
+        let page = self.0.read(&image()?)?;
+        to_js(&Read {
+            text: page.text(),
+            page,
+            device,
+        })
+    }
+}
+
+/// Plain objects, as JSON.parse would give.
+fn to_js(value: &impl Serialize) -> Result<JsValue, JsError> {
+    Ok(value.serialize(&serde_wasm_bindgen::Serializer::json_compatible())?)
+}

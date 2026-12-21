@@ -1,0 +1,3 @@
+summary = "Text read from photos and scans (OCR), with word and line boxes, natively or in WebAssembly."
+needs = []
+web = "dist"
