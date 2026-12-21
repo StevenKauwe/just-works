@@ -1,6 +1,6 @@
 // Everything about the page in site/ that can be checked without a browser, under Node, after
-// `just priorworks web` (the engine in dist/pkg, the weights in models/):
-//   node scripts/test-site.mjs
+// `just priorworks web` (the engine and weights) and `cargo build --release --locked -p priorworks-cli`:
+//   node scripts/test-site.mjs   (`just priorworks check` builds both and runs this)
 // It runs the page's own code (dist/app.js, dist/worker.js: copies of site/) against the real engine and weights.
 // NOT covered here (needs a real browser): the page itself, browser storage, drag and drop, the clipboard,
 // graphics-card detection, and whether a given host lets the page start workers.
@@ -45,6 +45,25 @@ function bundle(file) {
   return out;
 }
 const blobOf = (file) => new Blob([fs.readFileSync(file)]);
+const bin = path.join(target, "release/priorworks");
+if (!fs.existsSync(bin)) throw new Error(`Build the release PriorWorks CLI before checking browser/CLI parity: ${bin}`);
+
+function predictViaCli(kind, train, fresh, targetName, members) {
+  const dir = fs.mkdtempSync(path.join(scratch, "site-test-"));
+  try {
+    const [trainFile, predictFile, model] = ["train.csv", "new.csv", "model.tirs"].map(name => path.join(dir, name));
+    const weights = fx(`${kind}-v2-half.tirs`);
+    const env = { ...process.env, JUST_WORKS_HOME: path.join(dir, "store") };
+    const cpu = ["--device", "cpu", "--threads", "2"];
+    fs.writeFileSync(trainFile, train);
+    fs.writeFileSync(predictFile, fresh);
+    execFileSync(bin, [...cpu, "fit", weights, trainFile, "--target", targetName, "--out", model, "--no-store", "--kv", "i16", "--estimators", String(members)], { env, stdio: "pipe" });
+    return execFileSync(bin, [...cpu, "predict", model, predictFile, "--weights", weights], { env, encoding: "utf8" });
+  } finally {
+    fs.rmSync(dir, { recursive: true });
+  }
+}
+
 /** A table as CSV text: f0..fN and the target `y`; NaN becomes an empty cell. */
 function csvOf(x, y, rows, features) {
   const lines = [[...Array.from({ length: features }, (_, j) => `f${j}`), ...(y ? ["y"] : [])].join(",")];
@@ -209,20 +228,12 @@ for (const sep of ["\n", "\t", "\r"]) {
     const lines = app.sampleCsv().trim().split("\n"), fresh7 = Array.from({ length: 7 }, () => app.seedling(Math.random));
     check(lines.length === 151 && lines[0] === app.SEEDLING_COLUMNS.join(",") && fresh7.every((r) => r.length === 5 && /^(thrived|survived|died)$/.test(r[4])), "the example table and fresh example rows come from the same generator");
   }
-  const bin = path.join(target, "release/priorworks");
-  if (fs.existsSync(bin)) {
-    const dir = fs.mkdtempSync(path.join(scratch, "site-test-"));
-    fs.writeFileSync(path.join(dir, "train.csv"), train);
-    fs.writeFileSync(path.join(dir, "new.csv"), fresh);
-    execFileSync(bin, ["fit", fx("classifier-v2-half.tirs"), path.join(dir, "train.csv"), "--target", "kind", "--out", path.join(dir, "m.tirs"), "--no-store", "--kv", "i16", "--estimators", "4"], { stdio: "pipe" });
-    const cli = execFileSync(bin, ["predict", path.join(dir, "m.tirs"), path.join(dir, "new.csv"), "--weights", fx("classifier-v2-half.tirs")], { stdio: ["ignore", "pipe", "pipe"] }).toString();
-    const rowsOf = (t) => t.trim().split("\n").map((l) => l.split(","));
-    const [a, b] = [rowsOf(pageCsv), rowsOf(cli)];
-    let diff = 0, labels = a.length === b.length && a[0].join() === b[0].join();
-    for (let i = 1; labels && i < a.length; i++) { labels = a[i][0] === b[i][0]; for (let j = 1; j < a[i].length; j++) diff = Math.max(diff, Math.abs(a[i][j] - b[i][j])); }
-    check(labels && diff < 1e-4, `CSV with text columns, quoted commas, empty and NA cells, an unseen category, reordered columns: page and command line give the same 25 labels; probabilities differ by at most ${diff.toExponential(1)}`);
-    fs.rmSync(dir, { recursive: true });
-  } else console.log(`skip command-line comparison (no ${bin})`);
+  const cli = predictViaCli("classifier", train, fresh, "kind", entry.members);
+  const rowsOf = (t) => t.trim().split("\n").map((l) => l.split(","));
+  const [a, b] = [rowsOf(pageCsv), rowsOf(cli)];
+  let diff = 0, labels = a.length === b.length && a[0].join() === b[0].join();
+  for (let i = 1; labels && i < a.length; i++) { labels = a[i][0] === b[i][0]; for (let j = 1; j < a[i].length; j++) diff = Math.max(diff, Math.abs(a[i][j] - b[i][j])); }
+  check(labels && diff < 1e-4, `CSV with text columns, quoted commas, empty and NA cells, an unseen category, reordered columns: page and command line give the same 25 labels; probabilities differ by at most ${diff.toExponential(1)}`);
 }
 
 // 3b. member-by-member through CSV, against the reference's probabilities (half weights, compact storage: what the page uses)
@@ -248,17 +259,26 @@ for (const name of ["table-b", "table-a"]) {
 {
   const d = bundle(fx("reg-a.tirs"));
   const rows = d.y_train.length, features = d.x_train.length / rows, n = d.x_test.length / features;
+  const train = csvOf(d.x_train, d.y_train, rows, features), fresh = csvOf(d.x_test, null, n, features);
   await ask("load", { kind: "regressor", blob: weightBlobs.regressor });
-  const table = await ask("table", { text: csvOf(d.x_train, d.y_train, rows, features), target: "y", regression: true, estimators: 4 });
+  const table = await ask("table", { text: train, target: "y", regression: true, estimators: 4 });
   const store = app.memoryStore();
   const direct = { call: (_rec, op, args) => ask(op, args), ready: async () => [{}] };
   const { entry } = await app.fitModel(direct, store, { kind: "regressor", weightsBlob: weightBlobs.regressor, table, name: "reg-a", target: "y" });
-  const { x } = await ask("features", { schema: entry.schema, text: csvOf(d.x_test, null, n, features) });
+  const { x } = await ask("features", { schema: entry.schema, text: fresh });
   const res = await app.predictModel(direct, store, { model: entry, weightsBlob: weightBlobs.regressor, x, rows: n });
   const mean = Float64Array.from({ length: n }, (_, i) => res.values[4 * i]), median = Float64Array.from({ length: n }, (_, i) => res.values[4 * i + 1]);
   const ym = d.y_train.reduce((a, b) => a + b, 0) / rows, spread = Math.sqrt(d.y_train.reduce((a, b) => a + (b - ym) ** 2, 0) / rows);
   check(worst(mean, d.mean) < 0.01 * spread && worst(median, d.median) < 0.01 * spread, `reg-a through the page's path (4 members, half weights, compact storage): mean off by at most ${worst(mean, d.mean).toExponential(2)}, median ${worst(median, d.median).toExponential(2)} (targets spread ${spread.toFixed(1)})`);
-  check(app.resultsCsv(entry, res, n).split("\n")[0] === "prediction,median,q05,q95", "regression results as CSV carry the command line's columns");
+  const [pageHeader, ...pageRows] = app.parseCsv(app.resultsCsv(entry, res, n));
+  const [cliHeader, ...cliRows] = app.parseCsv(predictViaCli("regressor", train, fresh, "y", entry.members));
+  const header = "prediction,median,q05,q95";
+  const finiteRows = rows => rows.length === n && rows.every(r => r.length === 4 && r.every(v => v.trim() && Number.isFinite(Number(v))));
+  const pageShape = entry.members === 4 && pageHeader.join() === header && finiteRows(pageRows);
+  const cliShape = cliHeader.join() === header && finiteRows(cliRows);
+  check(pageShape, "four-member regression exports exactly four finite CSV values per row");
+  const diff = pageShape && cliShape ? worst(pageRows.flat().map(Number), cliRows.flat().map(Number)) : Infinity;
+  check(diff < 1e-4, `page and native CLI agree on all ${n} regression rows (mean, median, q05, q95), max difference ${diff.toExponential(1)}`);
   const est = app.memberBytes({ rows, features: table.features });
   check(Math.abs(est * entry.members / entry.bytes - 1) < 0.02, `reg-a: stored size estimated ${app.formatBytes(est * entry.members)}, actual ${app.formatBytes(entry.bytes)}`);
 }

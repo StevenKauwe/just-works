@@ -63,11 +63,41 @@ function regress(weights, label, file, members, tol, kv) {
   const d = bundle(file);
   const rows = d.y_train.length, features = d.x_train.length / rows, n = d.x_test.length / features;
   const out = weights.predictRegression(weights.fitRegressor(d.x_train, d.y_train, rows, features, members, kv), d.x_test, n);
-  let worst = 0;
-  for (let i = 0; i < n; i++) worst = Math.max(worst, Math.abs(out[4 * i] - d.mean[i]));
-  console.log(`${label}: worst difference in the predicted mean ${worst.toExponential(2)} (allowed ${tol})`);
-  if (!(worst < tol)) fail("MISMATCH");
+  if (out.length !== 4 * n) fail(`${label}: expected four regression fields per row`);
+  const [loRef, upperFloor, upperCeiling] = [0.05, 0.9, 0.9995].map(a => d.alphas.indexOf(a));
+  if ([loRef, upperFloor, upperCeiling].includes(-1)) fail(`${label}: missing reference quantiles`);
+  const errors = [0, 0, 0];
+  for (let row = 0; row < n; row++) {
+    const fields = out.subarray(4 * row, 4 * row + 4);
+    const [, median, low, high] = fields;
+    const qs = d.quantiles.subarray(row * d.alphas.length, (row + 1) * d.alphas.length);
+    const ref = [d.mean[row], d.median[row], qs[loRef]];
+    for (let j = 0; j < ref.length; j++) errors[j] = Math.max(errors[j], Math.abs(fields[j] - ref[j]));
+    // Fixtures have p90 and p99.95, not p95. The site harness checks the exported p95 against the CLI.
+    if (!fields.every(Number.isFinite) || !(low <= median && median <= high && qs[upperFloor] - tol <= high && high <= qs[upperCeiling] + tol)) {
+      fail(`${label}: regression interval at row ${row + 1} is non-finite, out of order, or outside the reference bracket`);
+    }
+  }
+  console.log(`${label}: worst reference difference in mean, median, q05: ${errors.map(e => e.toExponential(2)).join(", ")} (allowed ${tol})`);
+  if (!errors.every(e => e < tol)) fail(`${label}: MISMATCH against the regression reference`);
+  if (members > 1) {
+    const sums = new Float64Array(out.length);
+    for (let m = 0; m < members; m++) {
+      const fit = weights.fitRegressorMember(d.x_train, d.y_train, rows, features, members, m, kv, "");
+      const part = weights.predictRegression(fit, d.x_test, n);
+      if (part.length !== out.length) fail(`${label}: member ${m} has the wrong regression shape`);
+      for (let i = 0; i < sums.length; i++) sums[i] += part[i];
+    }
+    const apart = worstOf(sums.map(v => v * (1 / members)), out);
+    console.log(`${label}: ${members} split members vs whole ensemble on all four fields: ${apart} (must be 0)`);
+    if (apart !== 0) fail(`${label}: MISMATCH between split and whole regression ensembles`);
+  }
 }
+
+// Always keep a fast, non-degenerate split-ensemble witness, even when full fixtures are also present.
+const tinyReg = new Weights(fs.readFileSync(path.join(small, "tiny-reg.ckpt")));
+if (!tinyReg.isRegression) fail("the tiny regression checkpoint was not recognised as one");
+regress(tinyReg, "tiny-reg-a (4 members)", path.join(small, "tiny-reg-a.tirs"), 4, 1e-4, "f32");
 
 if (full) {
   let t = Date.now();
@@ -96,8 +126,6 @@ if (full) {
   const tiny = new Weights(fs.readFileSync(path.join(small, "tiny-clf.ckpt")));
   classify(tiny, "tiny-table", path.join(small, "tiny-table.tirs"), 8, 1e-5);
   classify(tiny, "tiny-many (14 classes)", path.join(small, "tiny-many.tirs"), 2, 1e-5);
-  const tinyReg = new Weights(fs.readFileSync(path.join(small, "tiny-reg.ckpt")));
-  if (!tinyReg.isRegression) fail("the tiny regression checkpoint was not recognised as one");
   regress(tinyReg, "tiny-reg-b", path.join(small, "tiny-reg-b.tirs"), 1, 1e-4, "f32");
   // the real model at 16 bits against the reference's full-precision answers (see tests/reference.rs for why 5e-3)
   classify(new Weights(halfWeights("classifier")), "table-b, 16-bit weights", path.join(small, "table-b.tirs"), 3, 5e-3);
