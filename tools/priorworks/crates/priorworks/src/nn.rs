@@ -151,10 +151,14 @@ pub fn query<S: Simd>(simd: S, w: QueryW, scale: &[f32], x: &[f32], t: &mut [f32
     }
 }
 
-/// `x += l2(gelu(l1(norm2 x)))`.
+/// `x += l2(gelu(l1(norm2 x)))`, for one token or for several laid end to end; `t` is as long as `x`, and `h` takes
+/// `ff` numbers for each token.
 #[inline(always)]
 pub fn feed_forward<S: Simd>(simd: S, a: Ff1W, b: Ff2W, x: &mut [f32], t: &mut [f32], h: &mut [f32]) {
-    layer_norm(simd, x, a.n2w, a.n2b, t);
+    let d = a.n2w.len();
+    for (x, t) in x.chunks_exact(d).zip(t.chunks_exact_mut(d)) {
+        layer_norm(simd, x, a.n2w, a.n2b, t);
+    }
     linear(simd, a.l1w, a.l1b, t, h);
     gelu(h);
     linear(simd, b.l2w, b.l2b, h, t);
@@ -322,7 +326,7 @@ impl Rope {
 
 pub struct RowWs {
     tn: Vec<f32>,
-    qkv: Vec<f32>,
+    kv: Vec<f32>,
     q: Vec<f32>,
     kt: Vec<f32>,
     vt: Vec<f32>,
@@ -337,22 +341,23 @@ impl RowWs {
     pub fn new(m: &Model, tokens: usize) -> RowWs {
         let d = m.e;
         RowWs {
-            tn: vec![0.0; d],
-            qkv: vec![0.0; 3 * d],
+            tn: vec![0.0; tokens * d],
+            kv: vec![0.0; tokens * 2 * d],
             q: vec![0.0; tokens * d],
             kt: vec![0.0; tokens * d],
             vt: vec![0.0; tokens * d],
             new: vec![0.0; tokens * d],
             sc: vec![0.0; tokens],
-            att: vec![0.0; d],
+            att: vec![0.0; tokens * d],
             tmp: vec![0.0; d / m.row_heads],
-            h: vec![0.0; m.row[0].ff],
+            h: vec![0.0; tokens * m.row[0].ff],
         }
     }
 }
 
 /// The row stage for one row: `tok` holds the class tokens followed by the row's column embeddings (`[tokens][e]`);
 /// `out` receives the class tokens after the last block, normalised and laid end to end (`cls * e` floats).
+/// Every matrix product takes all the row's tokens at once (see `matmat`).
 #[inline(always)]
 pub fn row_forward<S: Simd>(simd: S, m: &Model, rope: &Rope, tok: &mut [f32], tokens: usize, ws: &mut RowWs, out: &mut [f32]) {
     let d = m.e;
@@ -362,26 +367,27 @@ pub fn row_forward<S: Simd>(simd: S, m: &Model, rope: &Rope, tok: &mut [f32], to
     let inv = 1.0 / (hd as f32).sqrt();
     let last = m.row.len() - 1;
     for (bi, b) in m.row.iter().enumerate() {
+        // the last block only needs the class tokens' queries
         let nq = if bi == last { m.cls } else { tokens };
         for t in 0..tokens {
-            layer_norm(simd, &tok[t * d..(t + 1) * d], &b.n1w, &b.n1b, &mut ws.tn);
-            if t < nq {
-                linear(simd, &b.in_w, &b.in_b, &ws.tn, &mut ws.qkv);
-            } else {
-                linear(simd, &b.in_w[d * d..], &b.in_b[d..], &ws.tn, &mut ws.qkv[d..]);
-            }
+            layer_norm(simd, &tok[t * d..(t + 1) * d], &b.n1w, &b.n1b, &mut ws.tn[t * d..(t + 1) * d]);
+        }
+        linear(simd, &b.in_w[..d * d], &b.in_b[..d], &ws.tn[..nq * d], &mut ws.q[..nq * d]);
+        linear(simd, &b.in_w[d * d..], &b.in_b[d..], &ws.tn[..tokens * d], &mut ws.kv[..tokens * 2 * d]);
+        for t in 0..tokens {
             let (cos, sin) = (&rope.cos[t * half..(t + 1) * half], &rope.sin[t * half..(t + 1) * half]);
+            let kv = &ws.kv[t * 2 * d..(t + 1) * 2 * d];
             for h in 0..heads {
                 if t < nq {
-                    let src = &ws.qkv[h * hd..(h + 1) * hd];
-                    let dst = &mut ws.q[t * d + h * hd..t * d + (h + 1) * hd];
+                    // turned where it lies
+                    let q = &mut ws.q[t * d + h * hd..t * d + (h + 1) * hd];
                     for i in 0..half {
-                        let (a, c) = (src[i], src[i + half]);
-                        dst[i] = (a * cos[i] - c * sin[i]) * inv;
-                        dst[i + half] = (c * cos[i] + a * sin[i]) * inv;
+                        let (a, c) = (q[i], q[i + half]);
+                        q[i] = (a * cos[i] - c * sin[i]) * inv;
+                        q[i + half] = (c * cos[i] + a * sin[i]) * inv;
                     }
                 }
-                let src = &ws.qkv[d + h * hd..d + (h + 1) * hd];
+                let src = &kv[h * hd..(h + 1) * hd];
                 for i in 0..half {
                     let (a, c) = (src[i], src[i + half]);
                     ws.kt[(h * hd + i) * tokens + t] = a * cos[i] - c * sin[i];
@@ -389,7 +395,7 @@ pub fn row_forward<S: Simd>(simd: S, m: &Model, rope: &Rope, tok: &mut [f32], to
                 }
             }
             for j in 0..d {
-                ws.vt[j * tokens + t] = ws.qkv[2 * d + j];
+                ws.vt[j * tokens + t] = kv[d + j];
             }
         }
         for t in 0..nq {
@@ -401,17 +407,17 @@ pub fn row_forward<S: Simd>(simd: S, m: &Model, rope: &Rope, tok: &mut [f32], to
                 let s = 1.0 / exp_shift_sum(&mut ws.sc, top);
                 matvec(simd, &ws.vt[span], &ws.sc, &mut ws.tmp);
                 for i in 0..hd {
-                    ws.att[h * hd + i] = ws.tmp[i] * s;
+                    ws.att[t * d + h * hd + i] = ws.tmp[i] * s;
                 }
             }
-            let x = &mut ws.new[t * d..(t + 1) * d];
-            linear(simd, &b.out_w, &b.out_b, &ws.att, x);
-            for i in 0..d {
-                x[i] += tok[t * d + i];
-            }
-            feed_forward(simd, b.ff1_w(), b.ff2_w(), x, &mut ws.tn, &mut ws.h);
         }
-        tok[..nq * d].copy_from_slice(&ws.new[..nq * d]);
+        let new = &mut ws.new[..nq * d];
+        linear(simd, &b.out_w, &b.out_b, &ws.att[..nq * d], new);
+        for (x, was) in new.iter_mut().zip(&tok[..nq * d]) {
+            *x += was;
+        }
+        feed_forward(simd, b.ff1_w(), b.ff2_w(), new, &mut ws.tn[..nq * d], &mut ws.h[..nq * b.ff]);
+        tok[..nq * d].copy_from_slice(new);
     }
     for c in 0..m.cls {
         layer_norm(simd, &tok[c * d..(c + 1) * d], &m.out_lnw, &m.out_lnb, &mut out[c * d..(c + 1) * d]);
