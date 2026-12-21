@@ -38,11 +38,19 @@ affected base="origin/main":
 ci base="origin/main":
     #!/usr/bin/env bash
     set -euo pipefail
-    checks=()
-    while IFS= read -r line; do checks+=("$line"); done < <(cargo run -q -p jw -- affected --base {{base}})
-    [ ${#checks[@]} -gt 0 ] || { echo "nothing to check"; exit 0; }
-    for c in "${checks[@]}"; do echo "== $c"; $c; done
-    echo "ci: passed (${#checks[@]} checks)"
+    # Assigned on its own line, so a plan that can't be made stops here instead of reading as nothing to check.
+    plan=$(cargo run -q -p jw -- affected --base {{base}})
+    [ -n "$plan" ] || { echo "ci: nothing to check since {{base}}"; exit 0; }
+    printf 'ci: to run\n%s\n' "$plan"
+    checks=() times=()
+    while IFS= read -r check; do checks+=("$check"); done <<<"$plan"
+    for check in "${checks[@]}"; do
+        echo "== $check"
+        start=$SECONDS
+        $check || { echo "ci: failed: $check" >&2; exit 1; }
+        times+=("$((SECONDS - start))s  $check")
+    done
+    printf '%s\n' "ci: passed" "${times[@]}"
 
 # Turn on the privacy hooks for this clone (scripts/privacy-check.py; needs uv).
 hooks:
