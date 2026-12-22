@@ -22,7 +22,8 @@ const NET = { layers: 12, width: 512, colBlocks: 3, colWidth: 128, inducing: 128
  */
 export const WORK = { cell: 2.27e6, pair: 2.14e4, row: 2.79e7, fixed: 1.64e9 };
 
-/** Memory one worker holds once the weights are loaded (measured: 125 MB classifier, 132 MB regressor). */
+/** Memory one worker holds once the weights are loaded (measured: 116 to 125 MB classifier, 120 to 132 MB regressor,
+ * by how the browser cuts the file into pieces). */
 const WEIGHTS_MEMORY = 132e6;
 /** WebAssembly (32-bit) cannot address more than 4 GB; leave headroom. */
 const WASM_LIMIT = 3.6e9;
