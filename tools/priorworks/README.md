@@ -158,8 +158,9 @@ stages of fitting and prediction. Label-digit tables keep their column stage on 
 
 * Graphics card: up to 64 rows it matches or beats PyTorch's CUDA build; at 2,048 rows it is 3.4x behind and
   fitting is 1.8x behind. What is left is mostly arithmetic the card does at about a seventh of its peak rate
-  (PyTorch uses half precision and the card's matrix hardware, which WGSL cannot reach), plus, in fitting,
-  about 0.5 s of copying cells between main and graphics memory. Tried and not kept: holding all attention
+  (PyTorch uses half precision and the card's matrix hardware, which WGSL cannot reach). Fitting keeps the
+  cells on the card between its column and row stages when the working budget has room for them, and copies
+  them back to main memory otherwise. Tried and not kept: holding all attention
   scores in graphics memory between two passes, 4 x 8 register blocks, four queries per invocation in the
   in-context attention. Not tried: folding each layer norm into the matrix after it, half-precision floats where
   the card offers them. In a browser, more than 10 classes is left to the processor by default (the column stage

@@ -8,6 +8,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- A fit on the card keeps the cells there between the column and row stages when its working memory has room,
+  instead of copying them to main memory and back.
+
 - Fitting now uses a GPU by default when available. Prediction does so from 1,000 new rows.
   `--device auto|cpu|gpu` replaces `--gpu`. Every build includes GPU support and the `gpu` feature is gone.
   Fit and predict report which device ran.
