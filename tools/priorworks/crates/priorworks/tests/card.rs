@@ -356,8 +356,11 @@ fn tenants_at_once_and_eviction_in_flight() {
                 std::thread::sleep(std::time::Duration::from_millis(3));
             }
         });
-        let counts: Vec<usize> = runs.into_iter().map(|r| r.join().unwrap()).collect();
+        // the evicting thread is told to stop before a failed prediction is passed on, or the scope would wait for
+        // it for ever
+        let done: Vec<_> = runs.into_iter().map(|r| r.join()).collect();
         stop.store(true, Relaxed);
+        let counts: Vec<usize> = done.into_iter().map(|r| r.unwrap()).collect();
         println!("predictions answered on the card: alice {} of 6 (evicted all the while), bob {} of 6", counts[0], counts[1]);
         assert!(counts[1] > 0);
     });
