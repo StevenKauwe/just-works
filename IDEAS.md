@@ -16,7 +16,10 @@ platform (MyCityWebsite) uses it. Status: idea, in progress, shipped, rejected.
 | Lossy WebP and AVIF encoding | idea | ImageWorks' next formats: webp-lossy (pure Rust, new) and ravif (BSD, slow in WebAssembly); measure first | [ImageWorks](tools/imageworks) | maybe: site images |
 | Colour conversion to sRGB (ICC) | idea | ImageWorks keeps an RGB profile and drops others; moxcms (already under image) could convert instead | [ImageWorks](tools/imageworks) | maybe |
 | Image compression analysis (perceptual quality, SSIM) | idea | Choose an encode quality per photo without a service | | maybe |
-| OCR of photos and scans | idea | Tesseract or cloud OCR; needs a small model in WASM | | maybe: evidence uploads |
+| OCR of photos and scans | shipped | Tesseract or a cloud OCR service did this; ocrs and rten (pure Rust) find and read the text, OCRWorks pins the weights and turns photos upright | [OCRWorks](tools/ocrworks) | no |
+| Faster OCR in the browser | idea | OCRWorks' WebAssembly reads on one core; build it with threads (`scripts/wasm-threaded.sh`) and measure | [OCRWorks](tools/ocrworks) | no |
+| OCR of small text, with confidence | idea | OCRWorks finds text on the picture shrunk to 600 × 800: detect in tiles, and give each line a score so noise can be dropped | [OCRWorks](tools/ocrworks) | no |
+| OCR of accents, other alphabets and handwriting | idea | OCRWorks' networks know printable ASCII and are untested on handwriting; needs other weights with a free licence | [OCRWorks](tools/ocrworks) | no |
 | PDF text extraction and page thumbnails | shipped | pdf.js or server tools did this; hayro (pure Rust) parses and draws, PDFWorks joins glyphs into words and lines | [PDFWorks](tools/pdfworks) | not yet: maybe evidence uploads |
 | PDF text in reading order by position, and passwords | idea | PDFWorks keeps drawing order and refuses password-protected files; sort lines and columns by position, take a password | [PDFWorks](tools/pdfworks) | maybe |
 | Smaller and faster PDF engine | idea | PDFWorks' WebAssembly is 5.3 MB (2.1 MB gzipped) and draws on one core; measure leaving out JPEG 2000 and JBIG2, and vello_cpu's threads natively | [PDFWorks](tools/pdfworks) | maybe |

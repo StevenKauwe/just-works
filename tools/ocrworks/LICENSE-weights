@@ -1,0 +1,7 @@
+The two networks OCRWorks reads with (text-detection.onnx and text-recognition.onnx) are the ocrs pre-trained models,
+https://github.com/robertknight/ocrs-models, by that repository's owner and contributors, licensed under the Creative
+Commons Attribution-ShareAlike 4.0 International licence: https://creativecommons.org/licenses/by-sa/4.0/
+
+They are trained on the HierText dataset (https://github.com/google-research-datasets/hiertext, CC BY-SA 4.0) and
+synthetic text. OCRWorks uses them unchanged. They are not in this repository: they are downloaded from where the ocrs
+project publishes them. Keep this notice with any copy of them you serve or ship.
