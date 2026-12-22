@@ -1485,7 +1485,7 @@ impl Gpu {
                     self.lin(pass, &skip, "", &pi, 1, a2, &wi.xn, no, k2, toks, e);
                     self.lin(pass, &skip, "", &pi, 2, a2, &wi.xn, no, v2, toks, e);
                     // and every cell attends to its group's inducing points, as in prediction
-                    self.column_block(pass, &skip, &gw, a2, k2, v2, rows, g, ct, &w, &p);
+                    self.column_block(pass, &skip, gw, a2, k2, v2, rows, g, ct, &w, &p);
                 }
             }
             let mut what: Vec<(&wgpu::Buffer, usize)> = if back { vec![(ct, n * e)] } else { Vec::new() };
