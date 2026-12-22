@@ -8,7 +8,7 @@ use std::{
 
 use brushworks_program::Program;
 use clap::{Args, Subcommand};
-use jw_store::{Input, Options, Spec, Store};
+use jw_store::{Artifact, Input, Options, Spec, Store};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -108,19 +108,54 @@ fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+fn verified_snapshot(artifact: &Artifact, id: &str) -> Result<Vec<u8>> {
+    if artifact.meta.id != id
+        || artifact.meta.kind != KIND
+        || artifact.meta.params["format"].as_str() != Some(FORMAT)
+    {
+        return Err(format!("invalid metadata for BrushWorks Studio revision {id}").into());
+    }
+    let path = artifact.dir.join(FILE);
+    let bytes = read(fs::File::open(path).map_err(|error| format!("{id} {FILE}: {error}"))?)?;
+    let actual = hash(&bytes);
+    if artifact.meta.params["program_sha256"].as_str() != Some(actual.as_str()) {
+        return Err(format!("Studio program does not match its revision hash ({id})").into());
+    }
+    Ok(bytes)
+}
+
+fn read_document(artifact: &Artifact, id: &str) -> Result<Document> {
+    let bytes = verified_snapshot(artifact, id)?;
+    let program = Program::from_json(std::str::from_utf8(&bytes)?)?;
+    Ok(Document { program, bytes })
+}
+
+/// Studio revisions are also accepted by the ordinary program verbs.
+pub(super) fn artifact_program(artifact: &Artifact, id: &str) -> Result<Option<Program>> {
+    let studio_id = id.split_once(':').is_some_and(|(kind, _)| kind == KIND);
+    if studio_id || artifact.meta.kind == KIND {
+        Ok(Some(read_document(artifact, id)?.program))
+    } else {
+        Ok(None)
+    }
+}
+
+fn check_reuse(artifact: &Artifact, id: &str, expected: &[u8]) -> Result<()> {
+    if verified_snapshot(artifact, id)?.as_slice() != expected {
+        return Err(format!("stored Studio revision {id} differs from the program to save").into());
+    }
+    Ok(())
+}
+
 fn load(store: &Store, reference: &str) -> Result<Revision> {
     let id = store.lookup(TOOL, reference)?;
     let mut artifact = store.get(&id)?;
     if artifact.meta.kind != KIND {
         return Err("expected a BrushWorks Studio revision ID or its @name".into());
     }
-    let bytes = read(fs::File::open(artifact.path())?)?;
-    let program = Program::from_json(std::str::from_utf8(&bytes)?)?;
+    let document = read_document(&artifact, &id)?;
     store.touch(&mut artifact)?;
-    Ok(Revision {
-        id,
-        document: Document { program, bytes },
-    })
+    Ok(Revision { id, document })
 }
 
 fn save(
@@ -140,6 +175,10 @@ fn save(
         spec = spec.input(Input::artifact("parent", id));
     }
     let id = spec.id()?;
+    // Do not move an alias or protect an already stored copy that cannot replay.
+    if let Ok(existing) = store.get(&id) {
+        check_reuse(&existing, &id, &document.bytes)?;
+    }
     let opts = Options {
         name: flags.name,
         keep: flags.keep,
@@ -148,6 +187,9 @@ fn save(
     let saved = store.put(spec, &opts, |dir| {
         fs::write(dir.join(FILE), &document.bytes).map_err(|e| e.to_string())
     })?;
+    if saved.reused {
+        check_reuse(&saved.artifact, &id, &document.bytes)?;
+    }
     if flags.json {
         println!(
             "{}",

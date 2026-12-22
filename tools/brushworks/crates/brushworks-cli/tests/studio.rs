@@ -276,6 +276,98 @@ fn studio_rejects_bad_passes_crops_and_other_kinds() {
 }
 
 #[test]
+fn studio_does_not_replay_or_reuse_a_replaced_snapshot() {
+    let t = Test::new();
+    let first = t.start(&["--name", "study"]);
+    let (_, before) = t.render("@study", "before.png", &["--no-store"]);
+    let snapshot = t.program_file(id(&first));
+    let original = fs::read(&snapshot).unwrap();
+    let metadata = snapshot.with_file_name("artifact.json");
+    let recorded = fs::read(&metadata).unwrap();
+    fs::write(t.root.join("original.json"), &original).unwrap();
+    fs::write(t.root.join("pass.json"), marks().to_string()).unwrap();
+
+    // A backup restored the wrong, otherwise valid program into this revision.
+    let mut other = blank();
+    other["canvas"]["ground"] = json!("#eabe8b");
+    let restored = t.root.join("restored.json");
+    fs::write(&restored, other.to_string()).unwrap();
+    let (_, other_png) = t.render("restored.json", "ordinary.png", &["--no-store"]);
+    assert_ne!(before, other_png);
+    fs::copy(&restored, &snapshot).unwrap();
+
+    let attempts: &[&[&str]] = &[
+        &[
+            "render",
+            "@study",
+            "--device",
+            "cpu",
+            "--no-store",
+            "--out",
+            "unverified.png",
+        ],
+        &["expand", id(&first)],
+        &[
+            "studio",
+            "apply",
+            "@study",
+            "pass.json",
+            "--name",
+            "study",
+            "--json",
+        ],
+        &[
+            "studio",
+            "branch",
+            id(&first),
+            "alternative",
+            "--name",
+            "other",
+            "--json",
+        ],
+        &[
+            "studio",
+            "start",
+            "original.json",
+            "--name",
+            "reused",
+            "--keep",
+            "--json",
+        ],
+    ];
+    for args in attempts {
+        t.error(
+            args,
+            None,
+            "Studio program does not match its revision hash",
+        );
+    }
+    assert!(!t.root.join("unverified.png").exists());
+    assert!(!t.root.join("store/names/brushworks/other").exists());
+    assert!(!t.root.join("store/names/brushworks/reused").exists());
+    assert_eq!(
+        fs::read_to_string(t.root.join("store/names/brushworks/study"))
+            .unwrap()
+            .trim(),
+        id(&first),
+    );
+    assert_eq!(
+        fs::read_dir(t.root.join("store/artifacts"))
+            .unwrap()
+            .count(),
+        1
+    );
+    assert_eq!(fs::read(&metadata).unwrap(), recorded);
+    assert_eq!(fs::read(&snapshot).unwrap(), fs::read(restored).unwrap());
+
+    fs::write(snapshot, original).unwrap();
+    assert_eq!(
+        t.render("@study", "recovered.png", &["--no-store"]).1,
+        before
+    );
+}
+
+#[test]
 fn studio_current_snapshot_does_not_need_ancestor_file_to_replay() {
     let t = Test::new();
     let first = t.start(&[]);
