@@ -1,0 +1,32 @@
+# searchworks: search for static sites, natively and in the browser. Recipes run in tools/searchworks.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+crates := "-p searchworks -p searchworks-cli -p searchworks-wasm"
+target := env("CARGO_TARGET_DIR", "../../target")
+
+default:
+    @just --list searchworks
+
+# What CI runs: formatting, lints (native and wasm), the tests, the docs, and the WebAssembly build under Node
+# against the native command line.
+check: wasm
+    cargo fmt {{crates}} --check
+    cargo clippy {{crates}} --all-targets --locked -- -D warnings
+    cargo clippy -p searchworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+    cargo test -p searchworks -p searchworks-cli --locked
+    RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
+    cargo build -p searchworks-cli --release --locked
+    node scripts/test-wasm.mjs
+
+# The command line, e.g. `just searchworks cli build pages.json --out search.idx`.
+cli *args:
+    cargo run -q --release --locked -p searchworks-cli -- {{args}}
+
+# The engine for the browser (pkg/web) and for Node (pkg/node): one build, no threads, no SIMD needed.
+wasm:
+    cargo build --locked --release -p searchworks-wasm --target wasm32-unknown-unknown
+    rm -rf pkg/web pkg/node
+    wasm-bindgen --target web --remove-name-section --out-dir pkg/web "{{target}}/wasm32-unknown-unknown/release/searchworks_wasm.wasm"
+    wasm-bindgen --target nodejs --out-dir pkg/node "{{target}}/wasm32-unknown-unknown/release/searchworks_wasm.wasm"
+    cp LICENSE-unicode pkg/web/
+    @echo "searchworks_wasm_bg.wasm: $(wc -c < pkg/web/searchworks_wasm_bg.wasm | tr -d ' ') bytes, $(gzip -9c pkg/web/searchworks_wasm_bg.wasm | wc -c | tr -d ' ') gzipped"

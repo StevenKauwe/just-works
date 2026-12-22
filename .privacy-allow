@@ -13,3 +13,5 @@ https://github\.com/robertknight/(ocrs|rten|ocrs-models)
 https://huggingface\.co/robertknight/ocrs\S*
 ocrs
 rten
+# BM25, the public formula search results are ranked by, which reads as a name.
+BM25
