@@ -14,24 +14,32 @@ use priorworks::table::{Classifier, ClassifierOpts, Regressor, fit_classifier, f
 use priorworks::wait::Later;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering::Relaxed;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Weak};
 
 const DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures");
 
-/// One card for the whole run (opening one takes a moment), or `None` if this machine has none.
+/// The card the tests running now share (opening one takes a moment), or `None` if this machine has none. The last
+/// test to let go of it closes it. It must not outlive them in a `static`: a device still open when the process
+/// exits leaves the driver's threads compiling shaders while `exit` tears down the libraries they are using (with
+/// NVIDIA's driver, a segmentation fault after every test has passed).
 fn card() -> Option<Arc<Gpu>> {
-    static CARD: OnceLock<Option<Arc<Gpu>>> = OnceLock::new();
-    CARD.get_or_init(|| match priorworks::wait::block_on(jw_device::gpu()).and_then(|a| Gpu::new(a).map_err(|e| e.to_string())) {
+    static CARD: std::sync::Mutex<Weak<Gpu>> = std::sync::Mutex::new(Weak::new());
+    let mut shared = CARD.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(gpu) = shared.upgrade() {
+        return Some(gpu);
+    }
+    match priorworks::wait::block_on(jw_device::gpu()).and_then(|a| Gpu::new(a).map_err(|e| e.to_string())) {
         Ok(g) => {
             println!("graphics card: {}", g.ran);
-            Some(Arc::new(g))
+            let g = Arc::new(g);
+            *shared = Arc::downgrade(&g);
+            Some(g)
         }
         Err(e) => {
             eprintln!("no graphics card ({e}), skipping");
             None
         }
-    })
-    .clone()
+    }
 }
 
 /// The tests share one card; this keeps its working-memory budget (which some of them change) to one test at
