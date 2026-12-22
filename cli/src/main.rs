@@ -254,8 +254,11 @@ fn affected(root: &Path, base: &str, all: bool, json: bool) -> Result {
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
     };
-    // An unknown base (first push, force-push) checks everything.
+    // An unknown base (first push, force-push, a typo) checks everything, and says so.
     let fork = git(&["merge-base", base, "HEAD"]);
+    if fork.is_none() && !all {
+        eprintln!("jw: no commit in common with {base}, so every check is listed");
+    }
     let a = match fork.as_deref().map(str::trim) {
         Some(fork) if !all => {
             // Committed or not, and new files too: what CI sees once this is pushed.
