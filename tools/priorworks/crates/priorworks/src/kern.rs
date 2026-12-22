@@ -120,12 +120,90 @@ pub fn matvec<S: Simd>(simd: S, w: &[f32], x: &[f32], y: &mut [f32]) {
     }
 }
 
-/// `y = w x + b`.
+/// `y[k] = w x[k]` for several inputs at once: `x` holds them one after another, `n` numbers each, and `y` takes
+/// their outputs the same way. A weight loaded once serves every input of a group, where `matvec` loads it again
+/// for each, and loading weights is what limits `matvec`.
+#[inline(always)]
+fn matmat<S: Simd>(simd: S, w: &[f32], x: &[f32], n: usize, y: &mut [f32]) {
+    // four inputs by four rows fill 16 of 32 registers; where there are 16 (AVX2, and what a browser may have under
+    // WebAssembly), two inputs
+    if S::REGISTER_COUNT >= 32 && !cfg!(target_family = "wasm") {
+        matmat_by::<S, 4>(simd, w, x, n, y);
+    } else {
+        matmat_by::<S, 2>(simd, w, x, n, y);
+    }
+}
+
+/// `matmat` taking `M` inputs a group; the inputs left over go one at a time.
+#[inline(always)]
+fn matmat_by<S: Simd, const M: usize>(simd: S, w: &[f32], x: &[f32], n: usize, y: &mut [f32]) {
+    if n == 0 {
+        y.fill(0.0);
+        return;
+    }
+    let out = w.len() / n;
+    let inputs = x.len() / n;
+    debug_assert_eq!(x.len(), inputs * n);
+    debug_assert_eq!(y.len(), inputs * out);
+    let grouped = inputs - inputs % M;
+    let z = simd.splat_f32s(0.0);
+    for (xg, yg) in x[..grouped * n].chunks_exact(M * n).zip(y.chunks_exact_mut(M * out)) {
+        let xs: [(&[S::f32s], &[f32]); M] = std::array::from_fn(|k| S::as_simd_f32s(&xg[k * n..(k + 1) * n]));
+        let nv = xs[0].0.len();
+        let xv: [&[S::f32s]; M] = std::array::from_fn(|k| &xs[k].0[..nv]);
+        let mut rows = w.chunks_exact(4 * n);
+        let mut o = 0;
+        for blk in &mut rows {
+            let split: [(&[S::f32s], &[f32]); 4] = std::array::from_fn(|r| S::as_simd_f32s(&blk[r * n..(r + 1) * n]));
+            let h: [&[S::f32s]; 4] = std::array::from_fn(|r| &split[r].0[..nv]);
+            let mut a = [[z; M]; 4];
+            for i in 0..nv {
+                let v: [S::f32s; M] = std::array::from_fn(|k| xv[k][i]);
+                for r in 0..4 {
+                    let wv = h[r][i];
+                    for k in 0..M {
+                        a[r][k] = simd.mul_add_e_f32s(wv, v[k], a[r][k]);
+                    }
+                }
+            }
+            for r in 0..4 {
+                for k in 0..M {
+                    let tail = split[r].1.iter().zip(xs[k].1).map(|(a, b)| a * b).sum::<f32>();
+                    yg[k * out + o + r] = simd.reduce_sum_f32s(a[r][k]) + tail;
+                }
+            }
+            o += 4;
+        }
+        for row in rows.remainder().chunks_exact(n) {
+            for k in 0..M {
+                yg[k * out + o] = dot(simd, row, &xg[k * n..(k + 1) * n]);
+            }
+            o += 1;
+        }
+    }
+    for (xr, yr) in x[grouped * n..].chunks_exact(n).zip(y[grouped * out..].chunks_exact_mut(out)) {
+        matvec(simd, w, xr, yr);
+    }
+}
+
+/// `y = w x + b`, for one input or for several laid end to end (`y` holds as many times `b.len()`).
 #[inline(always)]
 pub fn linear<S: Simd>(simd: S, w: &[f32], b: &[f32], x: &[f32], y: &mut [f32]) {
-    matvec(simd, w, x, y);
-    for (yv, bv) in y.iter_mut().zip(b) {
-        *yv += bv;
+    // no outputs: nothing to do, and no width to count the inputs by
+    if y.is_empty() {
+        return;
+    }
+    debug_assert_eq!(y.len() % b.len(), 0);
+    let inputs = y.len() / b.len();
+    if inputs == 1 {
+        matvec(simd, w, x, y);
+    } else {
+        matmat(simd, w, x, x.len() / inputs, y);
+    }
+    for yr in y.chunks_exact_mut(b.len()) {
+        for (yv, bv) in yr.iter_mut().zip(b) {
+            *yv += bv;
+        }
     }
 }
 
@@ -462,6 +540,51 @@ mod tests {
                         for i in 0..n {
                             let want = (a[i] - mean) / (var + 1e-5).sqrt() * w[i] + bb[i];
                             assert!((y[i] - want).abs() < 1e-4, "layer_norm {n} at {i}: {} {want}", y[i]);
+                        }
+                    }
+                }
+            }
+        }
+        use pulp::WithSimd;
+        pulp::Arch::new().dispatch(All);
+        All.with_simd(pulp::Scalar::new());
+    }
+
+    /// Several inputs at once against one at a time (`matvec`, tested above), at both group sizes whatever this
+    /// machine would pick, with every split between whole groups and leftovers: inputs, output rows and the
+    /// vector body and scalar tail of each row.
+    #[test]
+    fn several_inputs_match_one_at_a_time() {
+        struct All;
+        impl pulp::WithSimd for All {
+            type Output = ();
+            fn with_simd<S: Simd>(self, simd: S) {
+                for n in [0usize, 1, 3, 4, 5, 8, 15, 16, 17, 31, 33, 67, 192] {
+                    for out in [1usize, 3, 4, 5, 8, 9, 13] {
+                        let w = data(out * n, 11);
+                        let bias = data(out, 12);
+                        for inputs in 0..10usize {
+                            let x = data(inputs * n, 13);
+                            let mut want = vec![0.0f32; inputs * out];
+                            for k in 0..inputs {
+                                matvec(simd, &w, &x[k * n..(k + 1) * n], &mut want[k * out..(k + 1) * out]);
+                            }
+                            let close = |got: &[f32], add: &[f32], what: &str| {
+                                for (i, (g, v)) in got.iter().zip(&want).enumerate() {
+                                    let v = v + add.get(i % out).copied().unwrap_or(0.0);
+                                    assert!((g - v).abs() < 1e-4, "{what} {out}x{n}, {inputs} inputs, at {i}: {g} {v}");
+                                }
+                            };
+                            // a value no result can be, so an output that is never written fails
+                            let mut got = vec![1e9f32; inputs * out];
+                            matmat_by::<S, 2>(simd, &w, &x, n, &mut got);
+                            close(&got, &[], "two a group");
+                            got.fill(1e9);
+                            matmat_by::<S, 4>(simd, &w, &x, n, &mut got);
+                            close(&got, &[], "four a group");
+                            got.fill(1e9);
+                            linear(simd, &w, &bias, &x, &mut got);
+                            close(&got, &bias, "linear");
                         }
                     }
                 }
