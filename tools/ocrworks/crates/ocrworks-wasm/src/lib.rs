@@ -4,6 +4,8 @@ use ocrworks::Choice;
 use serde::Serialize;
 use std::str::FromStr;
 use wasm_bindgen::prelude::*;
+#[cfg(feature = "wasm-threads")]
+pub use wasm_bindgen_rayon::init_thread_pool;
 
 /// The two pinned network files to fetch: `{detection, recognition}`, each `{file, url, bytes, sha256}`.
 #[wasm_bindgen]

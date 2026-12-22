@@ -17,7 +17,6 @@ platform (MyCityWebsite) uses it. Status: idea, in progress, shipped, rejected.
 | Colour conversion to sRGB (ICC) | idea | ImageWorks keeps an RGB profile and drops others; moxcms (already under image) could convert instead | [ImageWorks](tools/imageworks) | maybe |
 | Image compression analysis (perceptual quality, SSIM) | idea | Choose an encode quality per photo without a service | | maybe |
 | OCR of photos and scans | shipped | Tesseract or a cloud OCR service did this; ocrs and rten (pure Rust) find and read the text, OCRWorks pins the weights and turns photos upright | [OCRWorks](tools/ocrworks) | no |
-| Faster OCR in the browser | idea | OCRWorks' WebAssembly reads on one core; build it with threads (`scripts/wasm-threaded.sh`) and measure | [OCRWorks](tools/ocrworks) | no |
 | OCR of small text, with confidence | idea | OCRWorks finds text on the picture shrunk to 600 × 800: detect in tiles, and give each line a score so noise can be dropped | [OCRWorks](tools/ocrworks) | no |
 | OCR of accents, other alphabets and handwriting | idea | OCRWorks' networks know printable ASCII and are untested on handwriting; needs other weights with a free licence | [OCRWorks](tools/ocrworks) | no |
 | PDF text extraction and page thumbnails | shipped | pdf.js or server tools did this; hayro (pure Rust) parses and draws, PDFWorks joins glyphs into words and lines | [PDFWorks](tools/pdfworks) | not yet: maybe evidence uploads |

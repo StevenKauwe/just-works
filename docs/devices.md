@@ -41,7 +41,8 @@ crossover beside the rule: the machine, the sizes timed, the times. Without meas
 All cores: natively a rayon pool (or the tool's own threads) sized to the machine. In a browser, the CPU path runs
 in Web Workers, several at once where the work splits into independent parts, or on threads (wasm-bindgen-rayon) in
 a build for pages that are cross-origin isolated, beside a single-threaded build for pages that are not.
-Every tool uses `scripts/wasm-threaded.sh` to build the threaded WebAssembly variant.
+Every tool uses `scripts/wasm-threaded.sh` to build the threaded WebAssembly variant, and
+`scripts/wasm-threads-node.mjs` to test it under Node.
 
 ## In a browser
 
