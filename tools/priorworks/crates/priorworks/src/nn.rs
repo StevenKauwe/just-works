@@ -110,41 +110,44 @@ impl Block {
 /// Scratch for working on one token.
 pub struct Ws {
     pub t: Vec<f32>,
-    pub q: Vec<f32>,
     pub h: Vec<f32>,
     pub h64: Vec<f32>,
     pub mm: Vec<f32>,
     pub sc: Vec<f32>,
     pub tmp: Vec<f32>,
-    pub soft: Soft,
 }
 
 impl Ws {
     pub fn new(d: usize, heads: usize, ff: usize, max_keys: usize) -> Ws {
-        Ws { t: vec![0.0; d], q: vec![0.0; d], h: vec![0.0; ff], h64: vec![0.0; 64], mm: vec![0.0; d / heads], sc: vec![0.0; max_keys], tmp: vec![0.0; d / heads], soft: Soft::new(heads, d) }
+        Ws { t: vec![0.0; d], h: vec![0.0; ff], h64: vec![0.0; 64], mm: vec![0.0; d / heads], sc: vec![0.0; max_keys], tmp: vec![0.0; d / heads] }
     }
 }
 
-/// `q = scale * (Wq norm1(x) + bq)`, with the query-aware modulation applied if the block has it.
+/// `q = scale * (Wq norm1(x) + bq)`, with the query-aware modulation applied if the block has it, for one token or
+/// for several laid end to end; `t` and `q` are as long as `x`.
 #[inline(always)]
 pub fn query<S: Simd>(simd: S, w: QueryW, scale: &[f32], x: &[f32], t: &mut [f32], h64: &mut [f32], mm: &mut [f32], q: &mut [f32]) {
-    let d = x.len();
+    let d = w.n1w.len();
     let hd = d / w.heads;
-    layer_norm(simd, x, w.n1w, w.n1b, t);
+    for (x, t) in x.chunks_exact(d).zip(t.chunks_exact_mut(d)) {
+        layer_norm(simd, x, w.n1w, w.n1b, t);
+    }
     linear(simd, w.qw, w.qb, t, q);
-    match w.ss {
-        None => {
-            for i in 0..d {
-                q[i] *= scale[i];
+    for q in q.chunks_exact_mut(d) {
+        match w.ss {
+            None => {
+                for i in 0..d {
+                    q[i] *= scale[i];
+                }
             }
-        }
-        Some((q0w, q0b, q2w, q2b)) => {
-            for (qh, sh) in q.chunks_exact_mut(hd).zip(scale.chunks_exact(hd)) {
-                linear(simd, q0w, q0b, qh, h64);
-                gelu(h64);
-                linear(simd, q2w, q2b, h64, mm);
-                for i in 0..hd {
-                    qh[i] *= sh[i] * (1.0 + tanh1(mm[i]));
+            Some((q0w, q0b, q2w, q2b)) => {
+                for (qh, sh) in q.chunks_exact_mut(hd).zip(scale.chunks_exact(hd)) {
+                    linear(simd, q0w, q0b, qh, h64);
+                    gelu(h64);
+                    linear(simd, q2w, q2b, h64, mm);
+                    for i in 0..hd {
+                        qh[i] *= sh[i] * (1.0 + tanh1(mm[i]));
+                    }
                 }
             }
         }
@@ -290,18 +293,61 @@ impl Soft {
     }
 }
 
-/// One whole block for one token against a fixed set of `n` keys and values laid out `[d][n]`.
-#[inline(always)]
-pub fn cached_block<S: Simd>(simd: S, b: &Block, scale: &[f32], kt: &[f32], vt: &[f32], n: usize, x: &mut [f32], ws: &mut Ws) {
-    query(simd, b.query_w(), scale, x, &mut ws.t, &mut ws.h64, &mut ws.mm, &mut ws.q);
-    ws.soft.reset();
-    ws.soft.update(simd, &ws.q, kt, vt, n, &mut ws.sc, &mut ws.tmp);
-    ws.soft.finish();
-    linear(simd, &b.out_w, &b.out_b, &ws.soft.acc, &mut ws.t);
-    for i in 0..x.len() {
-        x[i] += ws.t[i];
+/// How many tokens are taken through a block's matrix products together (`cached_blocks`, fitting): enough to keep `matmat` in whole groups, few
+/// enough that their scratch stays in the processor's cache whatever the table's width.
+pub(crate) const BATCH: usize = 32;
+
+/// Scratch for `cached_blocks`.
+pub struct CellWs {
+    t: Vec<f32>,
+    q: Vec<f32>,
+    h: Vec<f32>,
+    att: Vec<f32>,
+    h64: Vec<f32>,
+    mm: Vec<f32>,
+    sc: Vec<f32>,
+    tmp: Vec<f32>,
+    soft: Soft,
+}
+
+impl CellWs {
+    pub fn new(d: usize, heads: usize, ff: usize, keys: usize) -> CellWs {
+        CellWs {
+            t: vec![0.0; BATCH * d],
+            q: vec![0.0; BATCH * d],
+            h: vec![0.0; BATCH * ff],
+            att: vec![0.0; BATCH * d],
+            h64: vec![0.0; 64],
+            mm: vec![0.0; d / heads],
+            sc: vec![0.0; keys],
+            tmp: vec![0.0; d / heads],
+            soft: Soft::new(heads, d),
+        }
     }
-    feed_forward(simd, b.ff1_w(), b.ff2_w(), x, &mut ws.t, &mut ws.h);
+}
+
+/// One whole block for each token of `x` (laid end to end), each against its own fixed set of `n` keys and values
+/// laid out `[d][n]`: `keys(i)` gives token `i`'s. The block's weights are the same for every token, so its matrix
+/// products take `BATCH` tokens at once; only the attention goes token by token.
+#[inline(always)]
+pub fn cached_blocks<'k, S: Simd>(simd: S, b: &Block, scale: &[f32], keys: impl Fn(usize) -> (&'k [f32], &'k [f32]), n: usize, x: &mut [f32], ws: &mut CellWs) {
+    let d = b.d;
+    for (c, x) in x.chunks_mut(BATCH * d).enumerate() {
+        let (len, tokens) = (x.len(), x.len() / d);
+        query(simd, b.query_w(), scale, x, &mut ws.t[..len], &mut ws.h64, &mut ws.mm, &mut ws.q[..len]);
+        for (k, (q, att)) in ws.q[..len].chunks_exact(d).zip(ws.att[..len].chunks_exact_mut(d)).enumerate() {
+            let (kt, vt) = keys(c * BATCH + k);
+            ws.soft.reset();
+            ws.soft.update(simd, q, kt, vt, n, &mut ws.sc, &mut ws.tmp);
+            ws.soft.finish();
+            att.copy_from_slice(&ws.soft.acc);
+        }
+        linear(simd, &b.out_w, &b.out_b, &ws.att[..len], &mut ws.t[..len]);
+        for (x, t) in x.iter_mut().zip(&ws.t[..len]) {
+            *x += t;
+        }
+        feed_forward(simd, b.ff1_w(), b.ff2_w(), x, &mut ws.t[..len], &mut ws.h[..tokens * b.ff]);
+    }
 }
 
 /// Rotary position tables for the row stage: `cos` and `sin` of `position * frequency`, `[positions][half head]`.
@@ -555,5 +601,67 @@ mod tests {
         assert_eq!((r.cos[0], r.sin[0]), (1.0, 0.0), "position 0 does not rotate");
         assert!((r.sin[2 * 2 + 1] - 1.0f32.sin()).abs() < 1e-7, "position 2, frequency 0.5");
         assert!(calibrate(5.0) > 1e6, "even a slow machine does a million multiply-adds a second");
+    }
+
+    fn block(d: usize, heads: usize, ff: usize, query_aware: bool) -> Block {
+        // weights small enough that the attention stays spread over the keys
+        let w = |n: usize, seed: usize| -> Vec<f32> { data(n, seed).iter().map(|v| v * 0.25).collect() };
+        let hd = d / heads;
+        let ss =
+            query_aware.then(|| crate::model::Ssmax { b0w: w(64, 30), b0b: w(64, 31), b2w: w(d * 64, 32), b2b: w(d, 33), q0w: w(64 * hd, 34), q0b: w(64, 35), q2w: w(hd * 64, 36), q2b: w(hd, 37) });
+        Block {
+            d,
+            heads,
+            ff,
+            n1w: w(d, 1),
+            n1b: w(d, 2),
+            n2w: w(d, 3),
+            n2b: w(d, 4),
+            in_w: w(3 * d * d, 5),
+            in_b: w(3 * d, 6),
+            out_w: w(d * d, 7),
+            out_b: w(d, 8),
+            l1w: w(ff * d, 9),
+            l1b: w(ff, 10),
+            l2w: w(d * ff, 11),
+            l2b: w(d, 12),
+            ss,
+        }
+    }
+
+    /// Many tokens through a block together give what each gives alone, each against its own keys: fewer than a
+    /// whole group of `matmat`, a whole batch of `BATCH`, one over it and several batches.
+    #[test]
+    fn blocks_take_many_tokens_as_one_at_a_time() {
+        struct All;
+        impl pulp::WithSimd for All {
+            type Output = ();
+            fn with_simd<S: Simd>(self, simd: S) {
+                let (d, heads, ff, keys) = (24usize, 3usize, 40usize, 5usize);
+                for query_aware in [false, true] {
+                    let b = block(d, heads, ff, query_aware);
+                    let scale = vec![1.0 / (b.hd() as f32).sqrt(); d];
+                    for tokens in [0usize, 1, 2, 3, 5, BATCH - 1, BATCH, BATCH + 1, 2 * BATCH + 3] {
+                        let (kt, vt) = (data(tokens * d * keys, 20), data(tokens * d * keys, 21));
+                        let start = data(tokens * d, 22);
+                        let of = |i: usize| (&kt[i * d * keys..(i + 1) * d * keys], &vt[i * d * keys..(i + 1) * d * keys]);
+                        let mut ws = CellWs::new(d, heads, ff, keys);
+                        let mut together = start.clone();
+                        cached_blocks(simd, &b, &scale, of, keys, &mut together, &mut ws);
+                        let mut alone = start.clone();
+                        for (i, x) in alone.chunks_exact_mut(d).enumerate() {
+                            cached_blocks(simd, &b, &scale, |_| of(i), keys, x, &mut ws);
+                        }
+                        for (j, (a, b)) in together.iter().zip(&alone).enumerate() {
+                            assert!((a - b).abs() < 1e-4 * (1.0 + b.abs()), "{tokens} tokens, query aware {query_aware}, at {j}: {a} {b}");
+                        }
+                        assert!(tokens == 0 || together != start, "the block did nothing");
+                    }
+                }
+            }
+        }
+        use pulp::WithSimd;
+        pulp::Arch::new().dispatch(All);
+        All.with_simd(pulp::Scalar::new());
     }
 }
