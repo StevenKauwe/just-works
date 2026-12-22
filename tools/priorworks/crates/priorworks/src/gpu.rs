@@ -1672,7 +1672,16 @@ impl Attend for Gpu {
         }
         // every cell of the table, and on top of it what the larger of the two stages borrows for a batch
         let held: usize = (0..features).step_by(col_batch).map(|g0| self.bk(rows * col_batch.min(features - g0) * m.e)).sum();
-        let need = held + self.columns_need(m, rows, col_batch.min(features)).max(self.rows_need(m, row_batch.min(rows), features));
+        let stage = self.columns_need(m, rows, col_batch.min(features)).max(self.rows_need(m, row_batch.min(rows), features));
+        let need = held + stage;
+        // A browser cannot wait for working memory: a call made while this fit holds it is refused as busy. So there
+        // the cells are kept only if a stage of the same size would still have room beside them.
+        if cfg!(target_family = "wasm") {
+            let pool = self.pool.lock().unwrap();
+            if pool.reserved + need + stage > pool.budget {
+                return None;
+            }
+        }
         // all of it now or none: waiting for more while holding some could leave two fits waiting for each other
         let hold = self.try_reserve(need).ok().flatten()?;
         Some(Box::new(KeptCells { gpu: self, gw: self.fit_weights(m), rows, features, col_batch, row_batch, cells: Vec::new(), _hold: hold }))
