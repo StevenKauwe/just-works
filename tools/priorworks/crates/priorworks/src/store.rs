@@ -279,6 +279,46 @@ pub fn join_parts(manifest: &str, mut read: impl FnMut(&str) -> io::Result<Vec<u
     Ok(out)
 }
 
+/// Bytes before the index: the magic and the index's length.
+pub(crate) const HEAD: usize = 16;
+
+/// The length of the index that follows the header `head`.
+pub(crate) fn index_len(head: &[u8]) -> io::Result<usize> {
+    if &head[..8] != MAGIC {
+        return Err(bad("not a priorworks bundle".into()));
+    }
+    let len = u64::from_le_bytes(head[8..HEAD].try_into().unwrap());
+    // a real index is a line of text per tensor; anything near this size is a damaged or foreign file, and
+    // refusing it here avoids trying to allocate whatever a damaged header claims
+    if len > MAX_INDEX {
+        return Err(bad(format!("bundle index claims {len} bytes; the file is damaged")));
+    }
+    Ok(len as usize)
+}
+
+/// The tensors an index lists, in its order.
+pub(crate) fn parse_index(index: Vec<u8>) -> io::Result<Vec<Entry>> {
+    let text = String::from_utf8(index).map_err(|e| bad(e.to_string()))?;
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        let mut p = line.split(' ');
+        let mut next = || p.next().ok_or_else(|| bad(format!("short index line: {line}")));
+        let (name, dtype) = (next()?.to_string(), next()?.to_string());
+        let num = |s: &str| s.parse::<u64>().map_err(|e| bad(format!("{line}: {e}")));
+        let (offset, nbytes) = (num(next()?)?, num(next()?)?);
+        let dims = p.map(|s| num(s).map(|v| v as usize)).collect::<io::Result<Vec<_>>>()?;
+        // the shape must account for exactly the stored bytes, so no later read can be asked to allocate more
+        // than the entry really holds
+        let width = dtype_size(&dtype).ok_or_else(|| bad(format!("{line}: unknown tensor type")))?;
+        let count = dims.iter().try_fold(1usize, |a, d| a.checked_mul(*d));
+        if count.and_then(|c| c.checked_mul(width)) != Some(nbytes as usize) || offset.checked_add(nbytes).is_none() {
+            return Err(bad(format!("{line}: shape and length disagree; the file is damaged")));
+        }
+        entries.push(Entry { name, dtype, offset, nbytes, dims });
+    }
+    Ok(entries)
+}
+
 pub struct Bundle {
     pub file: Box<dyn ReadAt>,
     pub entries: Vec<Entry>,
@@ -315,37 +355,11 @@ impl Bundle {
 
     /// Open a bundle held anywhere `ReadAt` can reach. Costs two small reads (header, then index).
     pub fn from_source(file: Box<dyn ReadAt>) -> io::Result<Bundle> {
-        let mut head = [0u8; 16];
+        let mut head = [0u8; HEAD];
         file.read_exact_at(&mut head, 0)?;
-        if &head[..8] != MAGIC {
-            return Err(bad("not a priorworks bundle".into()));
-        }
-        let index_len = u64::from_le_bytes(head[8..].try_into().unwrap());
-        // a real index is a line of text per tensor; anything near this size is a damaged or foreign file, and
-        // refusing it here avoids trying to allocate whatever a damaged header claims
-        if index_len > MAX_INDEX {
-            return Err(bad(format!("bundle index claims {index_len} bytes; the file is damaged")));
-        }
-        let mut index = vec![0u8; index_len as usize];
-        file.read_exact_at(&mut index, 16)?;
-        let text = String::from_utf8(index).map_err(|e| bad(e.to_string()))?;
-        let mut entries = Vec::new();
-        for line in text.lines() {
-            let mut p = line.split(' ');
-            let mut next = || p.next().ok_or_else(|| bad(format!("short index line: {line}")));
-            let (name, dtype) = (next()?.to_string(), next()?.to_string());
-            let num = |s: &str| s.parse::<u64>().map_err(|e| bad(format!("{line}: {e}")));
-            let (offset, nbytes) = (num(next()?)?, num(next()?)?);
-            let dims = p.map(|s| num(s).map(|v| v as usize)).collect::<io::Result<Vec<_>>>()?;
-            // the shape must account for exactly the stored bytes, so no later read can be asked to allocate more
-            // than the entry really holds
-            let width = dtype_size(&dtype).ok_or_else(|| bad(format!("{line}: unknown tensor type")))?;
-            let count = dims.iter().try_fold(1usize, |a, d| a.checked_mul(*d));
-            if count.and_then(|c| c.checked_mul(width)) != Some(nbytes as usize) || offset.checked_add(nbytes).is_none() {
-                return Err(bad(format!("{line}: shape and length disagree; the file is damaged")));
-            }
-            entries.push(Entry { name, dtype, offset, nbytes, dims });
-        }
+        let mut index = vec![0u8; index_len(&head)?];
+        file.read_exact_at(&mut index, HEAD as u64)?;
+        let entries = parse_index(index)?;
         let by_name = entries.iter().enumerate().map(|(i, e)| (e.name.clone(), i)).collect();
         Ok(Bundle { file, entries, by_name })
     }

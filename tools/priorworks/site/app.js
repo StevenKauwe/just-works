@@ -22,8 +22,9 @@ const NET = { layers: 12, width: 512, colBlocks: 3, colWidth: 128, inducing: 128
  */
 export const WORK = { cell: 2.27e6, pair: 2.14e4, row: 2.79e7, fixed: 1.64e9 };
 
-/** Memory one worker holds once the weights are loaded (measured: 169 MB classifier, 175 MB regressor). */
-const WEIGHTS_MEMORY = 176e6;
+/** Memory one worker holds once the weights are loaded (measured: 116 to 125 MB classifier, 120 to 132 MB regressor,
+ * by how the browser cuts the file into pieces). */
+const WEIGHTS_MEMORY = 132e6;
 /** WebAssembly (32-bit) cannot address more than 4 GB; leave headroom. */
 const WASM_LIMIT = 3.6e9;
 
@@ -57,15 +58,17 @@ export function usefulColumns(info, targetIndex) {
 export function planWorkers({ members, cores = 4, deviceMemoryGB = 4, perWorkerBytes = WEIGHTS_MEMORY }) {
   const byCores = Math.max(1, Math.min(8, cores > 2 ? cores - 1 : cores));
   const byMemory = Math.max(1, Math.floor((deviceMemoryGB * 1e9 * 0.5) / perWorkerBytes));
-  return Math.max(1, Math.min(members, byCores, byMemory));
+  // a gigabyte or less is a phone or tablet: never more than two there, however little each worker needs
+  const byDevice = deviceMemoryGB <= 1 ? 2 : Infinity;
+  return Math.max(1, Math.min(members, byCores, byMemory, byDevice));
 }
 
 /**
  * How much memory to plan for when the browser does not say (`navigator.deviceMemory` is Chrome's alone, and
  * capped at 8). Phones and tablets get 1 GB: Safari, which every browser on an iPhone or iPad is underneath,
  * closes a tab that uses much more than a gigabyte or two, and gives no warning first. With 1 GB `planWorkers`
- * runs two workers (each holds about 170 MB of weights plus the table's own share) for tables up to about
- * 1000 x 20, and one for bigger ones, instead of one per processor thread.
+ * runs two workers (each holds about 130 MB of weights plus the table's own share) for tables up to about
+ * 2000 x 20, and one for bigger ones, instead of one per processor thread.
  */
 export function deviceMemoryGuess({ deviceMemory, userAgent = "", platform = "", maxTouchPoints = 0, mobile = false } = {}) {
   if (deviceMemory > 0) return deviceMemory;
@@ -1282,7 +1285,7 @@ function startPage() {
       const weightsBlob = await getWeights(m.kind);
       const rows = m.features ? x.length / m.features : 0;
       if (!rows) throw new Error("there are no rows under the header line");
-      const workers = inPage() ? 1 : planWorkers({ members: m.members, cores, deviceMemoryGB, perWorkerBytes: 176e6 + 2 * m.bytes / m.members });
+      const workers = inPage() ? 1 : planWorkers({ members: m.members, cores, deviceMemoryGB, perWorkerBytes: WEIGHTS_MEMORY + 2 * m.bytes / m.members });
       const began = performance.now();
       say(status, `Predicting ${rows.toLocaleString()} row${rows === 1 ? "" : "s"}.`);
       // the card if there is a real one (or the visitor chose it): prediction is where it gains most

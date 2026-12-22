@@ -47,7 +47,7 @@ With the regression checkpoint the same two commands fit a numeric target and pr
 Text columns become categories, empty cells are missing values, more than 10 classes are handled.
 
 Library entry points: `table::{fit_classifier, Classifier, fit_regressor, Regressor}`; `predict::Stats` (atomic
-counters for your metrics); `warm::Warm` (the in-memory tier); `store::{ReadAt, Storage, MemStore}` (bring your
+counters for your metrics); `model::ModelBuilder` (load weights that arrive in pieces); `warm::Warm` (the in-memory tier); `store::{ReadAt, Storage, MemStore}` (bring your
 own storage); `crypt::Sealed`; `gpu::Gpu`.
 
 ## Browser / Node
@@ -58,7 +58,9 @@ node scripts/test-wasm.cjs              # fits and predicts under Node and compa
 ```
 
 ```js
-const weights = new Weights(bytesOfCkptOrTirs);            // accepts the published .ckpt directly
+const loader = new WeightsBuilder();                       // takes a weight file in pieces, never holding it whole
+for (let p = await pieces.read(); !p.done; p = await pieces.read()) loader.push(p.value);   // e.g. response.body.getReader()
+const weights = loader.finish();                           // from a published .ckpt: toBundle(bytes, true) first
 const fitted = weights.fitClassifier(x, y, rows, features, 8, "i16");   // Uint8Array you can store anywhere
 const proba = weights.predictProba(fitted, xNew, newRows);
 ```
@@ -164,7 +166,6 @@ stages of fitting and prediction. Label-digit tables keep their column stage on 
   in-context attention. Not tried: folding each layer norm into the matrix after it, half-precision floats where
   the card offers them. In a browser, more than 10 classes is left to the processor by default (the column stage
   then runs on one processor thread beside the card).
-* Browser: streaming a model over the network instead of holding it in memory.
 * Gradient training (pre-training or fine-tuning).
 * Speed on batches: the reference's matrix library is still about 2x ahead on 64 rows.
 

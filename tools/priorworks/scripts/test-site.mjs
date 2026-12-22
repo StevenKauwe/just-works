@@ -60,9 +60,9 @@ check(app.planWorkers({ members: 8, cores: 16, deviceMemoryGB: 8 }) === 8 && app
   const g = (o) => app.deviceMemoryGuess(o);
   check(g({ deviceMemory: 8 }) === 8 && g({ userAgent: iphone }) === 1 && g({ userAgent: "Macintosh", platform: "MacIntel", maxTouchPoints: 5 }) === 1 && g({ userAgent: "Macintosh", platform: "MacIntel" }) === 4 && g({ mobile: true }) === 1, "deviceMemoryGuess(): what the browser reports; else 1 GB on a phone or tablet (an iPad calling itself a Mac), 4 GB otherwise");
   const small = app.estimate({ rows: 150, features: 4, classes: 3, members: 8, workers: 1, rate: 5e9 });
-  const mid = app.estimate({ rows: 2000, features: 20, classes: 3, members: 8, workers: 1, rate: 5e9 });
+  const mid = app.estimate({ rows: 3000, features: 20, classes: 3, members: 8, workers: 1, rate: 5e9 });
   const onPhone = (e) => app.planWorkers({ members: 8, cores: 6, deviceMemoryGB: g({ userAgent: iphone }), perWorkerBytes: e.perWorkerBytes });
-  check(onPhone(small) === 2 && onPhone(mid) === 1, `on an iPhone: 2 workers for the example table (${app.formatBytes(small.perWorkerBytes)} each), 1 for 2000 x 20 (${app.formatBytes(mid.perWorkerBytes)})`);
+  check(onPhone(small) === 2 && onPhone(mid) === 1, `on an iPhone: 2 workers for the example table (${app.formatBytes(small.perWorkerBytes)} each), 1 for 3000 x 20 (${app.formatBytes(mid.perWorkerBytes)})`);
 }
 {
   // The engine's builds: the browser's own WebAssembly.validate is asked about tiny test modules. Node accepts

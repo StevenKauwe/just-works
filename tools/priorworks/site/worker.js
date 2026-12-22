@@ -94,6 +94,19 @@ async function bootBest() {
 const mem = () => engine.memoryBytes();
 const bytesOf = async (blob) => new Uint8Array(await blob.arrayBuffer());
 
+/** The weights in a weight file, read piece by piece so that the engine never holds the whole file. */
+async function readWeights(blob) {
+  const builder = new engine.WeightsBuilder();
+  const pieces = blob.stream().getReader();
+  try {
+    for (let p = await pieces.read(); !p.done; p = await pieces.read()) builder.push(p.value);
+  } catch (e) {
+    builder.free();
+    throw e;
+  }
+  return builder.finish(); // uses the builder up
+}
+
 function weights(kind) {
   if (!held[kind]) throw new Error(`the ${kind} model is not loaded in this worker`);
   return held[kind];
@@ -165,7 +178,7 @@ const ops = {
   async load({ kind, blob }) {
     if (!held[kind]) {
       for (const k of Object.keys(held)) { held[k].free(); delete held[k]; }
-      const w = new engine.Weights(await bytesOf(blob));
+      const w = await readWeights(blob);
       if (w.isRegression !== (kind === "regressor")) { w.free(); throw new Error(`these weights are not a ${kind}`); }
       held[kind] = w;
     }

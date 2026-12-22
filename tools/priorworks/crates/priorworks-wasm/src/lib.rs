@@ -1,12 +1,16 @@
 //! priorworks for JavaScript: load weights, fit a table, predict, all on bytes held in memory.
 //!
 //! ```js
-//! const weights = new Weights(new Uint8Array(await (await fetch("classifier-v2.tirs")).arrayBuffer()));
+//! const loader = new WeightsBuilder();
+//! const pieces = (await fetch("classifier-v2.tirs")).body.getReader();
+//! for (let p = await pieces.read(); !p.done; p = await pieces.read()) loader.push(p.value);
+//! const weights = loader.finish();
 //! const fitted = weights.fitClassifier(x /* Float64Array, rows*features, NaN = missing */, y /* Uint32Array */, rows, features, 8, "i16");
 //! const proba = weights.predictProba(fitted, xNew, newRows);   // Float64Array, newRows * classes
 //! ```
 //!
-//! `Weights` accepts this project's weight file (full or half size) or a published `.ckpt` checkpoint as downloaded.
+//! `WeightsBuilder` takes this project's weight file (full or half size) in pieces, so the file is never held whole.
+//! `toBundle` makes one from a published `.ckpt` checkpoint.
 //! A fitted model is plain bytes (`Uint8Array`): keep it in IndexedDB, a file, or a server.
 //!
 //! WebAssembly has one thread per instance here. To use several processor cores, run several Web Workers, each
@@ -26,7 +30,7 @@
 use priorworks::csv::{Schema, describe, parse};
 use priorworks::fit::{FitOpts, Kv};
 use priorworks::gpu::{Gpu, VramTier};
-use priorworks::model::{Load, Model};
+use priorworks::model::{Load, Model, ModelBuilder};
 use priorworks::predict::{IclWeights, PredictOpts, Stats};
 use priorworks::store::{Bundle, MemStore};
 use priorworks::table::{Classifier, ClassifierOpts, Regressor, finish_proba, fit_classifier_on, fit_classifier_on_async, fit_regressor_on, fit_regressor_on_async, member_count};
@@ -268,16 +272,31 @@ pub fn combine_proba(sums: &[f64], classes: usize, members: usize, temperature: 
     p
 }
 
+/// Loads `Weights` from a weight file that arrives in pieces: `push` them in order, then `finish`.
 #[wasm_bindgen]
-impl Weights {
-    /// From the bytes of a weight bundle, or of a published PyTorch checkpoint.
+pub struct WeightsBuilder(ModelBuilder);
+
+#[wasm_bindgen]
+impl WeightsBuilder {
     #[wasm_bindgen(constructor)]
-    pub fn new(bytes: Vec<u8>) -> Result<Weights, JsError> {
-        let bytes = priorworks::ckpt::bundle_bytes(bytes, false).map_err(err)?;
-        let bundle = Bundle::from_source(Box::new(Arc::new(bytes))).map_err(err)?;
-        Ok(Weights { model: Rc::new(Model::load(&bundle, Load::Fit).map_err(err)?) })
+    #[allow(clippy::new_without_default)]
+    pub fn new() -> WeightsBuilder {
+        WeightsBuilder(ModelBuilder::new(Load::Fit))
     }
 
+    /// The next piece of the file, cut anywhere. Throws if this is not a weight file.
+    pub fn push(&mut self, piece: &[u8]) -> Result<(), JsError> {
+        self.0.push(piece).map_err(err)
+    }
+
+    /// The weights, once every piece is in; the builder is used up. Throws if the file stopped early.
+    pub fn finish(self) -> Result<Weights, JsError> {
+        Ok(Weights { model: Rc::new(self.0.finish().map_err(err)?) })
+    }
+}
+
+#[wasm_bindgen]
+impl Weights {
     /// True for the regression checkpoint, false for the classifier.
     #[wasm_bindgen(getter, js_name = isRegression)]
     pub fn is_regression(&self) -> bool {
