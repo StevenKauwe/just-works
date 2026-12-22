@@ -9,8 +9,8 @@ or its data: no product names, no customer names, no examples, tests, comments o
 test data are made up and neutral. If a change only makes sense for one product, it belongs in that product's
 repository, not here.
 
-- `just hooks` once per clone. The privacy hook refuses secrets, personal data, home-folder paths, private names and
-  meta-documents (handoffs, session notes); never bypass it with `--no-verify`.
+- `just setup` once per clone: it turns on the hooks. The privacy hook refuses secrets, personal data, home-folder
+  paths, private names and meta-documents (handoffs, session notes); never bypass it with `--no-verify`.
 - `just ci` before you push or merge: it runs `just <tool> check` for every tool the change reaches and `just check-cli`
   when it touches `cli/` or `shared/`.
 - Library tools only: a library crate, a thin CLI and a thin WASM binding. Apps live in their own repositories.

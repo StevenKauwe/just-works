@@ -8,12 +8,11 @@ Every tool here is **generic**: a general-purpose building block with no product
 Apps and products that use these tools live in their own repositories and depend on them.
 
 ```sh
-brew install just rustup    # or: https://rustup.rs, then cargo install just
-just setup                  # Rust targets and the matching wasm-bindgen CLI
+brew install just rustup node uv    # or each project's own installer
+just setup                  # once per clone: Rust targets, the matching wasm-bindgen CLI and the privacy hooks
 just                        # every recipe, tool by tool
 just <tool> check           # every check for that tool
 just ci                     # every check a change since origin/main needs
-just hooks                  # once per clone: refuse commits that leak secrets, personal data or private paths
 ```
 
 The hooks (`.githooks/`, needs [uv](https://docs.astral.sh/uv/)) run `scripts/privacy-check.py` on every commit's added
@@ -22,8 +21,9 @@ local [Privacy Filter](https://github.com/openai/privacy-filter) model (on your 
 cloud agent sessions skip it). `just privacy` scans the whole tree. A finding
 that is meant to be public goes in `.privacy-allow`.
 
-`just doctor` says what is missing and how to fix it. `jw` (in `cli/`) is the command line behind the recipes;
-`cargo run -q -p jw -- --help` lists it, and `--json` makes its output easy for scripts and agents.
+`just doctor` says what is missing and how to fix it, down to the programs only some tools need. `jw` (in
+`cli/`) is the command line behind the recipes; `cargo run -q -p jw -- --help` lists it, and `--json` makes its output
+easy for scripts and agents.
 
 What the tools make (models, transcripts, timing maps, frames, paintings) goes into one local store,
 `~/.just-works`, by id and name, with where it came from; one tool's result is another's input, and a size budget

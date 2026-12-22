@@ -24,6 +24,7 @@ A tool is a folder `tools/<tool>/` (lower-case, hyphens) with:
   ```toml
   summary = "One line: what it does."
   needs = []        # tools this one uses beyond its crates (a command line its tests run); see below
+  programs = []     # optional: programs `check` runs that `just setup` doesn't bring (`jw doctor` looks for them)
   web = "dist"      # optional: the folder `just <tool> web` fills; published at /<tool>/
   ```
 

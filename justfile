@@ -18,11 +18,11 @@ mod speechworks 'tools/speechworks'
 default:
     @just --list --list-submodules
 
-# Install what every tool needs to build: Rust targets and the matching wasm-bindgen CLI.
+# Once per clone: the Rust targets, the matching wasm-bindgen CLI and the privacy hooks (scripts/privacy-check.py).
 setup:
     cargo run -q -p jw -- setup
 
-# Say what is missing or mismatched on this machine, and how to fix it.
+# Say what is missing or mismatched on this machine and in this clone, and how to fix it.
 doctor:
     cargo run -q -p jw -- doctor
 
@@ -51,10 +51,6 @@ ci base="origin/main":
         times+=("$((SECONDS - start))s  $check")
     done
     printf '%s\n' "ci: passed" "${times[@]}"
-
-# Turn on the privacy hooks for this clone (scripts/privacy-check.py; needs uv).
-hooks:
-    git config core.hooksPath .githooks
 
 # Scan every tracked file for secrets, personal data, private paths and names, and meta-documents.
 privacy:

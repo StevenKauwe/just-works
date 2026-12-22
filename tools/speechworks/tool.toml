@@ -1,3 +1,4 @@
 summary = "Local speech in Rust, natively and in the browser: live dictation with Moonshine, and long-form text to speech with Kokoro."
 needs = []
+programs = ["npm"]
 web = "dist"
