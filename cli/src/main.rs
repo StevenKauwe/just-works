@@ -1,5 +1,6 @@
 //! `jw`: the just-works command line. The root justfile calls it; agents call it with `--json`.
 
+mod doctor;
 mod tools;
 
 use clap::{Parser, Subcommand};
@@ -23,9 +24,14 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Say what is missing on this machine, and how to fix it.
-    Doctor,
-    /// Install the Rust targets and the wasm-bindgen CLI the tools need.
+    /// Say what is missing on this machine and in this clone, and how to fix it. Fails when it is something everyone
+    /// needs; what only some work needs is listed as optional.
+    Doctor {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install the Rust targets and the wasm-bindgen CLI the tools need, turn on this clone's privacy hooks, and say
+    /// what is still missing.
     Setup,
     /// Print the checks a change since BASE needs: `just check-cli` when it touches the CLI or a shared crate, and
     /// `just <tool> check` for every tool it touches, following the crates' dependencies.
@@ -102,7 +108,7 @@ fn main() -> ExitCode {
     let root = repo_root();
     let result = match Cli::parse().command {
         Cmd::List { json } => list(&root, json),
-        Cmd::Doctor => doctor(&root),
+        Cmd::Doctor { json } => doctor::doctor(&root, json),
         Cmd::Setup => setup(&root),
         Cmd::Affected { base, all, json } => affected(&root, &base, all, json),
         Cmd::RunAll { recipe } => run_all(&root, &recipe),
@@ -166,50 +172,9 @@ fn output(cmd: &str, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-fn doctor(root: &Path) -> Result {
-    let mut problems = 0;
-    let mut check = |ok: bool, what: &str, fix: &str| {
-        if ok {
-            println!("ok       {what}");
-        } else {
-            problems += 1;
-            println!("missing  {what}\n         fix: {fix}");
-        }
-    };
-    check(
-        output("just", &["--version"]).is_some(),
-        "just",
-        "brew install just (or cargo install just)",
-    );
-    check(
-        output("rustup", &["--version"]).is_some(),
-        "rustup",
-        "https://rustup.rs",
-    );
-    let targets = output("rustup", &["target", "list", "--installed"]).unwrap_or_default();
-    check(
-        targets.lines().any(|t| t == "wasm32-unknown-unknown"),
-        "wasm32-unknown-unknown target",
-        "just setup",
-    );
-    if let Some(want) = locked_wasm_bindgen(root) {
-        let have = output("wasm-bindgen", &["--version"]).unwrap_or_default();
-        check(
-            have.ends_with(&want),
-            &format!("wasm-bindgen CLI {want}"),
-            "just setup",
-        );
-    }
-    check(
-        output("node", &["--version"]).is_some(),
-        "node (web tests)",
-        "brew install node",
-    );
-    if problems == 0 {
-        Ok(())
-    } else {
-        Err(format!("{problems} thing(s) to fix"))
-    }
+/// Whether the wasm-bindgen CLI on PATH is exactly this version.
+fn has_wasm_bindgen(version: &str) -> bool {
+    output("wasm-bindgen", &["--version"]) == Some(format!("wasm-bindgen {version}"))
 }
 
 fn run(cmd: &mut Command) -> Result {
@@ -227,19 +192,21 @@ fn setup(root: &Path) -> Result {
         "add",
         "wasm32-unknown-unknown",
     ]))?;
-    if let Some(v) = locked_wasm_bindgen(root) {
-        let have = output("wasm-bindgen", &["--version"]).unwrap_or_default();
-        if !have.ends_with(&v) {
-            run(Command::new("cargo").args([
-                "install",
-                "--locked",
-                "wasm-bindgen-cli",
-                "--version",
-                &v,
-            ]))?;
-        }
+    if let Some(v) = locked_wasm_bindgen(root)
+        && !has_wasm_bindgen(&v)
+    {
+        run(Command::new("cargo").args([
+            "install",
+            "--locked",
+            "wasm-bindgen-cli",
+            "--version",
+            &v,
+        ]))?;
     }
-    doctor(root)
+    run(Command::new("git")
+        .current_dir(root)
+        .args(["config", "core.hooksPath", ".githooks"]))?;
+    doctor::doctor(root, false)
 }
 
 fn affected(root: &Path, base: &str, all: bool, json: bool) -> Result {

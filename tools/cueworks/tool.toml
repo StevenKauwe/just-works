@@ -1,2 +1,3 @@
 summary = "Songs in, music videos out: a song's beats, bars, sections and lyric lines drive a film written in Rust and painted by BrushWorks."
 needs = []
+programs = ["ffmpeg"]

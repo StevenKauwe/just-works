@@ -15,6 +15,10 @@ pub struct Tool {
     /// command line its tests run: any change to them checks this one too.
     #[serde(default)]
     pub needs: Vec<String>,
+    /// Programs its `check` runs that `just setup` doesn't bring and not every tool needs, such as python3:
+    /// `jw doctor` looks for them.
+    #[serde(default)]
+    pub programs: Vec<String>,
     /// The folder (relative to the tool) that `just <tool> web` fills, published at /<tool>/.
     #[serde(default)]
     pub web: Option<String>,
@@ -232,6 +236,7 @@ mod tests {
             name: name.into(),
             summary: String::new(),
             needs: needs.iter().map(|s| s.to_string()).collect(),
+            programs: vec![],
             web: None,
         }
     }
