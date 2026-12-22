@@ -8,7 +8,8 @@ use std::{
 
 use brushworks_program::Program;
 use clap::{Args, Subcommand};
-use jw_store::{Artifact, Input, Options, Spec, Store};
+use jw_store::Artifact;
+use jw_store::{Input, Options, Spec, Store};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
