@@ -32,7 +32,7 @@ run it in a Web Worker, as [site/worker.js](site/worker.js) does.
 `just ocrworks wasm` builds `pkg/web/` (4.2 MB of WebAssembly, 1.3 MB gzipped; it needs 128-bit SIMD, which every
 browser has had since 2023). Serve the two weight files yourself, beside the page: `just ocrworks cli weights`
 downloads them pinned and prints where they are, and `new Engine` refuses any other bytes. `just ocrworks web` builds
-a demo page with everything in `dist/`: drop a picture on it, see the lines found, copy the text.
+a demo page with everything in `dist/`: choose, drop or paste a picture, see the lines found, copy the text.
 
 ### On every core
 

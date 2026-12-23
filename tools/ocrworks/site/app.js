@@ -19,6 +19,8 @@ function say(message, problem = false) {
   status.classList.toggle('problem', problem);
 }
 
+const reading = () => say(`Reading ${file.name || 'the picture'}…`);
+
 // The picture as shown (browsers turn a photo upright by its EXIF orientation, as the engine does), with each line's
 // box on it.
 async function draw(page, id) {
@@ -49,7 +51,7 @@ worker.addEventListener('message', async ({ data }) => {
   if (data.fatal) return fail(data.fatal);
   if (data.ready) {
     loaded = true;
-    if (file) say(`Reading ${file.name}…`);
+    if (file) reading();
     return;
   }
   if (data.id !== run) return;
@@ -61,7 +63,7 @@ worker.addEventListener('message', async ({ data }) => {
   const threads = `${page.device.threads} ${page.device.threads === 1 ? 'thread' : 'threads'}`;
   summary.textContent = `${count} · ${page.width} × ${page.height} · ${(ms / 1000).toFixed(2)} s · CPU, ${threads}`;
   result.hidden = false;
-  say(`Done: ${count}.`);
+  say(page.text ? `Done: ${count}.` : 'No text found.');
   try {
     await draw(page, data.id);
   } catch (error) {
@@ -77,7 +79,8 @@ async function load(next) {
   result.hidden = true;
   copy.hidden = true;
   summary.textContent = '';
-  say(loaded ? `Reading ${file.name}…` : 'Loading the text reader (about 14 MB, once)…');
+  if (loaded) reading();
+  else say('Loading the text reader (about 14 MB, once)…');
   try {
     const bytes = await next.arrayBuffer();
     if (id === run) worker.postMessage({ id, bytes }, [bytes]);
@@ -86,10 +89,14 @@ async function load(next) {
   }
 }
 
-copy.addEventListener('click', () => navigator.clipboard.writeText(text.textContent).then(
-  () => say('Copied the text.'),
-  () => say('This browser did not allow copying. Select the text and copy it instead.', true),
-));
+copy.addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(text.textContent); // No clipboard at all on a page served over plain HTTP.
+    say('Copied the text.');
+  } catch {
+    say('This browser did not allow copying. Select the text and copy it instead.', true);
+  }
+});
 
 picker.addEventListener('change', () => {
   load(picker.files[0]);
@@ -108,3 +115,12 @@ for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) {
     if (type === 'drop') load(event.dataTransfer.files[0]);
   });
 }
+
+window.addEventListener('paste', (event) => {
+  const files = Array.from(event.clipboardData?.files ?? []);
+  if (files.length === 0) return;
+  event.preventDefault();
+  const pasted = files.find(({ type }) => type.startsWith('image/'));
+  if (pasted) load(pasted);
+  else say('The pasted file is not a picture.', true);
+});
