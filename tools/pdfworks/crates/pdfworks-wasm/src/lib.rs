@@ -1,8 +1,12 @@
-//! pdfworks for JavaScript: `new Pdf(bytes)`, then each page's `text(i)` and `thumbnail(i, width, height)`.
-use js_sys::{Object, Reflect};
-use pdfworks::{Choice, Ran};
+//! pdfworks for JavaScript: `new Pdf(bytes)`, then each page's `text(i)` and `thumbnail(i, width, height)`, and
+//! `redact({boxes, find})` for a new PDF.
+use js_sys::JSON;
+use pdfworks::{Choice, Ran, Redacted, Redaction};
+use serde::Serialize;
 use std::str::FromStr;
 use wasm_bindgen::prelude::*;
+#[cfg(feature = "wasm-threads")]
+pub use wasm_bindgen_rayon::init_thread_pool;
 
 /// A PDF, read once (see pdfworks::open). Throws an Error saying why it can't be read.
 #[wasm_bindgen]
@@ -41,11 +45,55 @@ impl Pdf {
         max_height: u32,
         device: Option<String>,
     ) -> Result<Thumbnail, JsError> {
-        let choice =
-            Choice::from_str(device.as_deref().unwrap_or("auto")).map_err(|e| JsError::new(&e))?;
-        let ran = pdfworks::device(choice).map_err(|e| JsError::new(&e))?;
+        let ran = pdfworks::device(choice(device)?).map_err(|e| JsError::new(&e))?;
         let thumb = self.0.thumbnail(index as usize, max_width, max_height)?;
         Ok(Thumbnail(thumb, ran))
+    }
+
+    /// A new PDF without what `what` names (see pdfworks::Redaction): `{boxes: [{page, x, y, width, height}], find:
+    /// ["phrase"], reviewed: false, dpi: 200}`, each with a default; pages are 0-based and boxes in points from the
+    /// top left corner of the page as shown. Throws an Error, and returns no file, when it can't be sure. A name it
+    /// doesn't know is an Error too, so a misspelt option can't leave something in.
+    pub fn redact(&self, what: JsValue, device: Option<String>) -> Result<NewPdf, JsError> {
+        let ran = pdfworks::redaction_device(choice(device)?).map_err(|e| JsError::new(&e))?;
+        let what = JSON::stringify(&what)
+            .ok()
+            .and_then(|json| json.as_string())
+            .ok_or_else(|| JsError::new("redact takes an object: {boxes, find, reviewed, dpi}"))?;
+        let what: Redaction = serde_json::from_str(&what)?;
+        Ok(NewPdf(self.0.redact(&what)?, ran))
+    }
+}
+
+fn choice(device: Option<String>) -> Result<Choice, JsError> {
+    Choice::from_str(device.as_deref().unwrap_or("auto")).map_err(|e| JsError::new(&e))
+}
+
+/// A plain object.
+fn to_js(value: &impl Serialize) -> Result<JsValue, JsError> {
+    JSON::parse(&serde_json::to_string(value)?).map_err(|_| JsError::new("not JSON"))
+}
+
+/// A redacted PDF.
+#[wasm_bindgen]
+pub struct NewPdf(Redacted, Ran);
+
+#[wasm_bindgen]
+impl NewPdf {
+    /// The PDF file.
+    #[wasm_bindgen(getter)]
+    pub fn pdf(&self) -> Vec<u8> {
+        self.0.pdf.clone()
+    }
+    /// What was done (see pdfworks::Report): `{found_on: [pages], pages: [{dpi, boxes, words, words_left_out,
+    /// unsearchable, not_drawn}]}`.
+    #[wasm_bindgen(getter)]
+    pub fn report(&self) -> Result<JsValue, JsError> {
+        to_js(&self.0.report)
+    }
+    #[wasm_bindgen(getter)]
+    pub fn device(&self) -> Result<JsValue, JsError> {
+        to_js(&self.1)
     }
 }
 
@@ -68,23 +116,7 @@ impl Thumbnail {
         self.0.height
     }
     #[wasm_bindgen(getter)]
-    pub fn device(&self) -> Object {
-        let obj = Object::new();
-        let set = |key: &str, value: JsValue| {
-            Reflect::set(&obj, &key.into(), &value).unwrap_throw();
-        };
-        match &self.1 {
-            Ran::Cpu { threads, why } => {
-                set("kind", "cpu".into());
-                set("threads", (*threads as f64).into());
-                set("why", why.into());
-            }
-            Ran::Gpu { name, api } => {
-                set("kind", "gpu".into());
-                set("name", name.into());
-                set("api", api.into());
-            }
-        }
-        obj
+    pub fn device(&self) -> Result<JsValue, JsError> {
+        to_js(&self.1)
     }
 }

@@ -2,7 +2,7 @@
 name = "pdfworks"
 version = "0.1.0"
 edition.workspace = true
-description = "Read the text of each PDF page and render page thumbnails, natively and in the browser"
+description = "Read the text of each PDF page, render page thumbnails and redact, natively and in the browser"
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,11 @@ publish = false
 [dependencies]
 hayro = "0.10.0"
 png = "0.18.1"
+jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
+unicode-normalization = "0.1.26"
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
 jw-device = { path = "../../../../shared/jw-device" }
 
 [lints]

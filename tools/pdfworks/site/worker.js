@@ -1,9 +1,10 @@
 // PDFWorks worker: runs the wasm engine off the page's thread. It keeps the current PDF open and sends each
-// page back as soon as it is ready. A newer file stops the older run.
+// page back as soon as it is ready. A newer file stops the older run. A message with `redact` asks for a new PDF
+// without what it names.
 import init, { Pdf } from './pkg/pdfworks_wasm.js';
 
 const MAX_PAGES = 200;
-const THUMB = 256;
+const THUMB = 640;
 
 const words = (error) => error?.message || String(error);
 
@@ -52,8 +53,25 @@ function page(id, index) {
   self.postMessage(out, transfer);
 }
 
+function redact(id, what) {
+  let made;
+  try {
+    made = pdf.redact(what, 'auto');
+    const bytes = made.pdf;
+    self.postMessage({ id, redacted: bytes.buffer, report: made.report, device: made.device }, [bytes.buffer]);
+  } catch (error) {
+    self.postMessage({ id, redactError: words(error) });
+  } finally {
+    made?.free();
+  }
+}
+
 self.addEventListener('message', async ({ data }) => {
   const { id, bytes } = data;
+  if (data.redact) {
+    if (id === current && pdf) redact(id, data.redact);
+    return;
+  }
   current = id;
   const fatal = await ready;
   if (id !== current) return;

@@ -1,4 +1,4 @@
-// PDFWorks demo page: reads a PDF in the browser. The wasm engine runs in worker.js. Nothing is uploaded.
+// PDFWorks demo page: reads and redacts a PDF in the browser. The wasm engine runs in worker.js. Nothing is uploaded.
 
 const DOWN = 'The PDF reader could not start in this browser. Reload the page to try again.';
 
@@ -12,7 +12,15 @@ const summary = document.getElementById('summary');
 const results = document.getElementById('results');
 const downloadAll = document.getElementById('download');
 
+const form = document.getElementById('redact');
+const phrases = document.getElementById('phrases');
+const reviewed = document.getElementById('reviewed');
+const make = document.getElementById('make');
+const save = document.getElementById('save');
+const outcome = document.getElementById('outcome');
+
 const urls = new Set();
+let boxes = []; // { page, x, y, width, height } in points from the page's top left corner.
 let texts = [];
 let name = 'document';
 let run = 0; // Raised on every new file. Answers for an older file are dropped.
@@ -61,6 +69,102 @@ function sizeLine(size) {
   return real(width) && real(height) ? `${Math.round(width)} × ${Math.round(height)} pt` : 'size unknown';
 }
 
+function told(message, problem = false) {
+  outcome.textContent = message;
+  outcome.classList.toggle('problem', problem);
+}
+
+// A redacted PDF made before the last change is out of date: take it away.
+function changed() {
+  if (save.href) {
+    URL.revokeObjectURL(save.href);
+    urls.delete(save.href);
+    save.removeAttribute('href');
+  }
+  save.hidden = true;
+  make.disabled = false;
+  told('');
+}
+
+// Drag across a page's picture to draw a box; press a box to remove it.
+function drawable(picture, page, [width, height]) {
+  const sheet = el('div', 'thumb sheet');
+  sheet.append(picture);
+  const at = (event) => {
+    const frame = picture.getBoundingClientRect();
+    const part = (value) => Math.min(Math.max(value, 0), 1);
+    return [part((event.clientX - frame.left) / frame.width), part((event.clientY - frame.top) / frame.height)];
+  };
+  let from = null;
+  let mark = null;
+  const place = ([x, y]) => {
+    const [left, top] = [Math.min(x, from[0]), Math.min(y, from[1])];
+    const [w, h] = [Math.abs(x - from[0]), Math.abs(y - from[1])];
+    Object.assign(mark.style, { left: `${left * 100}%`, top: `${top * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` });
+    return { page, x: left * width, y: top * height, width: w * width, height: h * height };
+  };
+  const drop = () => {
+    mark?.remove();
+    from = mark = null;
+  };
+  sheet.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || event.target.closest('.box')) return;
+    from = at(event);
+    mark = el('button', 'box');
+    mark.type = 'button';
+    mark.setAttribute('aria-label', `Remove this box on page ${page + 1}`);
+    sheet.append(mark);
+    sheet.setPointerCapture(event.pointerId);
+    place(from);
+  });
+  sheet.addEventListener('pointermove', (event) => from && place(at(event)));
+  sheet.addEventListener('pointercancel', drop);
+  sheet.addEventListener('pointerup', (event) => {
+    if (!from) return;
+    const box = place(at(event));
+    if (box.width < 2 || box.height < 2) {
+      drop();
+      return;
+    }
+    const button = mark;
+    boxes.push(box);
+    button.addEventListener('click', () => {
+      boxes = boxes.filter((other) => other !== box);
+      button.remove();
+      changed();
+    });
+    from = mark = null;
+    changed();
+  });
+  return sheet;
+}
+
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  changed();
+  const find = phrases.value.split('\n').map((line) => line.trim()).filter(Boolean);
+  make.disabled = true;
+  told('Making the new PDF…');
+  worker.postMessage({ id: run, redact: { boxes, find, reviewed: reviewed.checked } });
+});
+for (const input of [phrases, reviewed]) input.addEventListener('input', changed);
+
+function redacted({ redacted: bytes, report }) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  urls.add(url);
+  save.href = url;
+  save.download = `${name}-redacted.pdf`;
+  save.hidden = false;
+  make.disabled = false;
+  const places = report.pages.reduce((sum, page) => sum + page.boxes.length, 0);
+  const left = report.pages.reduce((sum, page) => sum + page.words_left_out, 0);
+  const parts = [`Done: ${places} ${places === 1 ? 'box' : 'boxes'} blacked out. Open the new PDF and check it before you share it.`];
+  if (left) parts.push(`${left} words that don't clearly show on the page were left out of its text.`);
+  const lost = new Set(report.pages.flatMap((page) => page.not_drawn));
+  if (lost.size) parts.push(`Not in the new PDF: ${[...lost].join(', ')}.`);
+  told(parts.join(' '));
+}
+
 // Builds one page's card. The heading comes first for screen readers; CSS puts the picture beside it.
 function card(data) {
   const number = data.page + 1;
@@ -91,6 +195,8 @@ function card(data) {
     picture.alt = `Picture of page ${number}`;
     picture.width = data.width;
     picture.height = data.height;
+    picture.draggable = false;
+    if (data.size) picture = drawable(picture, data.page, data.size);
   } else {
     picture = el('p', 'thumb problem', `Could not draw this page: ${data.thumbError}`);
   }
@@ -113,6 +219,7 @@ function finish() {
   const seconds = ((performance.now() - started) / 1000).toFixed(2);
   summary.textContent = [count(total), `${seconds} s`, device].filter(Boolean).join(' · ');
   downloadAll.hidden = !texts.some((text) => text.trim() !== '');
+  form.hidden = false;
   progress.hidden = true;
   const parts = [total > shown ? `Showing the first ${shown} of ${count(total)}.` : `Done: ${count(total)}.`];
   if (failed) parts.push(`${count(failed)} had a problem: see the page.`);
@@ -135,7 +242,17 @@ worker.addEventListener('message', ({ data }) => {
     engineFailed(data.fatal);
     return;
   }
-  if (data.id !== run || !job) return;
+  if (data.id !== run) return;
+  if (data.redacted) {
+    redacted(data);
+    return;
+  }
+  if (data.redactError !== undefined) {
+    make.disabled = false;
+    told(`No PDF was made: ${data.redactError}.`, true);
+    return;
+  }
+  if (!job) return;
   if (data.error !== undefined) {
     job = null;
     progress.hidden = true;
@@ -164,6 +281,10 @@ async function load(file) {
   const mine = ++run;
   release();
   texts = [];
+  boxes = [];
+  form.hidden = true;
+  form.reset();
+  changed();
   results.replaceChildren();
   summary.textContent = '';
   downloadAll.hidden = true;

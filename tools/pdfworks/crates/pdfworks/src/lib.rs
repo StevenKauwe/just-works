@@ -1,7 +1,8 @@
-//! pdfworks: the text of each page of a PDF, and page thumbnails, natively and in WebAssembly.
+//! pdfworks: the text of each page of a PDF, page thumbnails, and redaction, natively and in WebAssembly.
 //!
 //! [`open`] reads a PDF once (decrypting it when it opens without a password); a [`Document`] then gives its page
-//! count, each page's [`Document::text`] and a PNG [`Document::thumbnail`] that fits a box. Parsing, fonts and
+//! count, each page's [`Document::text`], a PNG [`Document::thumbnail`] that fits a box, and a new PDF with boxes or
+//! phrases really gone ([`Document::redact`]). Parsing, fonts and
 //! rendering are [hayro](https://github.com/LaurenzV/hayro), pure Rust with the 14 standard PDF fonts built in.
 //!
 //! ```no_run
@@ -14,16 +15,22 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod output;
+mod redact;
 #[cfg(test)]
 mod tests;
 mod text;
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
+use hayro::kurbo::Affine;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 pub use jw_device::{Choice, Ran};
+pub use redact::{Area, DPI, PageReport, Redacted, Redaction, Report};
+use std::collections::BTreeSet;
 use std::fmt;
+pub use text::Unsearchable;
 
 /// The largest thumbnail side, in pixels.
 pub const MAX_SIDE: u32 = 4096;
@@ -43,7 +50,21 @@ pub fn device(choice: Choice) -> Result<Ran, String> {
     }
 }
 
-/// Why a PDF or a page can't be read.
+/// Why redaction runs on the CPU (see [`redaction_device`]).
+pub const REDACT_CPU_WHY: &str =
+    "hayro draws pages on the CPU; pages are redacted on every core at once";
+
+/// What runs [`Document::redact`] for a [`Choice`]: every CPU core, a page each. `gpu` is refused with the reason.
+pub fn redaction_device(choice: Choice) -> Result<Ran, String> {
+    let threads = rayon::current_num_threads();
+    match choice {
+        Choice::Gpu => Err(format!("pdfworks has no GPU path: {REDACT_CPU_WHY}")),
+        Choice::Cpu => Ok(Ran::cpu(threads, "asked for")),
+        Choice::Auto => Ok(Ran::cpu(threads, REDACT_CPU_WHY)),
+    }
+}
+
+/// Why a PDF or a page can't be read, or not redacted.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     /// The bytes don't start like a PDF (`%PDF-` in the first 1024 bytes).
@@ -64,8 +85,22 @@ pub enum Error {
     Thin { index: usize },
     /// A thumbnail box side outside 1..=[`MAX_SIDE`].
     Box(u32, u32),
-    /// Encoding the thumbnail failed.
+    /// Encoding a picture or the new PDF failed.
     Encode(String),
+    /// A redaction with no boxes and nothing to find.
+    NothingToRedact,
+    /// A resolution outside [`DPI`].
+    Dpi(u32),
+    /// Box `.0` (0-based) of a redaction is empty or not on its page.
+    Area(usize),
+    /// Phrase `.0` (0-based) has no letters, digits or signs.
+    EmptyPhrase(usize),
+    /// Phrase `.0` (0-based) is nowhere in the document's text.
+    NotFound(usize),
+    /// These pages (0-based) have something that can show words a text search can't read.
+    Unsearchable(Vec<(usize, BTreeSet<Unsearchable>)>),
+    /// The new PDF, read back, isn't what it should be. It is not returned.
+    Unproven,
 }
 
 impl fmt::Display for Error {
@@ -87,7 +122,37 @@ impl fmt::Display for Error {
                 f,
                 "the thumbnail box {w}×{h} must have sides from 1 to {MAX_SIDE}"
             ),
-            Error::Encode(e) => write!(f, "encoding the thumbnail: {e}"),
+            Error::Encode(e) => write!(f, "encoding failed: {e}"),
+            Error::NothingToRedact => write!(f, "nothing to redact: give a box or a phrase"),
+            Error::Dpi(dpi) => write!(
+                f,
+                "{dpi} pixels to the inch is outside {} to {}",
+                DPI.start(),
+                DPI.end()
+            ),
+            Error::Area(i) => write!(f, "box {} is empty or not on its page", i + 1),
+            Error::EmptyPhrase(i) => write!(f, "phrase {} has nothing to look for", i + 1),
+            Error::NotFound(i) => write!(
+                f,
+                "phrase {} is nowhere in the text, so nothing was redacted: check its spelling, or draw boxes",
+                i + 1
+            ),
+            Error::Unsearchable(pages) => {
+                write!(f, "a text search can't read everything here: ")?;
+                for (n, (page, what)) in pages.iter().enumerate() {
+                    let what: Vec<_> = what.iter().map(|w| w.to_string()).collect();
+                    let comma = if n > 0 { "; " } else { "" };
+                    write!(f, "{comma}page {} has {}", page + 1, what.join(", "))?;
+                }
+                write!(
+                    f,
+                    ". Look at these pages, draw boxes over what must go, and say they are reviewed"
+                )
+            }
+            Error::Unproven => write!(
+                f,
+                "the redacted PDF did not pass its own check, so it is not returned"
+            ),
         }
     }
 }
@@ -145,7 +210,8 @@ impl Document {
     /// starts a new line, a space where it leaves a gap of a word space or more. Invisible text (a scan's OCR
     /// layer) is included. A glyph whose font gives no Unicode for it is U+FFFD.
     pub fn text(&self, index: usize) -> Result<String, Error> {
-        Ok(text::extract(self.page(index)?, self.pdf.xref()))
+        let drawn = text::read(self.page(index)?, self.pdf.xref(), Affine::IDENTITY);
+        Ok(text::join(&drawn.glyphs))
     }
 
     /// Page `index` (0-based) rendered on white to fit inside `max_width`×`max_height` pixels, keeping its shape,
