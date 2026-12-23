@@ -37,6 +37,7 @@
     }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   html { -webkit-text-size-adjust: 100%; }
   body {
     margin: 0;
@@ -90,7 +91,6 @@
   }
 
   #result { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
-  #result[hidden] { display: none; }
   #picture { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: .5rem; background: #ffffff; }
   pre {
     margin: 0;
@@ -140,7 +140,7 @@
     <label class="drop" id="drop" for="picker">
       <input class="visually-hidden" id="picker" type="file" accept="image/png,image/jpeg,image/webp">
       <strong>Choose a picture</strong>
-      <span>or drop one here: JPEG, PNG or WebP.</span>
+      <span>or drop or paste one: JPEG, PNG or WebP.</span>
     </label>
 
     <p id="status" role="status" aria-live="polite"></p>
