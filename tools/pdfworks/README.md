@@ -46,7 +46,7 @@ made.free();
 pdf.free();
 ```
 
-`just pdfworks wasm` builds `pkg/web/` (5.9 MB of WebAssembly, 2.3 MB gzipped, 1.8 MB with Brotli; most of
+`just pdfworks wasm` builds `pkg/web/` (6.0 MB of WebAssembly, 2.3 MB gzipped, 1.8 MB with Brotli; most of
 it is hayro's decoders and the built-in fonts). Load it only on the page that works with PDFs, in a Web Worker so the
 page stays responsive. `just pdfworks threads` builds `pkg-threaded/`, which redacts several pages at once on a
 cross-origin-isolated page: call `await initThreadPool(4)` once after `init()`. Use four threads, not every core
@@ -85,11 +85,13 @@ Drawing a black box over text in a PDF leaves the text in the file. Cutting it o
 right, because a PDF can hold the same words in many places: hidden text, form values, notes, bookmarks, metadata,
 attached files, earlier versions. So PDFWorks doesn't edit the original at all:
 
-1. **Find** each phrase on each page, whatever its case, accents, spaces, hyphens and line breaks, and box it.
+1. **Find** each phrase on each page, whatever its case, accents, spaces, hyphens and line breaks, and box it. The
+   letters are read as drawn, by position and colour by colour, and a letter with a shadow or other copies is read as
+   one letter, however they were mixed when they were drawn.
 2. **Draw** every page as it shows, at 200 dots per inch (`dpi`, 72 to 600), and paint the boxes black in the pixels.
 3. **Write a new PDF** from those pixels, with invisible text over them so it can still be searched and copied. That
    text holds only letters that can be seen in the finished picture, and no word that touches a box.
-4. **Check:** open the new PDF, and fail unless it has every page and none of the phrases.
+4. **Check:** open the new PDF, search it the same way, and fail unless it has every page and none of the phrases.
 
 Nothing else from the original is passed to the part that writes the file, so nothing else can be left in it.
 
@@ -107,7 +109,11 @@ go, then say so with `reviewed: true` (`--reviewed`).
 - **Letters that look like plain bars or boxes** may not be reported as a drawing.
 - **A font can lie.** If it says its letters are other letters, a phrase in it isn't found. Box it.
 - **A phrase that runs from one page to the next isn't found.** Give its two halves.
-- **It can take too much.** Spaces are ignored, so "art is" is also found in "part is".
+- **Some shadows hide a phrase.** When each letter is drawn together with its copy, in the same colour, the phrase is
+  missed if the copy is more than 0.75 of the font size away, has another size or slant, or isn't the same way off for
+  each letter. Box it.
+- **It can take too much.** Spaces are ignored, so "art is" is also found in "part is". Two doubled letters in a row
+  look like a word and its copy, so "51" is also found in "5511".
 - **A box covers what you box.** One that cuts through a letter leaves the rest of the letter in the picture.
 - **A box shows how long the words were**, which can be a clue to what they said.
 - **Some text is only in the picture.** A scan's hidden text, and text drawn as outlines, with a pattern or by a font
@@ -156,6 +162,8 @@ best of 9 natively and of 3 in Chromium:
 |---|---|---|---|---|---|---|
 | 40 pages of text | 1.6 s | 0.25 s | 2.6 s | 1.0 s | 6.4 s | 10.7 MB |
 | 5 pages of photos | 0.41 s | 0.09 s | 0.80 s | 0.26 s | 0.21 s | 8.4 MB |
+
+Finding a phrase in the 40 pages takes 0.26 s in all on 12 threads, and 1.8 s on one.
 
 In the browser, text pages get slower again past four threads. The likely reason is that WebAssembly's memory
 allocator has a single lock and drawing text allocates a lot; we haven't proved it.

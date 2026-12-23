@@ -1,5 +1,5 @@
 //! Best-of-9 timings for each PDF given: opening it, redacting a box on its first page (which draws every page anew, on
-//! every core; RAYON_NUM_THREADS sets how many), each page's text, and each page's 256-pixel and 1024-pixel thumbnails. `cargo run --release -p pdfworks --example bench -- a.pdf b.pdf`
+//! every core; RAYON_NUM_THREADS sets how many), the same with a phrase to find (page 1's longest word), each page's text, and each page's 256-pixel and 1024-pixel thumbnails. `cargo run --release -p pdfworks --example bench -- a.pdf b.pdf`
 use std::time::{Duration, Instant};
 
 fn best(mut job: impl FnMut()) -> Duration {
@@ -29,8 +29,20 @@ fn main() {
             ..Default::default()
         };
         let redact = best(|| drop(doc.redact(&what).unwrap()));
+        let first = doc.text(0).unwrap();
+        let phrase = pdfworks::Redaction {
+            find: first
+                .split_whitespace()
+                .max_by_key(|w| w.len())
+                .map(str::to_string)
+                .into_iter()
+                .collect(),
+            reviewed: true,
+            ..what.clone()
+        };
+        let find = best(|| drop(doc.redact(&phrase).unwrap()));
         println!(
-            "{path}: {} pages, open {open:.1?}, redact {redact:.1?} to {} bytes",
+            "{path}: {} pages, open {open:.1?}, redact {redact:.1?}, with a phrase {find:.1?}, to {} bytes",
             doc.pages(),
             doc.redact(&what).unwrap().pdf.len()
         );
