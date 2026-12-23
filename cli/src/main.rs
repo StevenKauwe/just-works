@@ -33,9 +33,9 @@ enum Cmd {
     /// Install the Rust targets and the wasm-bindgen and cargo-deny CLIs the tools need, turn on this clone's privacy
     /// hooks, and say what is still missing.
     Setup,
-    /// Print the checks a change since BASE needs: `just deps` when it touches what the crates in Cargo.lock may be,
-    /// `just check-cli` when it touches the CLI or a shared crate, and `just <tool> check` for every tool it touches,
-    /// following the crates' dependencies.
+    /// Print the checks a change since BASE needs: `just privacy` when it touches the privacy check itself, `just deps`
+    /// when it touches what the crates in Cargo.lock may be, `just check-cli` when it touches the CLI or a shared
+    /// crate, and `just <tool> check` for every tool it touches, following the crates' dependencies.
     Affected {
         #[arg(long, default_value = "origin/main")]
         base: String,
@@ -234,7 +234,9 @@ fn affected(root: &Path, base: &str, all: bool, json: bool) -> Result {
     let a = match fork.as_deref().map(str::trim) {
         Some(fork) if !all => {
             // Committed or not, and new files too: what CI sees once this is pushed.
-            let diff = git(&["diff", "--name-only", fork]).ok_or("git diff failed")?;
+            // A moved file counts where it was as well as where it is.
+            let diff =
+                git(&["diff", "--name-only", "--no-renames", fork]).ok_or("git diff failed")?;
             let new = git(&["ls-files", "--others", "--exclude-standard"])
                 .ok_or("git ls-files failed")?;
             let changed: Vec<String> = diff.lines().chain(new.lines()).map(str::to_owned).collect();
@@ -259,6 +261,9 @@ fn affected(root: &Path, base: &str, all: bool, json: bool) -> Result {
     if json {
         println!("{}", serde_json::to_string(&a).map_err(|e| e.to_string())?);
     } else {
+        if a.privacy {
+            println!("just privacy");
+        }
         if a.deps {
             println!("just deps");
         }
