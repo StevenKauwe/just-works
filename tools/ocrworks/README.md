@@ -34,6 +34,24 @@ browser has had since 2023). Serve the two weight files yourself, beside the pag
 downloads them pinned and prints where they are, and `new Engine` refuses any other bytes. `just ocrworks web` builds
 a demo page with everything in `dist/`: drop a picture on it, see the lines found, copy the text.
 
+### On every core
+
+`just ocrworks threads` builds `pkg-threaded/` (5.5 MB, 1.4 MB gzipped), the same engine on several threads, for pages
+that are cross-origin isolated (served with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy:
+require-corp`). Start its threads once, in a Worker, before making an `Engine`; everything else is the same, and
+`page.device.threads` says how many ran. A page that may not be isolated picks when it loads:
+
+```js
+const threads = Math.min(navigator.hardwareConcurrency ?? 1, 32);
+const threaded = globalThis.crossOriginIsolated && threads > 1;
+const { default: init, Engine, initThreadPool } =
+  await import(threaded ? './pkg-threaded/ocrworks_wasm.js' : './pkg/ocrworks_wasm.js');
+await init();
+if (threaded) await initThreadPool(threads);
+```
+
+Serve all of `pkg-threaded/`, its `snippets/` folder included: that is the script its threads start from.
+
 ## On the command line
 
 ```sh
@@ -75,7 +93,7 @@ println!("{}", page.text());
 ## How it compares
 
 Against [tesseract.js](https://github.com/naptha/tesseract.js) 7.0.0 as it comes, on pages made up for this, both as
-WebAssembly under Node on an Apple M2 Max (best of 3, load average 3 to 21):
+WebAssembly on one core under Node on an Apple M2 Max (best of 3, load average 3 to 21):
 
 | | OCRWorks | tesseract.js |
 |---|---|---|
@@ -85,16 +103,24 @@ WebAssembly under Node on an Apple M2 Max (best of 3, load average 3 to 21):
 | one of those, 1800 × 2400 | **3.7 to 6.1 s** | 11 to 29 s |
 | to download, gzipped | 13 MB | **4 MB** |
 
-So take tesseract.js for clean scans and screenshots in a browser, and OCRWorks for photos, or natively from Rust.
+So take tesseract.js for clean scans and screenshots in a browser, and OCRWorks for photos, or natively from Rust. On
+[every core](#on-every-core) OCRWorks is also the faster on clean pages.
 
 ## Speed
 
 rten runs on the CPU only, so there is no GPU path; `--device gpu` says so. Natively it uses every physical core
-(on a Mac, the performance cores: 8 of an M2 Max's 12). The WebAssembly build runs on one; SIMD makes it 2 to 4 times
-as fast as without. On the same machine a 760 × 330 card takes 0.1 s natively and 0.8 s in WebAssembly, the 472-word
-page 0.6 to 1.5 s and 9.6 s, and a 3000 × 4000 page of 1,535 words 1.3 s and 17 s. Threads in WebAssembly are the next
-step ([IDEAS.md](../../IDEAS.md)). The WebAssembly build finds the same lines and boxes as the native one
-(`scripts/test-wasm.mjs`).
+(on a Mac, the performance cores: 8 of an M2 Max's 12). In a browser `pkg/web/` runs on one core, where SIMD makes it 2
+to 4 times as fast as without, and `pkg-threaded/` on as many as it is given. On the same machine (best of 3, under
+Node):
+
+| | natively | one core | 4 threads | 8 | 12 |
+|---|---|---|---|---|---|
+| 1700 × 2200 page, 472 words | 0.6 to 1.5 s | 8.4 s | 2.3 s | 1.3 s | 1.3 s |
+| 3000 × 4000 page, 1,535 words | 1.3 s | 15.4 s | 4.3 s | 2.5 s | 2.2 s |
+| 1800 × 2400 photo | 0.3 s | 3.6 s | 1.0 s | 0.6 s | 0.6 s |
+
+In Chrome 159 the 472-word page takes 1.5 s on 12 threads. The WebAssembly builds find the same lines and boxes as the
+native one (`scripts/test-wasm.mjs`, `scripts/test-threads.mjs`).
 
 ## Licences
 

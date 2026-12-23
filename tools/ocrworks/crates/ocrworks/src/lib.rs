@@ -73,8 +73,9 @@ pub const RECOGNITION: Weights = Weights {
 pub const CPU_WHY: &str = "rten, the network runtime, runs on the CPU only (SIMD, and every full-speed core natively); it has no GPU backend";
 
 /// What runs the networks for a [`Choice`]: the CPU, on rten's own thread pool natively (a thread for each physical
-/// core, only the performance cores on a Mac) and on one thread in WebAssembly built without threads. `gpu` is
-/// refused with the reason.
+/// core, only the performance cores on a Mac). WebAssembly runs on one thread, or, built with threads, on as many as
+/// its pool was started with: rten can't start a pool of its own there and uses rayon's. `gpu` is refused with the
+/// reason.
 pub fn device(choice: Choice) -> Result<Ran, String> {
     let threads = rten::thread_pool().run(rayon::current_num_threads);
     match choice {

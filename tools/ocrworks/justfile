@@ -8,14 +8,16 @@ default:
     @just --list ocrworks
 
 # What CI runs: formatting, lints (native and wasm), the tests (optimised: the networks are far too slow without),
-# the docs, and the WebAssembly build under Node against the native command line. Builds the page first.
-check: web
+# the docs, and both WebAssembly builds under Node: one thread against the native command line, then four threads
+# against one. Builds the page first.
+check: web threads
     cargo fmt {{crates}} --check
     cargo clippy {{crates}} --all-targets --locked -- -D warnings
     cargo clippy -p ocrworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
     cargo test -p ocrworks -p ocrworks-cli --release --locked
     RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
     node scripts/test-wasm.mjs
+    node scripts/test-threads.mjs
 
 # The command line, e.g. `just ocrworks cli read notice.jpg`.
 cli *args:
@@ -32,6 +34,10 @@ wasm:
     wasm-bindgen --target web --remove-name-section --out-dir pkg/web "$built"
     wasm-bindgen --target nodejs --out-dir pkg/node "$built"
     echo "ocrworks_wasm_bg.wasm: $(wc -c < pkg/web/ocrworks_wasm_bg.wasm | tr -d ' ') bytes, $(gzip -9c pkg/web/ocrworks_wasm_bg.wasm | wc -c | tr -d ' ') gzipped"
+
+# The engine on every core for cross-origin-isolated pages (pkg-threaded/): call `initThreadPool(n)` once first.
+threads:
+    ../../scripts/wasm-threaded.sh ocrworks-wasm wasm-threads plain pkg-threaded ocrworks_wasm
 
 # The page in dist/: site/ with the engine and the networks' pinned weights beside it. Serve dist/ from any static
 # host.
