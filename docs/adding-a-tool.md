@@ -50,6 +50,8 @@ Rules:
   tolerance, and speed changes come with before-and-after numbers.
 - One Cargo.lock and one Rust (`rust-toolchain.toml`) for the repo. Release profiles live in the root Cargo.toml.
   Crates two or more tools share live in `shared/` (`just check-cli` checks them).
+- Dependencies come from crates.io under a licence [deny.toml](../deny.toml) allows (`just deps`). A licence or crate
+  that asks for more than that gets its own line there, saying why it is fine to ship.
 - A tool uses another tool's crates by path. CI follows those dependencies through Cargo.lock by itself
   (`jw affected`); `needs` lists only what Cargo can't see, such as another tool's command line that this one's tests
   run.

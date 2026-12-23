@@ -1,0 +1,85 @@
+# What the crates in Cargo.lock may be: cargo-deny's policy for the whole workspace.
+# `just deps` checks licences, sources and bans, which change only with a commit, so `just ci` runs it for one that
+# touches Cargo.lock, a Cargo.toml or this file. `just advisories` checks known vulnerabilities, which appear without
+# a commit, so no change is held up by one.
+
+[graph]
+# What the tools are built for. A crate only other platforms pull in is not shipped.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "wasm32-unknown-unknown",
+]
+all-features = true
+
+[licenses]
+# Permissive, and fine to pass on inside a binary or WebAssembly with its notice. A licence offered as one of several
+# (`MIT OR LGPL-2.1-or-later`) needs only one of them here.
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "Unicode-3.0",
+    "Zlib",
+]
+# Licences that ask for more than the usual notice are allowed crate by crate, so a new one is looked at first.
+exceptions = [
+    # MPL-2.0 covers its own files only: used unmodified from crates.io, the program around them keeps its licence, and
+    # whoever gets a binary must be able to get those files' source (crates.io has it).
+    { crate = "symphonia", allow = ["MPL-2.0"] },
+    { crate = "symphonia-bundle-flac", allow = ["MPL-2.0"] },
+    { crate = "symphonia-bundle-mp3", allow = ["MPL-2.0"] },
+    { crate = "symphonia-codec-aac", allow = ["MPL-2.0"] },
+    { crate = "symphonia-codec-pcm", allow = ["MPL-2.0"] },
+    { crate = "symphonia-codec-vorbis", allow = ["MPL-2.0"] },
+    { crate = "symphonia-common", allow = ["MPL-2.0"] },
+    { crate = "symphonia-core", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-isomp4", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-mkv", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-ogg", allow = ["MPL-2.0"] },
+    { crate = "symphonia-format-riff", allow = ["MPL-2.0"] },
+    { crate = "symphonia-metadata", allow = ["MPL-2.0"] },
+    { crate = "symphonia-opus", allow = ["MPL-2.0"] },
+    # The IJG licence asks that a binary's documentation say it is based in part on the Independent JPEG Group's work:
+    # tools/pdfworks/LICENSE-third-party does.
+    { crate = "jpeg-encoder", allow = ["IJG"] },
+    # A data licence (the web's root certificates): free to pass on with its text.
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+]
+
+[bans]
+# Two versions of one crate cost build time, not safety.
+multiple-versions = "allow"
+# A `*` requirement is also how cargo records a path to a crate in this workspace, and cargo-deny refuses those for
+# every crate that could be published.
+wildcards = "allow"
+# What a user would have to install besides the tool (CLAUDE.md: no heavy dependencies).
+deny = [
+    { crate = "openssl-sys", reason = "links the system's OpenSSL; rustls is what the tools use" },
+    { crate = "cudarc", reason = "CUDA" },
+    { crate = "cust", reason = "CUDA" },
+    { crate = "cuda-driver-sys", reason = "CUDA" },
+    { crate = "cuda-runtime-sys", reason = "CUDA" },
+]
+
+[sources]
+# crates.io only.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+[advisories]
+# Vulnerabilities, unsound and yanked crates, and crates their authors have stopped maintaining, anywhere in the graph.
+# An entry in `ignore` names the advisory and says why it does not apply here.
+unmaintained = "all"
+unsound = "all"
+yanked = "deny"
+ignore = []

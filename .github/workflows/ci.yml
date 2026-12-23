@@ -19,6 +19,7 @@ jobs:
   plan:
     runs-on: ubuntu-24.04
     outputs:
+      deps: ${{ steps.affected.outputs.deps }}
       core: ${{ steps.affected.outputs.core }}
       tools: ${{ steps.affected.outputs.tools }}
       threads: ${{ steps.affected.outputs.threads }}
@@ -37,18 +38,39 @@ jobs:
             pull_request|push) plan=$(cargo run -q -p jw -- affected --base "$BASE" --json) ;;
             # Nightly and by hand: everything, unless nothing landed on main since the last night.
             *) if [ "$EVENT" = schedule ] && [ -z "$(git log -1 --since='24 hours ago' --format=%H)" ]; then
-                 plan='{"core":false,"tools":[]}'
+                 plan='{"deps":false,"core":false,"tools":[]}'
                else
                  plan=$(cargo run -q -p jw -- affected --all --json)
                fi ;;
           esac
           echo "$plan"
+          echo "deps=$(jq -c .deps <<<"$plan")" >> "$GITHUB_OUTPUT"
           echo "core=$(jq -c .core <<<"$plan")" >> "$GITHUB_OUTPUT"
           echo "tools=$(jq -c .tools <<<"$plan")" >> "$GITHUB_OUTPUT"
           threads=$(for t in $(jq -r '.tools[]' <<<"$plan"); do
             grep -q '^threads:' "tools/$t/justfile" && echo "$t"
           done | jq -Rnc '[inputs]')
           echo "threads=$threads" >> "$GITHUB_OUTPUT"
+
+  # deny.toml: licences, sources and bans when the change can have moved them; advisories, which appear without a
+  # commit, only on the nightly run and by hand, so they never fail a pull request.
+  deps:
+    needs: plan
+    if: needs.plan.outputs.deps == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - id: deny
+        run: |
+          echo "version=$(sed -n 's/^const CARGO_DENY: &str = "\(.*\)";$/\1/p' cli/src/main.rs)" >> "$GITHUB_OUTPUT"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,cargo-deny@${{ steps.deny.outputs.version }}
+      - run: just deps
+        if: needs.plan.outputs.deps == 'true'
+      - run: just advisories
+        if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
 
   # The jw CLI and the crates in shared/.
   cli:
@@ -119,12 +141,12 @@ jobs:
   # The one required check: green when the plan passed and every check it asked for passed; a check the change
   # does not touch is skipped, which counts as passing.
   ci:
-    needs: [plan, cli, check, threads]
+    needs: [plan, deps, cli, check, threads]
     if: always()
     runs-on: ubuntu-24.04
     steps:
       - run: |
           [ "${{ needs.plan.result }}" = success ] || exit 1
-          for r in "${{ needs.cli.result }}" "${{ needs.check.result }}" "${{ needs.threads.result }}"; do
+          for r in "${{ needs.deps.result }}" "${{ needs.cli.result }}" "${{ needs.check.result }}" "${{ needs.threads.result }}"; do
             case "$r" in success|skipped) ;; *) exit 1 ;; esac
           done

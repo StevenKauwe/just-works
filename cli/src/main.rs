@@ -30,11 +30,12 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Install the Rust targets and the wasm-bindgen CLI the tools need, turn on this clone's privacy hooks, and say
-    /// what is still missing.
+    /// Install the Rust targets and the wasm-bindgen and cargo-deny CLIs the tools need, turn on this clone's privacy
+    /// hooks, and say what is still missing.
     Setup,
-    /// Print the checks a change since BASE needs: `just check-cli` when it touches the CLI or a shared crate, and
-    /// `just <tool> check` for every tool it touches, following the crates' dependencies.
+    /// Print the checks a change since BASE needs: `just deps` when it touches what the crates in Cargo.lock may be,
+    /// `just check-cli` when it touches the CLI or a shared crate, and `just <tool> check` for every tool it touches,
+    /// following the crates' dependencies.
     Affected {
         #[arg(long, default_value = "origin/main")]
         base: String,
@@ -172,9 +173,12 @@ fn output(cmd: &str, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-/// Whether the wasm-bindgen CLI on PATH is exactly this version.
-fn has_wasm_bindgen(version: &str) -> bool {
-    output("wasm-bindgen", &["--version"]) == Some(format!("wasm-bindgen {version}"))
+/// The cargo-deny that `just deps` and `just advisories` run (deny.toml). CI reads this line too.
+const CARGO_DENY: &str = "0.22.3";
+
+/// Whether the command line tool on PATH is exactly this version, as its `--version` says it.
+fn has_version(program: &str, version: &str) -> bool {
+    output(program, &["--version"]) == Some(format!("{program} {version}"))
 }
 
 fn run(cmd: &mut Command) -> Result {
@@ -193,20 +197,21 @@ fn setup(root: &Path) -> Result {
         "wasm32-unknown-unknown",
     ]))?;
     if let Some(v) = locked_wasm_bindgen(root)
-        && !has_wasm_bindgen(&v)
+        && !has_version("wasm-bindgen", &v)
     {
-        run(Command::new("cargo").args([
-            "install",
-            "--locked",
-            "wasm-bindgen-cli",
-            "--version",
-            &v,
-        ]))?;
+        install("wasm-bindgen-cli", &v)?;
+    }
+    if !has_version("cargo-deny", CARGO_DENY) {
+        install("cargo-deny", CARGO_DENY)?;
     }
     run(Command::new("git")
         .current_dir(root)
         .args(["config", "core.hooksPath", ".githooks"]))?;
     doctor::doctor(root, false)
+}
+
+fn install(package: &str, version: &str) -> Result {
+    run(Command::new("cargo").args(["install", "--locked", package, "--version", version]))
 }
 
 fn affected(root: &Path, base: &str, all: bool, json: bool) -> Result {
@@ -254,6 +259,9 @@ fn affected(root: &Path, base: &str, all: bool, json: bool) -> Result {
     if json {
         println!("{}", serde_json::to_string(&a).map_err(|e| e.to_string())?);
     } else {
+        if a.deps {
+            println!("just deps");
+        }
         if a.core {
             println!("just check-cli");
         }
