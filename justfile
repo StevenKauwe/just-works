@@ -13,6 +13,7 @@ mod ocrworks 'tools/ocrworks'
 mod pdfworks 'tools/pdfworks'
 mod photoworks 'tools/photoworks'
 mod priorworks 'tools/priorworks'
+mod searchworks 'tools/searchworks'
 mod sheetworks 'tools/sheetworks'
 mod speechworks 'tools/speechworks'
 

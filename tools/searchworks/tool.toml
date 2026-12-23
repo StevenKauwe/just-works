@@ -1,0 +1,2 @@
+summary = "Full-text search for a static site: one index file built at publish, searched on the reader's device, natively or in WebAssembly."
+needs = []

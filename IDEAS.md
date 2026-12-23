@@ -23,7 +23,10 @@ platform (MyCityWebsite) uses it. Status: idea, in progress, shipped, rejected.
 | PDF text in reading order by position, and passwords | idea | PDFWorks keeps drawing order and refuses password-protected files; sort lines and columns by position, take a password | [PDFWorks](tools/pdfworks) | maybe |
 | Smaller and faster PDF engine | idea | PDFWorks' WebAssembly is 5.3 MB (2.1 MB gzipped) and draws on one core; measure leaving out JPEG 2000 and JBIG2, and vello_cpu's threads natively | [PDFWorks](tools/pdfworks) | maybe |
 | PDF redaction | idea | Remove text and metadata for real, not with black boxes | | maybe |
-| Full-text search index for a static site | idea | Algolia or a search server; build the index at publish, query in WASM | | maybe: customer sites |
+| Full-text search index for a static site | shipped | Algolia or a search server did this; SearchWorks builds one index file at publish and searches it on the reader's device | [SearchWorks](tools/searchworks) | no |
+| Search index straight from a folder of HTML | idea | SearchWorks takes pages as JSON; read a built site's HTML with a real parser (html5ever), leaving out menus and footers | [SearchWorks](tools/searchworks) | no |
+| Word forms and synonyms in search | idea | SearchWorks matches the start of a word, so "baking" doesn't find "bake"; Snowball stemmers by language, and a synonym list | [SearchWorks](tools/searchworks) | no |
+| Search over many thousands of pages | idea | SearchWorks loads its whole index, 1.8 MB gzipped at 1,000 pages; Pagefind already fetches only the parts a query needs (about 0.15 MB), so use that, and split SearchWorks' file only for something Pagefind can't do | [SearchWorks](tools/searchworks) | no |
 | Spell and grammar checking | idea | Grammarly-like checks with a local dictionary | | maybe: portal editing |
 | Document conversion (DOCX, Markdown, HTML) | idea | pandoc or a conversion API | | maybe: intake |
 | Signing and verifying files (Ed25519, minisign) | idea | Receipts and proofs without a signing service | | maybe |

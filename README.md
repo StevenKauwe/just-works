@@ -46,6 +46,7 @@ shows it, and `jw queue run gpu -- <command>` puts any command in it: [docs/queu
 | [PDFWorks](tools/pdfworks) | PDFs read on the device: each page's text in words and lines, and page thumbnails as PNG, natively or in the browser. |
 | [PhotoWorks](tools/photoworks) | Photos safe to share: strips location, camera and editing details from JPEG, PNG and WebP without re-encoding a pixel, natively or in the browser (50 KB of WebAssembly). |
 | [PriorWorks](tools/priorworks) | TabICL v2 tabular prediction in safe Rust: fit and predict natively or entirely in the browser ([try it](https://stevenkauwe.github.io/tabicl-anywhere/)) |
+| [SearchWorks](tools/searchworks) | Full-text search for a static site with no server: one index file built when you publish, searched on the reader's device as they type, natively or in the browser. |
 | [SheetWorks](tools/sheetworks) | Workbooks as the way in: a reviewed JSON mapping, with Starlark for what a mapping can't say, reads a sheet into typed rows, makes every assumption a visible knob column and plans the exact cells to write back, natively or in the browser. |
 | [SpeechWorks](tools/speechworks) | Local speech in Rust, natively and in the browser: live dictation and word-timed file transcription with Moonshine, and long-form text to speech with Kokoro. |
 
