@@ -1,6 +1,6 @@
-//! `just ci`, the check before every merge, with a stand-in `cargo` that prints a made-up plan: it passes only when the
+//! What `just ci`, the check before every merge, relies on. First `just ci` itself, with a stand-in `cargo` that prints a made-up plan: it passes only when the
 //! plan was made and every check in it passed. One test, case after case: on Linux a script can't run while another
-//! thread's new process still holds it open for writing.
+//! thread's new process still holds it open for writing. Then the workspace's targets.
 #![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;
@@ -51,4 +51,41 @@ fn passes_only_when_the_plan_was_made_and_every_check_passed() {
     assert!(!out.status.success(), "{text}");
     assert!(text.contains("ci: failed: test 1 = 2"), "{text}");
     assert!(!text.contains("\nthree\n"), "{text}");
+}
+
+/// `cargo doc` writes a binary and another package's library of one name to the same pages, at the same time, and now
+/// and then fails (cargo#6313). Such a binary says `doc = false`. (Within one package cargo leaves the binary out.)
+#[test]
+fn no_binary_documents_over_a_library() {
+    let out = Command::new("cargo")
+        .args(["metadata", "--no-deps", "--format-version", "1", "--locked"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let meta: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    // Each documented target: its package, whether it is a binary, and its pages' folder, where `-` is `_`.
+    let mut targets = Vec::new();
+    for p in meta["packages"].as_array().unwrap() {
+        for t in p["targets"].as_array().unwrap() {
+            if t["doc"] == true {
+                let pages = t["name"].as_str().unwrap().replace('-', "_");
+                targets.push((p["name"].as_str().unwrap(), t["kind"][0] == "bin", pages));
+            }
+        }
+    }
+    assert!(targets.iter().any(|t| !t.1));
+    let clashing: Vec<&str> = targets
+        .iter()
+        .filter(|(package, bin, pages)| {
+            *bin && targets
+                .iter()
+                .any(|(other, is_bin, theirs)| !is_bin && other != package && theirs == pages)
+        })
+        .map(|t| t.0)
+        .collect();
+    assert!(
+        clashing.is_empty(),
+        "add `doc = false` to the binary of: {clashing:?}"
+    );
 }

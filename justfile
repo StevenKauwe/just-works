@@ -20,7 +20,8 @@ mod speechworks 'tools/speechworks'
 default:
     @just --list --list-submodules
 
-# Once per clone: the Rust targets, the matching wasm-bindgen CLI and the privacy hooks (scripts/privacy-check.py).
+# Once per clone: the Rust targets, the pinned wasm-bindgen and cargo-deny CLIs and the privacy hooks
+# (scripts/privacy-check.py).
 setup:
     cargo run -q -p jw -- setup
 
@@ -53,6 +54,15 @@ ci base="origin/main":
         times+=("$((SECONDS - start))s  $check")
     done
     printf '%s\n' "ci: passed" "${times[@]}"
+
+# Licences, sources and bans of the crates in Cargo.lock (deny.toml): what `just ci` runs when they can have changed.
+deps:
+    cargo deny --locked check licenses bans sources
+
+# Known vulnerabilities and unmaintained, unsound or yanked crates in Cargo.lock (needs the network). They appear
+# without a commit, so `just ci` leaves them out; CI's nightly run includes them.
+advisories:
+    cargo deny --locked check advisories
 
 # Scan every tracked file for secrets, personal data, private paths and names, and meta-documents.
 privacy:

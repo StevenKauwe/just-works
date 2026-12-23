@@ -57,10 +57,11 @@ pub fn load(root: &Path) -> Result<Vec<Tool>, String> {
     Ok(tools)
 }
 
-/// What a change touches: whether `just check-cli` must run (the jw CLI or a crate in shared/), and the tools whose
-/// `check` must run.
+/// What a change touches: whether `just deps` must run (deny.toml against Cargo.lock and the manifests), whether
+/// `just check-cli` must (the jw CLI or a crate in shared/), and the tools whose `check` must.
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub struct Affected {
+    pub deps: bool,
     pub core: bool,
     pub tools: Vec<String>,
 }
@@ -68,6 +69,7 @@ pub struct Affected {
 impl Affected {
     pub fn all(tools: &[Tool]) -> Affected {
         Affected {
+            deps: true,
             core: true,
             tools: tools.iter().map(|t| t.name.clone()).collect(),
         }
@@ -133,12 +135,21 @@ pub fn lock_changes(
         .collect()
 }
 
+/// Whether a change to this file can move what `just deps` reads: the lock, a manifest or the policy itself.
+fn is_dependency_file(path: &str) -> bool {
+    path == "Cargo.lock"
+        || path == "deny.toml"
+        || Path::new(path)
+            .file_name()
+            .is_some_and(|f| f == "Cargo.toml")
+}
+
 /// What a change touches. `changed` is the changed files (`None`: unknown, which checks everything) and
 /// `lock_changed` the packages whose Cargo.lock entries changed. A changed file inside a crate changes that crate,
 /// and a changed crate or locked package checks every workspace crate that uses it, directly or not, and so the
 /// tools (or the CLI and shared crates) those live in. Any other file in tools/<tool>/ checks that tool. Docs check
-/// nothing, the root justfile checks the CLI, and every other file (the root Cargo.toml, the toolchain, CI) checks
-/// everything.
+/// nothing, the root justfile checks the CLI, deny.toml checks only the dependencies, and every other file (the root
+/// Cargo.toml, the toolchain, CI) checks everything. Cargo.lock, any Cargo.toml and deny.toml also run `just deps`.
 pub fn affected(
     tools: &[Tool],
     crates: &Crates,
@@ -164,6 +175,8 @@ pub fn affected(
             hit.insert(tool.to_owned());
         } else if path == "Cargo.lock" {
             // Read package by package: `lock_changed`.
+        } else if path == "deny.toml" {
+            // Only `just deps` reads it.
         } else if path == "justfile" {
             // Every tool's recipes live in its own justfile; this one holds check-cli and the jw recipes.
             core = true;
@@ -206,6 +219,7 @@ pub fn affected(
         }
     }
     Affected {
+        deps: changed.iter().any(|p| is_dependency_file(p)),
         core,
         tools: tools
             .iter()
@@ -349,6 +363,28 @@ checksum = "aa"
     fn a_lock_change_checks_only_what_uses_the_changed_packages() {
         assert_eq!(check(&["Cargo.lock"], &["serde"]), (true, vec!["c".into()]));
         assert_eq!(check(&["Cargo.lock"], &[]), (false, vec![]));
+    }
+
+    #[test]
+    fn the_lock_a_manifest_or_the_policy_checks_the_dependencies() {
+        let (tools, crates) = workspace();
+        let deps =
+            |file: &str| affected(&tools, &crates, Some(&paths(&[file])), &BTreeSet::new()).deps;
+        for f in [
+            "Cargo.lock",
+            "Cargo.toml",
+            "cli/Cargo.toml",
+            "tools/a/crates/a/Cargo.toml",
+            "deny.toml",
+        ] {
+            assert!(deps(f), "{f}");
+        }
+        for f in ["tools/a/crates/a/src/lib.rs", "justfile", "README.md"] {
+            assert!(!deps(f), "{f}");
+        }
+        assert!(Affected::all(&tools).deps);
+        // The policy changes nothing a tool builds.
+        assert_eq!(check(&["deny.toml"], &[]), (false, vec![]));
     }
 
     #[test]

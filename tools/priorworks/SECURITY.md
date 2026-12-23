@@ -59,5 +59,5 @@ and, if configured to, the published weights from Hugging Face.
 
 ## Dependencies
 
-The dependency checks of the old repository (`cargo deny`, `cargo audit`) are not yet run in just-works; they
-will come back as one check for the whole repository.
+The whole repository has one dependency policy, [deny.toml](../../deny.toml): `just deps` checks licences, sources
+and banned crates whenever dependencies change, and `just advisories` checks for known vulnerabilities.

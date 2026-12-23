@@ -1,7 +1,7 @@
 //! `jw doctor`: what this machine and this clone need to work on the tools, and how to fix what is missing.
 
 use crate::tools::{self, Tool};
-use crate::{Result, has_wasm_bindgen, locked_wasm_bindgen, output};
+use crate::{CARGO_DENY, Result, has_version, locked_wasm_bindgen, output};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -88,11 +88,16 @@ fn checks(root: &Path, tools: &[Tool]) -> Vec<Check> {
     ];
     if let Some(want) = locked_wasm_bindgen(root) {
         checks.push(need(
-            has_wasm_bindgen(&want),
+            has_version("wasm-bindgen", &want),
             &format!("wasm-bindgen CLI {want}"),
             "just setup",
         ));
     }
+    checks.push(need(
+        has_version("cargo-deny", CARGO_DENY),
+        &format!("cargo-deny CLI {CARGO_DENY}"),
+        "just setup",
+    ));
     checks.extend([
         need(installed("node"), "node (web tests)", "brew install node"),
         need(
@@ -223,6 +228,15 @@ mod tests {
             (not.state, not.fix.as_deref()),
             (State::Optional, Some("install x"))
         );
+    }
+
+    #[test]
+    fn a_pinned_program_must_say_exactly_its_version() {
+        let cargo = output("cargo", &["--version"]).unwrap();
+        let version = cargo.strip_prefix("cargo ").unwrap();
+        assert!(has_version("cargo", version));
+        assert!(!has_version("cargo", "0.0.0"));
+        assert!(!has_version("jw-no-such-program", version));
     }
 
     #[test]

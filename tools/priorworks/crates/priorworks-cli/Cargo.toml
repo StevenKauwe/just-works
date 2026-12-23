@@ -11,6 +11,8 @@ publish = false
 [[bin]]
 name = "priorworks"
 path = "src/main.rs"
+# The library of the same name owns these doc pages, and cargo would write both at once.
+doc = false
 
 [dependencies]
 bytemuck = "1"

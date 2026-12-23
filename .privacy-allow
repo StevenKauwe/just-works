@@ -16,3 +16,5 @@ ocrs
 rten
 # BM25, the public formula search results are ranked by, which reads as a name.
 BM25
+# A public Rust target triple (deny.toml lists the ones the tools ship to), which reads as a secret.
+aarch64-apple-darwin
