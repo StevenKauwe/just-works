@@ -64,9 +64,10 @@ deps:
 advisories:
     cargo deny --locked check advisories
 
-# Scan every tracked file for secrets, personal data, private paths and names, and meta-documents.
+# Scan every tracked file for private paths and names, email addresses and meta-documents: what `just ci` runs when the
+# privacy check itself changed. Plain Python, since only the hooks need the model the script's own header installs.
 privacy:
-    scripts/privacy-check.py --tree
+    uv run --no-project --python 3.12 python scripts/privacy-check.py --tree
 
 # Check every tool (slow; `just ci` checks only the affected ones).
 check-all:

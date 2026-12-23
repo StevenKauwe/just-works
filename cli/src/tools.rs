@@ -57,10 +57,12 @@ pub fn load(root: &Path) -> Result<Vec<Tool>, String> {
     Ok(tools)
 }
 
-/// What a change touches: whether `just deps` must run (deny.toml against Cargo.lock and the manifests), whether
-/// `just check-cli` must (the jw CLI or a crate in shared/), and the tools whose `check` must.
+/// What a change touches: whether `just privacy` must run (the privacy check itself), whether `just deps` must
+/// (deny.toml against Cargo.lock and the manifests), whether `just check-cli` must (the jw CLI or a crate in
+/// shared/), and the tools whose `check` must.
 #[derive(Debug, Default, PartialEq, Serialize)]
 pub struct Affected {
+    pub privacy: bool,
     pub deps: bool,
     pub core: bool,
     pub tools: Vec<String>,
@@ -69,6 +71,7 @@ pub struct Affected {
 impl Affected {
     pub fn all(tools: &[Tool]) -> Affected {
         Affected {
+            privacy: true,
             deps: true,
             core: true,
             tools: tools.iter().map(|t| t.name.clone()).collect(),
@@ -144,12 +147,18 @@ fn is_dependency_file(path: &str) -> bool {
             .is_some_and(|f| f == "Cargo.toml")
 }
 
+/// The privacy check, its allow list and the hooks that run it: no tool builds from or runs them.
+fn is_privacy_file(path: &str) -> bool {
+    path == ".privacy-allow" || path == "scripts/privacy-check.py" || path.starts_with(".githooks/")
+}
+
 /// What a change touches. `changed` is the changed files (`None`: unknown, which checks everything) and
 /// `lock_changed` the packages whose Cargo.lock entries changed. A changed file inside a crate changes that crate,
 /// and a changed crate or locked package checks every workspace crate that uses it, directly or not, and so the
 /// tools (or the CLI and shared crates) those live in. Any other file in tools/<tool>/ checks that tool. Docs check
-/// nothing, the root justfile checks the CLI, deny.toml checks only the dependencies, and every other file (the root
-/// Cargo.toml, the toolchain, CI) checks everything. Cargo.lock, any Cargo.toml and deny.toml also run `just deps`.
+/// nothing, the root justfile checks the CLI, deny.toml checks only the dependencies, the privacy check's own files
+/// only run `just privacy`, and every other file (the root Cargo.toml, the toolchain, CI, .gitignore, the scripts tools
+/// share) checks everything. Cargo.lock, any Cargo.toml and deny.toml also run `just deps`.
 pub fn affected(
     tools: &[Tool],
     crates: &Crates,
@@ -177,6 +186,8 @@ pub fn affected(
             // Read package by package: `lock_changed`.
         } else if path == "deny.toml" {
             // Only `just deps` reads it.
+        } else if is_privacy_file(path) {
+            // Only `just privacy` and the hooks read them.
         } else if path == "justfile" {
             // Every tool's recipes live in its own justfile; this one holds check-cli and the jw recipes.
             core = true;
@@ -219,6 +230,7 @@ pub fn affected(
         }
     }
     Affected {
+        privacy: changed.iter().any(|p| is_privacy_file(p)),
         deps: changed.iter().any(|p| is_dependency_file(p)),
         core,
         tools: tools
@@ -388,6 +400,33 @@ checksum = "aa"
     }
 
     #[test]
+    fn the_privacy_check_s_own_files_run_only_the_privacy_scan() {
+        let (tools, crates) = workspace();
+        let plan =
+            |files: &[&str]| affected(&tools, &crates, Some(&paths(files)), &BTreeSet::new());
+        for f in [
+            ".privacy-allow",
+            "scripts/privacy-check.py",
+            ".githooks/pre-commit",
+        ] {
+            let only_privacy = Affected {
+                privacy: true,
+                ..Affected::default()
+            };
+            assert_eq!(plan(&[f]), only_privacy, "{f}");
+            // It adds to what the rest of the change checks, and takes nothing away.
+            let with_tool = plan(&[f, "tools/b/justfile"]);
+            assert!(with_tool.privacy && with_tool.tools == ["b"], "{f}");
+            assert_eq!(plan(&[f, "Cargo.toml"]), Affected::all(&tools), "{f}");
+        }
+        assert!(Affected::all(&tools).privacy);
+        assert!(!plan(&["tools/b/justfile"]).privacy);
+        // Only the root's own: the same name inside a tool is that tool's file.
+        let inside = plan(&["tools/b/.privacy-allow"]);
+        assert!(!inside.privacy && inside.tools == ["b"]);
+    }
+
+    #[test]
     fn docs_check_nothing_and_other_shared_files_everything() {
         assert_eq!(
             check(&["README.md", "docs/x.md", "LICENSE-MIT"], &[]),
@@ -399,6 +438,10 @@ checksum = "aa"
             "Cargo.toml",
             "rust-toolchain.toml",
             ".github/workflows/ci.yml",
+            ".gitignore",
+            "scripts/wasm-threaded.sh",
+            "scripts/privacy-check.py.new",
+            "a-file-nobody-knows",
         ] {
             assert_eq!(check(&[f], &[]), all, "{f}");
         }

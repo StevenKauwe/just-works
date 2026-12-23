@@ -72,10 +72,11 @@ to crates, follows Cargo.lock to every crate that uses them (so a change to a sh
 dependency bump checks only what uses that dependency), and runs `just <tool> check` for those tools and `just
 check-cli` for the CLI and `shared/`. Docs check nothing; `just check-all` checks every tool. A change to Cargo.lock,
 a Cargo.toml or [deny.toml](deny.toml) also runs `just deps`: the licences, sources and banned crates of everything
-locked. `just advisories` looks for known vulnerabilities, which appear without any change here, so it is run on its
-own and nightly. For now the checks run locally before a merge to `main`: the GitHub Actions workflows (`ci`, with a
-nightly full run, and `pages`, which publishes each tool's web page at `/<tool>/`) are in `.github/workflows/` but
-disabled.
+locked. A change to the privacy check itself (`scripts/privacy-check.py`, `.privacy-allow`, `.githooks/`) only runs
+`just privacy`. `just advisories` looks for known vulnerabilities, which appear without any change here, so it is run
+on its own and nightly. For now the checks run locally before a merge to `main`: the GitHub Actions workflows (`ci`,
+with a nightly full run, and `pages`, which publishes each tool's web page at `/<tool>/`) are in `.github/workflows/`
+but disabled.
 
 ## Licence
 
