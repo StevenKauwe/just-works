@@ -245,3 +245,35 @@ fn a_page_without_a_usable_size_is_refused() {
         Error::PageSize { index: 0 }
     );
 }
+
+#[test]
+fn a_word_layer_holds_more_characters_than_one_font() {
+    // Outside the first plane too, slanted, and a page with no words.
+    let long: String = (0..300)
+        .filter_map(|i| char::from_u32(0x4E00 + i))
+        .collect();
+    let word = |text: &str, start, end| output::Word {
+        text: text.into(),
+        start,
+        end,
+        size: 20,
+    };
+    let page = |words| output::Page {
+        size: (300.0, 200.0),
+        picture: output::encode(600, 400, vec![255; 600 * 400 * 3]).unwrap(),
+        words,
+    };
+    let written = output::write(&[
+        page(vec![
+            word(&long, (10, 50), (590, 50)),
+            word("a\u{1F331}b", (10, 100), (70, 100)),
+            word("up", (10, 300), (50, 260)),
+        ]),
+        page(vec![]),
+    ])
+    .unwrap();
+    let doc = open(written).unwrap();
+    assert_eq!(doc.size(0), Ok((300.0, 200.0)));
+    assert_eq!(doc.text(0).unwrap(), format!("{long}\na\u{1F331}b\nup"));
+    assert_eq!(doc.text(1).unwrap(), "");
+}

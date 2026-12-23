@@ -1,4 +1,4 @@
-# pdfworks: PDF page text and thumbnails, natively and in the browser. Recipes run in tools/pdfworks.
+# pdfworks: PDF page text, thumbnails and redaction, natively and in the browser. Recipes run in tools/pdfworks.
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 crates := "-p pdfworks -p pdfworks-cli -p pdfworks-wasm"
@@ -7,22 +7,24 @@ target := env("CARGO_TARGET_DIR", "../../target")
 default:
     @just --list pdfworks
 
-# What CI runs: formatting, lints (native and wasm), the tests, the docs, and the WebAssembly build under Node
-# against the native command line. Builds the page first.
-check: web
+# What CI runs: formatting, lints (native and wasm), the tests (optimised: they draw many pages), the docs, and both
+# WebAssembly builds under Node: one thread against the native command line, then four threads against one. Builds the
+# page first.
+check: web threads
     cargo fmt {{crates}} --check
     cargo clippy {{crates}} --all-targets --locked -- -D warnings
     cargo clippy -p pdfworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
-    cargo test -p pdfworks -p pdfworks-cli --locked
+    cargo test -p pdfworks -p pdfworks-cli --release --locked
     RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
     cargo build -p pdfworks-cli --release --locked
     node scripts/test-wasm.mjs
+    node scripts/test-threads.mjs
 
 # The command line, e.g. `just pdfworks cli text leaflet.pdf`.
 cli *args:
     cargo run -q --release --locked -p pdfworks-cli -- {{args}}
 
-# Timings of opening, text and thumbnails for the PDFs given.
+# Timings of opening, text, thumbnails and redaction for the PDFs given.
 bench *pdfs:
     cargo run -q --release --locked -p pdfworks --example bench -- {{pdfs}}
 
@@ -32,7 +34,15 @@ wasm:
     rm -rf pkg/web pkg/node
     wasm-bindgen --target web --remove-name-section --out-dir pkg/web "{{target}}/wasm32-unknown-unknown/release/pdfworks_wasm.wasm"
     wasm-bindgen --target nodejs --out-dir pkg/node "{{target}}/wasm32-unknown-unknown/release/pdfworks_wasm.wasm"
-    @echo "pdfworks_wasm_bg.wasm: $(wc -c < pkg/web/pdfworks_wasm_bg.wasm | tr -d ' ') bytes"
+    @echo "pdfworks_wasm_bg.wasm: $(wc -c < pkg/web/pdfworks_wasm_bg.wasm | tr -d ' ') bytes, $(gzip -9c pkg/web/pdfworks_wasm_bg.wasm | wc -c | tr -d ' ') gzipped"
+
+# The engine on every core for cross-origin-isolated pages (pkg-threaded/): call `initThreadPool(n)` once first.
+threads:
+    ../../scripts/wasm-threaded.sh pdfworks-wasm wasm-threads plain pkg-threaded pdfworks_wasm
+
+# The page in Chromium, and the engine on one thread and on four. Needs Playwright (see the script).
+browser: web threads
+    node scripts/test-browser.mjs
 
 # The page in dist/: site/ with the engine beside it. Serve dist/ from any static host.
 web: wasm

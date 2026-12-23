@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PDFWorks</title>
-<meta name="description" content="Read the text of a PDF and see its pages, one by one. Runs in your browser.">
+<meta name="description" content="Read the text of a PDF, see its pages, and redact it for real. Runs in your browser.">
 <link rel="icon" href="data:,">
 <style>
   :root {
@@ -82,7 +82,7 @@
   .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .75rem; min-height: 1.5rem; }
   #summary { margin: 0; font-size: .9rem; font-variant-numeric: tabular-nums; }
   #status { margin: 0; color: var(--muted); font-size: .9rem; min-height: 1.35rem; overflow-wrap: anywhere; }
-  #status.problem, .problem {
+  #status.problem, #outcome.problem, .problem {
     padding: .4rem .6rem;
     border-radius: .5rem;
     background: var(--warn-bg);
@@ -93,10 +93,26 @@
   #progress[hidden] { display: none; }
   #progress progress { flex: 1; min-width: 8rem; height: .6rem; accent-color: var(--accent); }
 
+  .redact { display: grid; gap: .6rem; padding: 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: .75rem; }
+  .redact[hidden] { display: none; }
+  .redact h2 { margin: 0; font-size: 1.15rem; }
+  .redact p { margin: 0; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+  .redact label { font-size: .9rem; }
+  .redact textarea { width: 100%; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--bg); color: var(--text); font: inherit; resize: vertical; }
+  .redact textarea:focus-visible, .redact input:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .redact .check { display: flex; gap: .5rem; align-items: baseline; }
+  a.button { text-decoration: none; }
+  a.button[hidden] { display: none; }
+
+  .sheet { position: relative; width: fit-content; margin: 0 auto; cursor: crosshair; touch-action: pan-y; user-select: none; }
+  .sheet img { -webkit-user-drag: none; }
+  .sheet .box { position: absolute; padding: 0; border: 1px solid #ffffff; background: #000000; opacity: .8; cursor: pointer; }
+  .sheet .box:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
   #results { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
   .card {
     display: grid;
-    grid-template-columns: 16rem minmax(0, 1fr);
+    grid-template-columns: 20rem minmax(0, 1fr);
     grid-template-rows: auto 1fr;
     grid-template-areas: "thumb head" "thumb text";
     align-items: start;
@@ -166,7 +182,7 @@
 <div class="page">
   <header>
     <h1>PDFWorks</h1>
-    <p>Read the text of each page of a PDF and see the pages as small pictures. It all runs in your browser, in WebAssembly: your PDF never leaves this device.</p>
+    <p>Read the text of each page of a PDF, see its pages, and take words and places out of it for good. It all runs in your browser, in WebAssembly: your PDF never leaves this device.</p>
   </header>
 
   <main>
@@ -187,6 +203,19 @@
       <p id="summary"></p>
       <button class="button" id="download" type="button" hidden>Download all text</button>
     </div>
+
+    <form id="redact" class="redact" hidden>
+      <h2>Redact</h2>
+      <p>Write the words or phrases to remove, one to a line, or drag across a page below to draw a box. The new PDF is made of pictures of the pages and the words still seen in them. What was removed is not in it, under the boxes or anywhere else.</p>
+      <label for="phrases">Words or phrases to remove</label>
+      <textarea id="phrases" rows="3" autocomplete="off" spellcheck="false"></textarea>
+      <label class="check"><input id="reviewed" type="checkbox"> I looked at the pages with pictures or drawings. Words in those can't be found, so I drew boxes over any that must go.</label>
+      <div class="bar">
+        <button class="button" id="make" type="submit">Make the redacted PDF</button>
+        <a class="button" id="save" hidden>Download the redacted PDF</a>
+      </div>
+      <p id="outcome" role="status" aria-live="polite"></p>
+    </form>
 
     <ol id="results" aria-label="Pages"></ol>
 

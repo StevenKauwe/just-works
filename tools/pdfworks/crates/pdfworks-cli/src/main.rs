@@ -1,4 +1,5 @@
-//! pdfworks on the command line: a PDF's text, and page thumbnails saved as `pdfworks.thumbnail`.
+//! pdfworks on the command line: a PDF's text, page thumbnails saved as `pdfworks.thumbnail`, and redacted PDFs saved
+//! as `pdfworks.redacted`.
 use clap::{Parser, Subcommand};
 use jw_store::cli::Save;
 use jw_store::{Spec, Store};
@@ -46,8 +47,55 @@ enum Command {
         #[command(flatten)]
         save: Save,
     },
+    /// Write a new PDF without what is under some boxes or says some phrases. It is made of pictures of the pages and
+    /// the words still seen in them; nothing else of the original is in it.
+    Redact {
+        /// PDF path, store id or @name.
+        input: String,
+        /// A box to blank, in points from the page's top left corner as shown: PAGE:X,Y,WIDTH,HEIGHT (pages from 1).
+        #[arg(long = "box", value_name = "PAGE:X,Y,W,H", value_parser = area, allow_hyphen_values = true)]
+        boxes: Vec<pdfworks::Area>,
+        /// A word or phrase to blank wherever the text has it, whatever its case, accents, spaces and hyphens.
+        #[arg(long, value_name = "PHRASE")]
+        find: Vec<String>,
+        /// You have looked at the pages with pictures or drawings, which --find can't read.
+        #[arg(long)]
+        reviewed: bool,
+        /// Pixels to the inch of the new pages, 72 to 600.
+        #[arg(long, default_value_t = 200)]
+        dpi: u32,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        device: jw_device::cli::Device,
+        #[command(flatten)]
+        save: Save,
+    },
     #[command(flatten)]
     Store(jw_store::cli::Verb),
+}
+
+/// PAGE:X,Y,WIDTH,HEIGHT.
+fn area(s: &str) -> Result<pdfworks::Area, String> {
+    let parse = || {
+        let (page, sides) = s.split_once(':')?;
+        let sides: Vec<f64> = sides
+            .split(',')
+            .map(|n| n.trim().parse().ok())
+            .collect::<Option<_>>()?;
+        let [x, y, width, height] = sides[..] else {
+            return None;
+        };
+        Some(pdfworks::Area {
+            page: page.trim().parse::<usize>().ok()?.checked_sub(1)?,
+            x,
+            y,
+            width,
+            height,
+        })
+    };
+    parse().ok_or_else(|| "a box is PAGE:X,Y,WIDTH,HEIGHT, such as 1:72,90,200,14".into())
 }
 
 fn main() {
@@ -134,5 +182,74 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
+        Command::Redact {
+            input,
+            boxes,
+            find,
+            reviewed,
+            dpi,
+            json,
+            device,
+            save,
+        } => {
+            let ran = pdfworks::redaction_device(device.device)?;
+            let (doc, recorded) = read(&input)?;
+            // The store keeps these: how much was asked for, not the words that had to go.
+            let params = json!({"boxes": boxes.len(), "phrases": find.len(), "dpi": dpi});
+            let new = doc
+                .redact(&pdfworks::Redaction {
+                    boxes,
+                    find,
+                    reviewed,
+                    dpi,
+                })
+                .map_err(|e| e.to_string())?;
+            let saved = save.file(
+                Spec::new("pdfworks.redacted", env!("CARGO_PKG_VERSION"), params).input(recorded),
+                "redacted.pdf",
+                |path| fs::write(path, &new.pdf).map_err(|e| format!("{}: {e}", path.display())),
+            )?;
+            let mut report = json!(new.report);
+            // Pages are counted from 1 on the command line.
+            for page in report["pages"].as_array_mut().into_iter().flatten() {
+                for area in page["boxes"].as_array_mut().into_iter().flatten() {
+                    area["page"] = json!(area["page"].as_u64().unwrap_or_default() + 1);
+                }
+            }
+            report["bytes_out"] = json!(new.pdf.len());
+            report["device"] = json!(ran);
+            saved.print(json, report);
+            if !json {
+                summary(&new);
+                eprintln!("device: {ran}");
+            }
+            Ok(())
+        }
     }
+}
+
+fn summary(new: &pdfworks::Redacted) {
+    for (i, n) in new.report.found_on.iter().enumerate() {
+        eprintln!("phrase {}: on {n} pages", i + 1);
+    }
+    for (i, page) in new.report.pages.iter().enumerate() {
+        let join = |all: Vec<String>| all.join(", ");
+        let mut notes = vec![format!("{} boxes", page.boxes.len())];
+        if page.words_left_out > 0 {
+            notes.push(format!(
+                "{} words that don't clearly show are left out of its text",
+                page.words_left_out
+            ));
+        }
+        if !page.unsearchable.is_empty() {
+            let what = page.unsearchable.iter().map(|w| w.to_string()).collect();
+            notes.push(format!("has {}", join(what)));
+        }
+        if !page.not_drawn.is_empty() {
+            let what = page.not_drawn.iter().map(|w| w.to_string()).collect();
+            notes.push(format!("without {}", join(what)));
+        }
+        eprintln!("page {}: {}", i + 1, notes.join("; "));
+    }
+    eprintln!("{} pages, {} bytes", new.report.pages.len(), new.pdf.len());
 }

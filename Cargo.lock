@@ -2565,9 +2565,14 @@ checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
 name = "pdfworks"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "hayro",
+ "jpeg-encoder",
  "jw-device",
  "png",
+ "rayon",
+ "serde",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -2587,7 +2592,10 @@ version = "0.1.0"
 dependencies = [
  "js-sys",
  "pdfworks",
+ "serde",
+ "serde_json",
  "wasm-bindgen",
+ "wasm-bindgen-rayon",
 ]
 
 [[package]]

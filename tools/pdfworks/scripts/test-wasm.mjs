@@ -1,8 +1,9 @@
 // The WebAssembly build against the native command line on the sample PDF: the same text, byte for byte, and
-// thumbnails of the same size whose pixels agree within a measured tolerance (the two builds round differently).
+// thumbnails of the same size whose pixels agree within a measured tolerance (the two builds round differently). Then
+// redaction, on a PDF a browser printed.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -77,6 +78,35 @@ try {
   assert.throws(() => pdf.thumbnail(0, 256, 256, "gpu"), /no GPU path/);
   assert.throws(() => pdf.text(5), /no page 6/);
   assert.throws(() => new Pdf(new Uint8Array([1, 2, 3])), /not a PDF/);
+
+  const order = readFileSync(resolve(import.meta.dirname, "../crates/pdfworks/tests/data/browser.pdf"));
+  const doc = new Pdf(order);
+  const what = { find: ["magenta kite"], boxes: [{ page: 0, x: 72, y: 200, width: 60, height: 12 }] };
+  const made = doc.redact(what);
+  const out = join(tmp, "redacted.pdf");
+  writeFileSync(join(tmp, "order.pdf"), order);
+  const report = JSON.parse(execFileSync(cli, [
+    "redact", join(tmp, "order.pdf"), "--find", "magenta kite", "--box", "1:72,200,60,12", "--no-store", "--out", out, "--json",
+  ], { encoding: "utf8" }));
+  assert.equal(made.device.threads, 1);
+  assert.deepEqual(made.report.found_on, [1]);
+  assert.deepEqual(made.report.found_on, report.found_on);
+  // The command line counts pages from 1.
+  for (const page of report.pages) for (const box of page.boxes) box.page -= 1;
+  assert.deepEqual(made.report.pages, report.pages);
+  const [here, there] = [new Pdf(made.pdf), new Pdf(readFileSync(out))];
+  assert.equal(here.text(0), there.text(0));
+  assert.match(here.text(0), /^Club order form\nPlease send one to the club house\. The has a\nlong tail\./);
+  assert.doesNotMatch(here.text(0), /magenta|kite/i);
+  assert.throws(() => doc.redact({ find: ["magenta kit3"] }), /nowhere in the text/);
+  // A name it doesn't know is refused, not ignored.
+  assert.throws(() => doc.redact({ ...what, phrases: ["club"] }), /unknown field `phrases`/);
+  assert.throws(() => doc.redact({ boxes: [{ page: 0, x: NaN, y: 0, width: 9, height: 9 }] }));
+  assert.throws(() => doc.redact({}), /nothing to redact/);
+  assert.throws(() => doc.redact(undefined), /redact takes an object/);
+  assert.throws(() => doc.redact(what, "gpu"), /no GPU path/);
+  console.log(`redacted: ${made.pdf.length} bytes, ${here.text(0).length} characters`);
+  for (const each of [here, there, made, doc]) each.free();
 } finally {
   pdf.free();
   rmSync(tmp, { recursive: true, force: true });
