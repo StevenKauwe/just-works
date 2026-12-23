@@ -9,12 +9,12 @@ use crate::output::{self, Word};
 use crate::text::{self, Drawn, Gap, Ink, Placed};
 use crate::{Document, Error, Unsearchable};
 use hayro::hayro_interpret::{InterpreterSettings, InterpreterWarning, TransformExt};
-use hayro::kurbo::{Affine, PathEl, Point, Rect, Shape};
+use hayro::kurbo::{Affine, PathEl, Point, Rect, Shape, Vec2};
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
@@ -33,6 +33,15 @@ const SCAN_MARGIN: f64 = 0.2;
 /// The same character again within this many ems is the same letter drawn twice, to look bold. (The narrowest letters
 /// are about 0.22 em wide.)
 const TWICE: f64 = 0.12;
+/// How far a shadow or another copy of a letter may be from it, in ems, for [`copies`] to know it as one.
+const COPY: f64 = 0.75;
+/// How exactly, in ems, the copies of neighbouring letters are the same way off.
+const SAME_WAY: f64 = 0.02;
+/// How far off, in ems, the neighbour that confirms a copy may be; nearer for a pair like the two n's of "manna".
+const NEIGHBOUR: f64 = 4.0;
+const NEIGHBOUR_OF_PAIR: f64 = 2.0;
+/// A letter with more of the same around it than this has no shadow that [`copies`] could tell from the rest.
+const CROWD: usize = 256;
 
 /// A box on a page, in points (1/72 inch) from the top left corner of the page as it is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -272,8 +281,9 @@ impl Document {
         let mut left: Vec<usize> = (0..glyphs.len()).collect();
         let (words, words_left_out) = loop {
             let mut any = false;
+            let readings = readings(&glyphs, &shown, &left, phrases);
             for (p, phrase) in phrases.iter().enumerate() {
-                for hit in places(&glyphs, &shown, &left, phrase) {
+                for hit in places(&readings, phrase) {
                     any = true;
                     found[p] = true;
                     hit.iter().for_each(|&i| gone[i] = true);
@@ -326,18 +336,21 @@ impl Document {
     }
 }
 
-/// Read the new file back: it opens, has every page, and its text has none of the phrases.
+/// Read the new file back: it opens, has every page, and the search that found the phrases finds none in its text.
 fn check(pdf: &[u8], pages: usize, phrases: &[Vec<char>]) -> Result<(), Error> {
     let new = crate::open(pdf.to_vec()).map_err(|_| Error::Unproven)?;
     if new.pages() != pages {
         return Err(Error::Unproven);
     }
     (0..pages).into_par_iter().try_for_each(|i| {
-        let text = letters(&new.text(i)?);
-        let clean = |p: &Vec<char>| !text.windows(p.len()).any(|w| w == p);
+        let page = new.page(i)?;
+        let to_page = page.initial_transform(true).to_kurbo();
+        let glyphs = text::read(page, new.pdf.xref(), to_page).glyphs;
+        let all: Vec<usize> = (0..glyphs.len()).collect();
+        let readings = readings(&glyphs, &vec![true; glyphs.len()], &all, phrases);
         phrases
             .iter()
-            .all(clean)
+            .all(|p| places(&readings, p).is_empty())
             .then_some(())
             .ok_or(Error::Unproven)
     })
@@ -364,17 +377,80 @@ fn letters(text: &str) -> Vec<char> {
         .collect()
 }
 
-/// Every place among the glyphs `left` that says `phrase`, as the glyphs that say it. Looks in drawing order and in
-/// reading order by position, with and without the glyphs that don't show, and with a letter drawn twice counted once.
-fn places(glyphs: &[Placed], shown: &[bool], left: &[usize], phrase: &[char]) -> Vec<Vec<usize>> {
-    let single = |all: &[usize]| all.iter().map(|&i| vec![i]).collect::<Vec<_>>();
+/// A page's letters in one order they can be read in.
+struct Reading {
+    text: Vec<char>,
+    /// For each of `text`, which of `groups` it is from.
+    from: Vec<usize>,
+    /// The glyphs of each letter: more than one where it is drawn more than once.
+    groups: Vec<Vec<usize>>,
+}
+
+/// The orders to look for phrases in, for the glyphs `left`: as drawn and by position on the page, with and without
+/// the glyphs that don't show, with a letter drawn twice counted once and then a letter and its shadows counted once,
+/// and each colour by itself.
+fn readings(
+    glyphs: &[Placed],
+    shown: &[bool],
+    left: &[usize],
+    phrases: &[Vec<char>],
+) -> Vec<Reading> {
+    if phrases.is_empty() {
+        return Vec::new();
+    }
     let showing: Vec<usize> = left.iter().copied().filter(|&i| shown[i]).collect();
-    let mut orders = vec![single(left)];
-    for some in [left, &showing] {
+    let mut orders = vec![left.iter().map(|&i| vec![i]).collect::<Vec<_>>()];
+    let all_show = showing.len() == left.len();
+    for some in [Some(left), (!all_show).then_some(&showing[..])]
+        .into_iter()
+        .flatten()
+    {
         let once = once(glyphs, some);
+        // Letter by letter too, as a letter's shadow can lie on the next letter if that is the same.
+        let single: Vec<Vec<usize>> = some.iter().map(|&i| vec![i]).collect();
+        let singly = once.len() < single.len();
+        for groups in [Some(&once), singly.then_some(&single)]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(copies) = copies(glyphs, groups) {
+                orders.push(by_position(glyphs, &copies));
+                orders.push(copies);
+            }
+        }
         orders.push(by_position(glyphs, &once));
         orders.push(once);
     }
+    let mut colors: BTreeMap<Option<[u8; 3]>, Vec<usize>> = BTreeMap::new();
+    for &i in left {
+        let color = match &glyphs[i].ink {
+            Ink::Filled(_, color) => Some(*color),
+            _ => None,
+        };
+        colors.entry(color).or_default().push(i);
+    }
+    if colors.len() > 1 {
+        for some in colors.values() {
+            orders.push(by_position(glyphs, &once(glyphs, some)));
+        }
+    }
+
+    let letters: Vec<Vec<char>> = glyphs.iter().map(|g| letters(&g.text)).collect();
+    orders
+        .into_iter()
+        .map(|groups| {
+            let (mut text, mut from) = (Vec::new(), Vec::new());
+            for (n, group) in groups.iter().enumerate() {
+                text.extend(&letters[group[0]]);
+                from.resize(text.len(), n);
+            }
+            Reading { text, from, groups }
+        })
+        .collect()
+}
+
+/// Every place that says `phrase`, as the glyphs that say it.
+fn places(readings: &[Reading], phrase: &[char]) -> Vec<Vec<usize>> {
     // Right-to-left scripts are often drawn left to right, last letter first.
     let mut wanted = vec![phrase.to_vec()];
     let rtl = |c: &char| matches!(c, '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FEFC}');
@@ -383,19 +459,12 @@ fn places(glyphs: &[Placed], shown: &[bool], left: &[usize], phrase: &[char]) ->
     }
 
     let mut hits = BTreeSet::new();
-    for order in orders {
-        let mut text = Vec::new();
-        let mut from = Vec::new();
-        for (n, group) in order.iter().enumerate() {
-            let some = letters(&glyphs[group[0]].text);
-            from.resize(from.len() + some.len(), n);
-            text.extend(some);
-        }
+    for Reading { text, from, groups } in readings {
         for phrase in &wanted {
             for (at, window) in text.windows(phrase.len()).enumerate() {
                 if window == phrase {
                     let (first, last) = (from[at], from[at + phrase.len() - 1]);
-                    hits.insert(order[first..=last].concat());
+                    hits.insert(groups[first..=last].concat());
                 }
             }
         }
@@ -429,6 +498,199 @@ fn once(glyphs: &[Placed], some: &[usize]) -> Vec<Vec<usize>> {
         }
     }
     groups
+}
+
+/// The groups with each letter's shadows and other copies put together, or None if there are none.
+///
+/// The same letter again close by is a copy only if a neighbour has one the same way off: a shadow is a copy of a whole
+/// word. So the two n's of "manna" stay two letters. A wrong guess can make a phrase be found where it isn't quite, and
+/// never hides one, as the other orders are read too.
+fn copies(glyphs: &[Placed], groups: &[Vec<usize>]) -> Option<Vec<Vec<usize>>> {
+    struct Pair {
+        a: usize,
+        b: usize,
+        way: Vec2,
+        em: f64,
+        /// As far apart as the letter is wide: the two l's of "all", or a copy that happens to be there.
+        side_by_side: bool,
+    }
+    /// A square of a grid.
+    type Cell = (i64, i64);
+    let cell = |p: Point, size: f64| -> Cell {
+        ((p.x / size).floor() as i64, (p.y / size).floor() as i64)
+    };
+    let around = |(x, y): Cell| {
+        (-1..=1).flat_map(move |dx: i64| {
+            (-1..=1).map(move |dy: i64| (x.saturating_add(dx), y.saturating_add(dy)))
+        })
+    };
+    // An odd way across the page, so that no usual shadow is square to it. Each pair goes this way, from a to b.
+    let along = |p: Point| p.to_vec2().dot(Vec2::new(0.9553, 0.2955));
+
+    // Letters of a size are kept in a grid with cells the next power of two wide, so that those a hair apart in size
+    // mostly share one; both are looked in for those that don't.
+    let level = |em: f64| (em * COPY).max(1e-6).log2().ceil() as i32;
+    let side = |level: i32| f64::from(level).exp2();
+    let levels = |em: f64| level(em * 0.97)..=level(em * 1.03);
+
+    let mut letters: HashMap<(&str, i32, Cell), Vec<usize>> = HashMap::new();
+    let mut pairs: Vec<Pair> = Vec::new();
+    for (n, group) in groups.iter().enumerate() {
+        let g = &glyphs[group[0]];
+        let em = g.up.hypot();
+        if g.text.trim().is_empty() || !(em > 0.0 && em.is_finite()) {
+            continue;
+        }
+        let same = || {
+            levels(em)
+                .flat_map(|level| around(cell(g.start, side(level))).map(move |c| (level, c)))
+                .filter_map(|(level, cell)| letters.get(&(g.text.as_str(), level, cell)))
+        };
+        if same().map(Vec::len).sum::<usize>() <= CROWD {
+            for &m in same().flatten() {
+                let other = &glyphs[groups[m][0]];
+                let way = g.start - other.start;
+                if (2.0 * SAME_WAY * em..=COPY * em).contains(&way.hypot())
+                    && (g.up - other.up).hypot() <= 0.03 * em
+                    && (g.along - other.along).hypot() <= 0.03 * em
+                {
+                    let wide = g.end - g.start;
+                    let side_by_side = (way - wide).hypot().min((way + wide).hypot());
+                    let (a, b, way) = if along(other.start) <= along(g.start) {
+                        (m, n, way)
+                    } else {
+                        (n, m, -way)
+                    };
+                    pairs.push(Pair {
+                        a,
+                        b,
+                        way,
+                        em,
+                        side_by_side: side_by_side <= SAME_WAY * em,
+                    });
+                }
+            }
+        }
+        let level = level(em);
+        letters
+            .entry((&g.text, level, cell(g.start, side(level))))
+            .or_default()
+            .push(n);
+    }
+
+    let at = |p: &Pair| glyphs[groups[p.a][0]].start;
+    let text = |p: &Pair| &glyphs[groups[p.a][0]].text;
+    // Pairs by where they are and which way they go, so that each is held against few others.
+    let wide = |level: i32| side(level) * NEIGHBOUR / COPY;
+    let way = |p: &Pair| cell((p.way / p.em).to_point(), 2.0 * SAME_WAY);
+    let mut near: HashMap<(i32, Cell, Cell), Vec<usize>> = HashMap::new();
+    for (i, pair) in pairs.iter().enumerate() {
+        let level = level(pair.em);
+        near.entry((level, cell(at(pair), wide(level)), way(pair)))
+            .or_default()
+            .push(i);
+    }
+    let neighbours = |i: usize| {
+        let p = &pairs[i];
+        let reach = if p.side_by_side {
+            NEIGHBOUR_OF_PAIR
+        } else {
+            NEIGHBOUR
+        };
+        let (near, pairs) = (&near, &pairs);
+        levels(p.em)
+            .flat_map(move |level| {
+                around(cell(at(p), wide(level)))
+                    .flat_map(move |c| around(way(p)).map(move |w| (level, c, w)))
+            })
+            .filter_map(move |key| near.get(&key))
+            .flatten()
+            .copied()
+            .filter(move |&j| {
+                let q = &pairs[j];
+                (p.way - q.way).hypot() <= SAME_WAY * p.em && at(p).distance(at(q)) <= reach * p.em
+            })
+    };
+    // It takes another letter to confirm the first: in a shadowed "little", the real t's and the copied ones are pairs
+    // the same way off. The rest of a run like 777 follows from its neighbours.
+    let mut confirmed: Vec<bool> = (0..pairs.len())
+        .map(|i| neighbours(i).any(|j| text(&pairs[i]) != text(&pairs[j])))
+        .collect();
+    let mut next: Vec<usize> = (0..pairs.len()).filter(|&i| confirmed[i]).collect();
+    while let Some(i) = next.pop() {
+        for j in neighbours(i) {
+            if !confirmed[j] && !pairs[j].side_by_side {
+                confirmed[j] = true;
+                next.push(j);
+            }
+        }
+    }
+
+    // Shadows of one kind are the same way off, in ems. The commonest first, each with all that are close to it.
+    let mut cells: BTreeMap<Cell, Vec<&Pair>> = BTreeMap::new();
+    for (pair, _) in pairs.iter().zip(&confirmed).filter(|(_, c)| **c) {
+        let way = (pair.way / pair.em).to_point();
+        cells.entry(cell(way, SAME_WAY)).or_default().push(pair);
+    }
+    if cells.is_empty() {
+        return None;
+    }
+    let mut commonest: Vec<Cell> = cells.keys().copied().collect();
+    commonest.sort_by_key(|c| std::cmp::Reverse(cells[c].len()));
+    let mut kinds: Vec<Vec<&Pair>> = Vec::new();
+    for c in commonest {
+        let Some(some) = cells.get(&c).filter(|some| !some.is_empty()) else {
+            continue;
+        };
+        let middle = some.iter().fold(Vec2::ZERO, |sum, p| sum + p.way / p.em) / some.len() as f64;
+        let mut kind = Vec::new();
+        for c in around(c) {
+            if let Some(some) = cells.get_mut(&c) {
+                kind.extend(
+                    some.extract_if(.., |p| (p.way / p.em - middle).hypot() <= 1.5 * SAME_WAY),
+                );
+            }
+        }
+        kinds.push(kind);
+    }
+
+    // Join them. Going the way the shadow falls, a letter has one copy of a kind and a copy has none, so in a row like
+    // tttt, the real tt and its shadow, two letters stay two.
+    let mut first: Vec<usize> = (0..groups.len()).collect();
+    fn root(first: &mut [usize], mut n: usize) -> usize {
+        while first[n] != n {
+            first[n] = first[first[n]];
+            n = first[n];
+        }
+        n
+    }
+    for mut kind in kinds {
+        kind.sort_by(|p, q| along(at(p)).total_cmp(&along(at(q))));
+        let mut taken = HashSet::new();
+        for pair in kind {
+            if taken.contains(&pair.a) || taken.contains(&pair.b) {
+                continue;
+            }
+            taken.extend([pair.a, pair.b]);
+            let (a, b) = (root(&mut first, pair.a), root(&mut first, pair.b));
+            first[a.max(b)] = a.min(b);
+        }
+    }
+    let mut out: Vec<Vec<usize>> = vec![Vec::new(); groups.len()];
+    for (n, group) in groups.iter().enumerate() {
+        out[root(&mut first, n)].extend(group);
+    }
+    out.retain(|group| !group.is_empty());
+    // The copy that stands for the letter is the furthest one way, so the same one for a whole word whatever order
+    // they are drawn in.
+    let furthest = |&i: &usize| along(glyphs[i].start);
+    for group in &mut out {
+        let n = (0..group.len())
+            .min_by(|&a, &b| furthest(&group[a]).total_cmp(&furthest(&group[b])))
+            .unwrap_or_default();
+        group.swap(0, n);
+    }
+    Some(out)
 }
 
 /// The groups line by line down the page and along each line, for text drawn out of order.

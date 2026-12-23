@@ -900,3 +900,185 @@ fn a_box_hides_which_letters_it_covers() {
     assert_eq!(height("nurse", "nurse"), height("fly", "fly"));
     assert!(height("\\305ngstr\\366m", "Angstrom") > height("fly", "fly"));
 }
+
+/// `words` drawn letter by letter, `step` ems apart, with a copy of each letter `dx`, `dy` ems away.
+struct Shadow {
+    dx: f64,
+    dy: f64,
+    /// The copy is drawn before its letter, so the letter is on top.
+    under: bool,
+    grey: f64,
+    /// Between the end of a letter and the start of the next.
+    tracking: f64,
+}
+
+impl Shadow {
+    /// At 24 points, from `x`, `y`.
+    fn draw(&self, words: &str, x: f64, y: f64) -> String {
+        let mut out = String::new();
+        let mut at = x;
+        for c in words.chars() {
+            let letter = format!("0 g 1 0 0 1 {at:.3} {y:.3} Tm ({c}) Tj\n");
+            let copy = format!(
+                "{} g 1 0 0 1 {:.3} {:.3} Tm ({c}) Tj\n",
+                self.grey,
+                at + 24.0 * self.dx,
+                y + 24.0 * self.dy
+            );
+            out += &if self.under {
+                copy + &letter
+            } else {
+                letter + &copy
+            };
+            at += 24.0 * (helvetica(c) + self.tracking);
+        }
+        out
+    }
+}
+
+/// Helvetica's widths, for the letters the shadow tests use.
+fn helvetica(c: char) -> f64 {
+    match c {
+        'i' | 'l' | 'j' => 0.222,
+        't' | 'f' | ' ' => 0.278,
+        'k' | 'z' => 0.5,
+        'S' | 'E' | 'K' => 0.667,
+        'C' | 'R' => 0.722,
+        'T' => 0.611,
+        'M' => 0.833,
+        _ => 0.556,
+    }
+}
+
+#[test]
+fn letters_with_a_shadow_each_are_found() {
+    for word in ["SECRET", "little kite", "Magenta 777"] {
+        // A page for each kind of shadow, so that they are drawn on every core.
+        let (mut cases, mut pages) = (Vec::new(), Vec::new());
+        for by in [0.12, 0.125, 0.17, 0.22, 0.25, 0.278, 0.33, 0.4, 0.5] {
+            let ways = [(1, -1), (-1, 1), (1, 0), (-1, 0), (0, 1), (0, -1)];
+            for (dx, dy) in ways.map(|(x, y)| (by * f64::from(x), by * f64::from(y))) {
+                for (under, grey) in [(true, 0.7), (false, 0.7), (true, 0.0)] {
+                    for tracking in [0.0, 0.08, 0.3] {
+                        let shadow = Shadow {
+                            dx,
+                            dy,
+                            under,
+                            grey,
+                            tracking,
+                        };
+                        // The plain one is found either way: the other must not be missed in silence.
+                        pages.push(format!(
+                            "BT /F1 24 Tf 72 700 Td (plain {word} here) Tj {} ET",
+                            shadow.draw(word, 72.0, 500.0)
+                        ));
+                        cases.push(format!("{word} {dx} {dy} {under} {grey} {tracking}"));
+                    }
+                }
+            }
+        }
+        let contents: Vec<&str> = pages.iter().map(String::as_str).collect();
+        let new = redact(&Pdf::new(&contents, "", "", "").bytes(), &find(word));
+        let doc = open(new.pdf.clone()).unwrap();
+        let missed: Vec<&String> = (0..cases.len())
+            .filter(|&i| {
+                let page = &new.report.pages[i];
+                doc.text(i).unwrap() != "plain here"
+                    || (page.words, page.words_left_out) != (2, 0)
+                    // Looking at the pictures takes longest: every seventh meets each kind.
+                    || (i % 7 == 0 && !only_boxes_below(&new, i, 200.0))
+            })
+            .map(|i| &cases[i])
+            .collect();
+        assert!(missed.is_empty(), "{} missed: {missed:#?}", missed.len());
+    }
+}
+
+/// Below `top` points from the top, the page has ink only inside its boxes.
+fn only_boxes_below(new: &Redacted, page: usize, top: f64) -> bool {
+    let (width, rgb) = picture(&new.pdf, page);
+    rgb.as_chunks::<3>().0.iter().enumerate().all(|(n, p)| {
+        let (x, y) = ((n % width) as f64 / SCALE, (n / width) as f64 / SCALE);
+        y < top
+            || p.iter().all(|&v| v > 200)
+            || new.report.pages[page].boxes.iter().any(|r| {
+                let edge = 1.5 / SCALE;
+                x >= r.x - edge
+                    && x <= r.x + r.width + edge
+                    && y >= r.y - edge
+                    && y <= r.y + r.height + edge
+            })
+    })
+}
+
+#[test]
+fn a_shadowed_phrase_is_found_wherever_it_runs() {
+    let shadow = Shadow {
+        dx: 0.17,
+        dy: -0.17,
+        under: true,
+        grey: 0.7,
+        tracking: 0.05,
+    };
+    let wrapped = shadow.draw("the Magenta", 72.0, 500.0) + &shadow.draw("Kite", 72.0, 470.0);
+    // Further off than any shadow, in another colour.
+    let far = Shadow {
+        dx: 1.3,
+        dy: -0.1,
+        ..shadow
+    }
+    .draw(SECRET, 72.0, 500.0);
+    // Three copies of each letter, the last at the other side.
+    let three: String = SECRET
+        .chars()
+        .enumerate()
+        .map(|(i, c)| {
+            let x = 72.0 + 20.0 * i as f64;
+            format!(
+                "0.8 g 1 0 0 1 {} 495 Tm ({c}) Tj 0.5 g 1 0 0 1 {} 505 Tm ({c}) Tj 0 g 1 0 0 1 {x} 500 Tm ({c}) Tj\n",
+                x + 5.0,
+                x - 5.0
+            )
+        })
+        .collect();
+    // On a slope.
+    let sloped = format!(
+        "ET q 0.866 0.5 -0.5 0.866 200 -20 cm BT /F1 24 Tf {} ET Q BT",
+        shadow.draw(SECRET, 72.0, 300.0)
+    );
+    for case in [wrapped, far, three, sloped] {
+        let pdf = Pdf::page(&format!("BT /F1 24 Tf {case} ET")).bytes();
+        let new = redact(&pdf, &find(SECRET));
+        gone(&new, SECRET);
+    }
+}
+
+#[test]
+fn doubled_letters_are_not_shadows() {
+    for (said, ask) in [
+        ("some manna and a balloon", "mana"),
+        ("a ball in the hall", "bal in"),
+        ("they will sell it all", "wil sel"),
+    ] {
+        let pdf = Pdf::page(&format!("BT /F1 12 Tf 72 700 Td ({said}) Tj ET")).bytes();
+        let error = open(pdf).unwrap().redact(&find(ask)).unwrap_err();
+        assert!(matches!(error, Error::NotFound(0)), "{said}: {error}");
+    }
+}
+
+#[test]
+fn a_page_crowded_with_letters_is_read_too() {
+    // Thousands of letters on one spot, and thousands more all over: slow, if each is held against every other.
+    let mut content = String::from("BT /F1 10 Tf 1 0 0 1 72 760 Tm (Magenta Kite) Tj\n");
+    for i in 0..20_000 {
+        let (x, y) = (f64::from(i % 97) * 0.03, f64::from(i % 89) * 0.03);
+        let c = ["a", "b"][i as usize % 2];
+        content += &format!("1 0 0 1 {:.2} {:.2} Tm ({c}) Tj\n", 100.0 + x, 400.0 + y);
+        let (x, y) = (f64::from(i % 499) * 0.3, f64::from(i % 211) * 0.7);
+        let c = char::from(b'a' + (i % 23) as u8);
+        content += &format!("1 0 0 1 {:.2} {:.2} Tm ({c}) Tj\n", 300.0 + x, 200.0 + y);
+    }
+    let new = redact(&Pdf::page(&(content + "ET")).bytes(), &find(SECRET));
+    assert_eq!(new.report.found_on, [1]);
+    gone(&new, SECRET);
+}
