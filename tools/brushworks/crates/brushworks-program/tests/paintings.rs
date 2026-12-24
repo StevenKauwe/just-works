@@ -4,6 +4,13 @@ use brushworks_program::{Program, render, render_at};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Replay {
@@ -46,7 +53,7 @@ fn checked_in_paintings_replay() -> Result<(), Box<dyn std::error::Error>> {
         );
         if replay.target == brushworks_program::TARGET {
             assert_eq!(
-                format!("{:x}", Sha256::digest(&rendered.rgb)),
+                sha256_hex(&rendered.rgb),
                 replay.rgb_sha256,
                 "{}",
                 source.display()
@@ -107,7 +114,7 @@ fn checked_in_animations_replay() -> Result<(), Box<dyn std::error::Error>> {
             );
             if replay.target == brushworks_program::TARGET {
                 assert_eq!(
-                    format!("{:x}", Sha256::digest(&rendered.rgb)),
+                    sha256_hex(&rendered.rgb),
                     f.rgb_sha256,
                     "{} frame {}",
                     source.display(),

@@ -12,8 +12,7 @@ publish = false
 ocrs = { version = "0.14.0", default-features = false, features = ["onnx"] }
 rten = { version = "0.28.0", default-features = false, features = ["onnx_format"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
-# 0.11 hashes with the processor's SHA-256 instructions where it has them: checking the weights is most of loading them.
-sha2 = "0.11.3"
+sha2 = { workspace = true }
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
 jw-device = { path = "../../../../shared/jw-device" }

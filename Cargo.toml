@@ -22,6 +22,8 @@ unimplemented = "deny"
 
 # wasm-bindgen is pinned for the whole repo: the CLI that `just setup` installs must match it exactly.
 [workspace.dependencies]
+# 0.11 finds the processor's SHA-256 instructions itself; 0.10 hashes in software on aarch64.
+sha2 = "0.11.3"
 wasm-bindgen = "=0.2.129"
 
 [profile.release]
