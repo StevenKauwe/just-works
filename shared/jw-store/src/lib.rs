@@ -169,7 +169,7 @@ impl Spec {
         let all = serde_json::json!({
             "kind": self.kind, "tool_version": self.tool_version, "params": canonical(&self.params), "inputs": inputs,
         });
-        let hash = hex(&Sha256::digest(canonical(&all).to_string().as_bytes()));
+        let hash = sha256_hex(canonical(&all).to_string().as_bytes());
         Ok(format!("{}:{}", self.kind, &hash[..16]))
     }
 }
@@ -189,6 +189,11 @@ fn canonical(v: &Value) -> Value {
         Value::Array(a) => Value::Array(a.iter().map(canonical).collect()),
         other => other.clone(),
     }
+}
+
+/// The SHA-256 of `bytes`, as 64 lower-case hex digits.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
 }
 
 fn hex(bytes: &[u8]) -> String {

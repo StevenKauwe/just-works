@@ -23,7 +23,6 @@ use jw_store::cli::Save;
 use jw_store::{Input, Spec, Store};
 use rayon::prelude::*;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 pub(crate) type CliResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -392,7 +391,7 @@ fn device(choice: Choice, threads: usize) -> Result<Ran, String> {
 fn stats(result: &Rendered, ms: f64, ran: &Ran) -> serde_json::Value {
     serde_json::json!({
         "brushstrokes": result.brushstrokes, "pieces": result.pieces, "passes": result.passes, "device": ran, "render_ms": ms,
-        "width": result.width, "height": result.height, "rgb_sha256": format!("{:x}", Sha256::digest(&result.rgb)), "target": TARGET
+        "width": result.width, "height": result.height, "rgb_sha256": jw_store::sha256_hex(&result.rgb), "target": TARGET
     })
 }
 

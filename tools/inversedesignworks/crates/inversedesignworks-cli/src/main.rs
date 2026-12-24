@@ -212,10 +212,7 @@ fn stored_weights(arg: &str) -> Result<jw_store::Artifact, String> {
     }
     let path = Path::new(arg);
     let bytes = weight_bytes(path)?;
-    let sha: String = <sha2::Sha256 as sha2::Digest>::digest(&bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let sha = jw_store::sha256_hex(&bytes);
     let spec = Spec::new(
         "priorworks.weights",
         priorworks::VERSION,

@@ -8,7 +8,6 @@ use std::{
 use brushworks_program::{Program, render, render_with};
 use image::imageops;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 
 fn command(args: &[&Path]) -> Vec<u8> {
     let output = Command::new(env!("CARGO_BIN_EXE_brushworks"))
@@ -99,10 +98,7 @@ fn render_expand_reveal_passes_and_sheet() {
         (Some(144), Some(96))
     );
     assert_eq!(stats["target"], brushworks_program::TARGET);
-    assert_eq!(
-        stats["rgb_sha256"],
-        format!("{:x}", Sha256::digest(img.as_raw()))
-    );
+    assert_eq!(stats["rgb_sha256"], jw_store::sha256_hex(img.as_raw()));
     assert!(stats["render_ms"].as_f64().unwrap() >= 0.);
 
     let program = Program::from_json(&fs::read_to_string(&source).unwrap()).unwrap();
@@ -517,7 +513,7 @@ fn render_and_expand_at_match_the_animation_frames() {
             .unwrap()
             .into_rgb8()
             .into_raw();
-        assert_eq!(frame["rgb_sha256"], format!("{:x}", Sha256::digest(&rgb)));
+        assert_eq!(frame["rgb_sha256"], jw_store::sha256_hex(&rgb));
         assert_eq!(rgb, brushworks_program::render_at(&program, t).unwrap().rgb);
         assert_ne!(frame["rgb_sha256"], stats["rgb_sha256"]);
     }
@@ -585,10 +581,7 @@ fn render_saves_to_the_store_once_with_its_passes() {
         fs::read_dir(dir.join("p2")).unwrap().count()
     );
     let png = image::open(dir.join("again.png")).unwrap().into_rgb8();
-    assert_eq!(
-        first["rgb_sha256"],
-        format!("{:x}", Sha256::digest(png.as_raw()))
-    );
+    assert_eq!(first["rgb_sha256"], jw_store::sha256_hex(png.as_raw()));
     // the stored program renders by id too, and the render shows what it was made from
     let shown: Value =
         serde_json::from_slice(&command(&[arg("show"), arg(id), arg("--json")])).unwrap();

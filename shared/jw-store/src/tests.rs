@@ -516,3 +516,16 @@ fn gc_removes_work_untouched_for_a_week() {
         "recent"
     );
 }
+
+/// Store ids and recorded hashes outlive the build that made them: these values were made independently of this code.
+#[test]
+fn hashes_and_ids_are_the_ones_already_in_stores() {
+    assert_eq!(
+        sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    let mut spec = Spec::new("demo.thing", "1", json!({ "b": 2, "a": [1, "x"] })).input(
+        Input::hashed("file", Path::new("unused"), &sha256_hex(b"abc")),
+    );
+    assert_eq!(spec.id().unwrap(), "demo.thing:96cf3db16b2b2e04");
+}

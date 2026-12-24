@@ -3,7 +3,6 @@
 //! web application. The speech files of `speak.lock.json` share that cache.
 use jw_store::Store;
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -105,25 +104,10 @@ pub fn default_pin(manifest: &Value) -> Result<Pin, String> {
         .ok_or_else(|| format!("default model {id} is not in the manifest"))
 }
 
-fn digest(path: &Path) -> std::io::Result<(u64, String)> {
-    let mut file = fs::File::open(path)?;
-    let mut hash = Sha256::new();
-    let mut count = 0;
-    let mut bytes = vec![0u8; 1 << 16];
-    loop {
-        let n = file.read(&mut bytes)?;
-        if n == 0 {
-            break;
-        }
-        hash.update(&bytes[..n]);
-        count += n as u64;
-    }
-    Ok((count, format!("{:x}", hash.finalize())))
-}
-
 fn verify(path: &Path, bytes: u64, hash: &str) -> Result<(), String> {
-    let (actual, checksum) = digest(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    if actual != bytes || checksum != hash {
+    let failed = |e: String| format!("{}: {e}", path.display());
+    let actual = fs::metadata(path).map_err(|e| failed(e.to_string()))?.len();
+    if actual != bytes || jw_store::sha256_path(path)? != hash {
         return Err(format!(
             "{} does not match its pinned checksum/size",
             path.display()
@@ -418,7 +402,7 @@ mod tests {
         fs::create_dir_all(root.join("models")).unwrap();
         let file = root.join("input");
         fs::write(&file, b"abcdefghijk").unwrap();
-        let (_, hash) = digest(&file).unwrap();
+        let hash = jw_store::sha256_path(&file).unwrap();
         let mut spec = serde_json::json!({"sha256": hash, "bytes": 11});
         stage_model(&file, &root, &mut spec, Some(4)).unwrap();
         assert!(!root.join(spec["url"].as_str().unwrap()).exists());

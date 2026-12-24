@@ -10,7 +10,6 @@ use brushworks_program::Program;
 use clap::{Args, Subcommand};
 use jw_store::{Input, Options, Spec, Store};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::{CliResult, TOOL};
 
@@ -104,10 +103,6 @@ fn read_input(path: &Path) -> Result<Vec<u8>> {
     }
 }
 
-fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
-
 fn load(store: &Store, reference: &str) -> Result<Revision> {
     let id = store.lookup(TOOL, reference)?;
     let mut artifact = store.get(&id)?;
@@ -130,7 +125,7 @@ fn save(
     label: Option<&str>,
     flags: SaveRevision,
 ) -> CliResult {
-    let sha = hash(&document.bytes);
+    let sha = jw_store::sha256_hex(&document.bytes);
     let mut spec = Spec::new(
         KIND,
         VERSION,
