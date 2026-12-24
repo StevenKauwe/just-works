@@ -176,3 +176,36 @@ fn damaged() {
         Err(Error::Decode(_))
     ));
 }
+
+#[test]
+fn our_files_decode_to_the_encoders_own_picture() {
+    for (w, h, channels) in [
+        (1, 1, 3),
+        (16, 16, 3),
+        (17, 33, 3),
+        (640, 17, 3),
+        (3, 300, 4),
+        (900, 700, 3),
+    ] {
+        let pixels: Vec<u8> = (0..w * h * channels)
+            .map(|i| (i * 79 + i / 13 + (i / w / 40) * (i / 7 % 60)) as u8)
+            .collect();
+        let source = encode::Source::new(&pixels, w, h);
+        for quality in [1, 40, 80, 100] {
+            let mut coding = encode::encode(&source, quality, true);
+            let data = coding.write();
+            let ours = coding.picture(None);
+            let theirs = Vp8Decoder::decode_frame(&*data).unwrap();
+            let frame = Decoder::new(&data, w, h).unwrap().decode().unwrap();
+            for (plane, expected) in
+                frame
+                    .planes
+                    .iter()
+                    .zip([theirs.ybuf, theirs.ubuf, theirs.vbuf])
+            {
+                assert!(plane.pixels == expected);
+            }
+            assert!(frame.render(None) == ours, "{w}×{h} at {quality}");
+        }
+    }
+}

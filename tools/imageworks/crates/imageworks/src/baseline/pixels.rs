@@ -1,5 +1,5 @@
 //! Reconstruct complete MCU rows, then read neighbouring chroma rows for smooth upsampling.
-use super::{ColorSpace, Piece, Word};
+use super::{ColorSpace, Piece, Word, ZIGZAG};
 use rayon::prelude::*;
 use std::num::Wrapping;
 use zune_jpeg::QuantizationTable;
@@ -93,6 +93,49 @@ impl Frame {
         }
         planes
     }
+}
+
+/// The RGB pixels of 4:2:0 `blocks` in zigzag order, whole MCUs of each plane, with luma and chroma `tables`.
+pub(crate) fn rebuild(
+    blocks: [&[[i16; 64]]; 3],
+    tables: &[[u16; 64]; 2],
+    width: usize,
+    height: usize,
+) -> Vec<u8> {
+    let across = width.div_ceil(16);
+    let stripes: Vec<[Vec<u8>; 3]> = (0..height.div_ceil(16))
+        .into_par_iter()
+        .map(|row| {
+            std::array::from_fn(|c| {
+                let (h, table) = if c == 0 {
+                    (2, &tables[0])
+                } else {
+                    (1, &tables[1])
+                };
+                let (wide, count) = (across * h, across * h * h);
+                let mut plane = vec![0; count * 64];
+                for (i, block) in blocks[c][row * count..][..count].iter().enumerate() {
+                    let mut raster = [0; 64];
+                    for (&n, &v) in ZIGZAG.iter().zip(block) {
+                        raster[n] = i32::from(v) * i32::from(table[n]);
+                    }
+                    let start = i / wide * 64 * wide + i % wide * 8;
+                    idct(&raster, &mut plane[start..], wide * 8);
+                }
+                plane
+            })
+        })
+        .collect();
+    Frame {
+        width,
+        height,
+        h: 2,
+        v: 2,
+        across,
+        color: ColorSpace::YCbCr,
+        quant: Vec::new(),
+    }
+    .render(&stripes)
 }
 
 /// Restore the predictor only once the chunk's starting DC is known.

@@ -1,6 +1,6 @@
 //! ImageWorks on the command line.
 use clap::{Parser, Subcommand};
-use imageworks::{Format, Options};
+use imageworks::{Format, Options, Quality};
 use jw_store::cli::Save;
 use jw_store::{Spec, Store};
 use serde_json::json;
@@ -27,12 +27,16 @@ enum Command {
         width: u32,
         #[arg(long, default_value_t = 2048)]
         height: u32,
-        /// Output format (jpeg, png or webp).
+        /// Output format (jpeg, png, webp or webp-lossless).
         #[arg(long, default_value = "jpeg")]
         format: Format,
-        /// JPEG quality from 1 to 100.
-        #[arg(long, default_value_t = 80)]
-        quality: u8,
+        /// Quality of a JPEG or lossy WebP, from 1 to 100 [default: 80].
+        #[arg(long, conflicts_with = "target")]
+        quality: Option<u8>,
+        /// Find the lowest quality that looks this close to the fitted picture: medium, high, very-high,
+        /// visually-lossless, or an SSIMULACRA2 score from 0 to 100.
+        #[arg(long, value_parser = Quality::target)]
+        target: Option<Quality>,
         /// Print the report as JSON.
         #[arg(long)]
         json: bool,
@@ -67,9 +71,14 @@ fn run(cli: Cli) -> Result<(), String> {
             height,
             format,
             quality,
+            target,
             json,
             save,
         } => {
+            if !format.lossy() && (quality.is_some() || target.is_some()) {
+                return Err(format!("{} is exact: it takes no quality", format.as_str()));
+            }
+            let quality = target.unwrap_or(Quality::Fixed(quality.unwrap_or(80)));
             let ran = imageworks::device(cli.device.device)?;
             let (path, recorded) = Store::open().input(TOOL, "image", &input)?;
             let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -83,12 +92,16 @@ fn run(cli: Cli) -> Result<(), String> {
                 },
             )
             .map_err(|e| e.to_string())?;
-            let params = json!({
+            let mut params = json!({
                 "width": width,
                 "height": height,
                 "format": format.as_str(),
-                "quality": quality,
             });
+            match quality {
+                _ if !format.lossy() => {}
+                Quality::Fixed(q) => params["quality"] = q.into(),
+                Quality::Target(t) => params["target"] = t.into(),
+            }
             let saved = save.file(
                 Spec::new("imageworks.image", env!("CARGO_PKG_VERSION"), params).input(recorded),
                 &format!("image.{}", format.extension()),
@@ -105,6 +118,10 @@ fn run(cli: Cli) -> Result<(), String> {
                 "source_height": fitted.source_height,
                 "orientation": fitted.orientation,
                 "profile": fitted.profile.as_str(),
+                "quality": fitted.quality,
+                "target": fitted.judged.map(|j| j.target),
+                "score": fitted.judged.map(|j| j.score),
+                "target_met": fitted.judged.map(|j| j.met()),
                 "bytes_in": bytes.len(),
                 "bytes_out": fitted.bytes.len(),
                 "device": ran,
@@ -121,6 +138,13 @@ fn run(cli: Cli) -> Result<(), String> {
                     size(bytes.len()),
                     size(fitted.bytes.len())
                 );
+                if let (Some(quality), Some(j)) = (fitted.quality, fitted.judged) {
+                    let met = if j.met() { "meets" } else { "misses" };
+                    eprintln!(
+                        "quality {quality}: scores {:.2}, which {met} the target of {}",
+                        j.score, j.target
+                    );
+                }
                 eprintln!("device: {ran}");
             }
             Ok(())

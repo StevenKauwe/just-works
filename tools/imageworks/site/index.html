@@ -90,7 +90,7 @@
     border-radius: .75rem;
   }
   .controls fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
-  .controls legend, .controls .label { padding: 0; margin-bottom: .3rem; font-weight: 600; font-size: .9rem; }
+  .controls legend { padding: 0; margin-bottom: .3rem; font-weight: 600; font-size: .9rem; }
   .choices { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
   .choices label { display: inline-flex; align-items: center; gap: .35rem; }
   .button.quiet[aria-pressed="true"] { border-color: var(--accent); background: var(--good-bg); color: var(--good-text); font-weight: 600; }
@@ -104,9 +104,19 @@
     font: inherit;
     font-variant-numeric: tabular-nums;
   }
+  select {
+    padding: .3rem .5rem;
+    border: 1px solid var(--line);
+    border-radius: .5rem;
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+  }
+  .choices + .choices { margin-top: .5rem; }
+  .choices[hidden] { display: none; }
   input[type="radio"], input[type="range"] { accent-color: var(--accent); }
   input[type="range"] { flex: 1; min-width: 8rem; max-width: 18rem; }
-  input:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  input:focus-visible, select:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
   .unit, #quality-value { color: var(--muted); font-size: .9rem; font-variant-numeric: tabular-nums; }
   .off { opacity: .55; }
 
@@ -212,17 +222,33 @@
         <div class="choices">
           <label><input type="radio" name="format" value="jpeg" checked> JPEG</label>
           <label><input type="radio" name="format" value="png"> PNG</label>
-          <label><input type="radio" name="format" value="webp"> WebP (lossless)</label>
+          <label><input type="radio" name="format" value="webp"> WebP</label>
+          <label><input type="radio" name="format" value="webp-lossless"> WebP (lossless)</label>
         </div>
       </fieldset>
 
-      <div id="quality-row">
-        <label class="label" for="quality" style="display:block">JPEG quality</label>
+      <fieldset id="quality-row">
+        <legend>Quality</legend>
         <div class="choices">
+          <label><input type="radio" name="mode" value="target" checked> Automatic</label>
+          <label><input type="radio" name="mode" value="fixed"> Fixed</label>
+        </div>
+        <div class="choices" id="target-row">
+          <label for="target">Looks like the original</label>
+          <select id="target">
+            <option value="medium">fairly closely</option>
+            <option value="high" selected>closely</option>
+            <option value="very-high">very closely</option>
+            <option value="visually-lossless">side by side</option>
+          </select>
+          <span class="unit">Finds the smallest file for each picture.</span>
+        </div>
+        <div class="choices" id="fixed-row">
+          <label for="quality">1 to 100</label>
           <input id="quality" type="range" min="1" max="100" step="1" value="80">
           <output id="quality-value" for="quality">80</output>
         </div>
-      </div>
+      </fieldset>
     </form>
 
     <div class="bar">

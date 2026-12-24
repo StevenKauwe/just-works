@@ -1,23 +1,27 @@
 //! Fit a still picture into a box for the web, upright and with its RGB profile.
 use fast_image_resize::images::Image;
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
-use image::codecs::webp;
+use image::codecs::webp::WebPEncoder;
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageEncoder, ImageFormat, ImageReader, Limits};
 pub use jw_device::{Choice, Ran};
+use score::Original;
 use std::{fmt, io::Cursor, str::FromStr};
 use zune_core::bytestream::ZCursor;
 use zune_core::colorspace::ColorSpace;
 use zune_core::options::DecoderOptions;
 use zune_jpeg::JpegDecoder;
 
+mod auto;
 mod bands;
 mod baseline;
 mod jpeg;
 mod png;
+mod score;
 #[cfg(test)]
 mod tests;
 mod vp8;
+mod webp;
 
 pub const MAX_PIXELS: u64 = 50_000_000;
 pub const MAX_SIDE: u32 = 16_384;
@@ -28,7 +32,9 @@ const MAX_PROFILE_PACKED: usize = 64 * 1024;
 pub enum Format {
     Jpeg,
     Png,
+    /// Lossy, with alpha kept exactly.
     Webp,
+    WebpLossless,
 }
 impl Format {
     pub fn as_str(self) -> &'static str {
@@ -36,21 +42,26 @@ impl Format {
             Self::Jpeg => "jpeg",
             Self::Png => "png",
             Self::Webp => "webp",
+            Self::WebpLossless => "webp-lossless",
         }
     }
     pub fn mime(self) -> &'static str {
         match self {
             Self::Jpeg => "image/jpeg",
             Self::Png => "image/png",
-            Self::Webp => "image/webp",
+            Self::Webp | Self::WebpLossless => "image/webp",
         }
     }
     pub fn extension(self) -> &'static str {
-        if self == Self::Jpeg {
-            "jpg"
-        } else {
-            self.as_str()
+        match self {
+            Self::Jpeg => "jpg",
+            Self::Png => "png",
+            Self::Webp | Self::WebpLossless => "webp",
         }
+    }
+    /// Whether it gives up detail for size, and so takes a [`Quality`].
+    pub fn lossy(self) -> bool {
+        matches!(self, Self::Jpeg | Self::Webp)
     }
 }
 impl FromStr for Format {
@@ -60,8 +71,53 @@ impl FromStr for Format {
             "jpeg" | "jpg" => Ok(Self::Jpeg),
             "png" => Ok(Self::Png),
             "webp" => Ok(Self::Webp),
-            _ => Err("choose jpeg, png or webp".into()),
+            "webp-lossless" => Ok(Self::WebpLossless),
+            _ => Err("choose jpeg, png, webp or webp-lossless".into()),
         }
+    }
+}
+
+/// How a lossy format chooses what to give up. PNG and lossless WebP give up nothing and take no notice of it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Quality {
+    /// The encoder's own scale, from 1 to 100.
+    Fixed(u8),
+    /// The lowest quality whose result, decoded, scores at least this against the fitted picture. The score is
+    /// SSIMULACRA2, from 0 to 100; see [`TARGETS`].
+    Target(f64),
+}
+/// Names for targets, as the metric's authors describe the scores.
+pub const TARGETS: [(&str, f64); 4] = [
+    ("medium", 50.),
+    ("high", 70.),
+    ("very-high", 80.),
+    ("visually-lossless", 90.),
+];
+impl Quality {
+    /// A target by its name in [`TARGETS`] or as a score.
+    pub fn target(s: &str) -> Result<Self, String> {
+        let named = TARGETS.iter().find(|t| t.0 == s).map(|t| t.1);
+        named
+            .or_else(|| s.parse().ok().filter(|v| (0. ..=100.).contains(v)))
+            .map(Self::Target)
+            .ok_or_else(|| {
+                "a target is medium, high, very-high, visually-lossless or a score from 0 to 100"
+                    .into()
+            })
+    }
+}
+
+/// How close a file came to its target.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Judged {
+    pub target: f64,
+    /// The file's own score.
+    pub score: f64,
+}
+impl Judged {
+    /// False when even quality 100 misses the target: the file is then at quality 100.
+    pub fn met(&self) -> bool {
+        self.score >= self.target
     }
 }
 #[derive(Clone, Copy, Debug)]
@@ -69,7 +125,7 @@ pub struct Options {
     pub max_width: u32,
     pub max_height: u32,
     pub format: Format,
-    pub quality: u8,
+    pub quality: Quality,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -77,7 +133,7 @@ impl Default for Options {
             max_width: 2048,
             max_height: 2048,
             format: Format::Jpeg,
-            quality: 80,
+            quality: Quality::Fixed(80),
         }
     }
 }
@@ -109,6 +165,10 @@ pub struct Fitted {
     /// EXIF orientation applied to the pixels (1 through 8).
     pub orientation: u16,
     pub profile: Profile,
+    /// The quality a lossy file was coded at.
+    pub quality: Option<u8>,
+    /// Its score, when a target chose the quality.
+    pub judged: Option<Judged>,
 }
 
 #[derive(Debug)]
@@ -134,7 +194,7 @@ impl fmt::Display for Error {
                 write!(f, "{width}×{height} is over the 50-megapixel limit")
             }
             Self::Transparent => {
-                f.write_str("it has transparent pixels, which JPEG can't hold: choose png or webp")
+                f.write_str("it has transparent pixels, which JPEG can't hold: choose png, webp or webp-lossless")
             }
             Self::Options(s) => f.write_str(s),
             Self::Decode(s) => write!(f, "couldn't read the picture: {s}"),
@@ -264,8 +324,14 @@ pub fn fit(bytes: &[u8], options: &Options) -> Result<Fitted, Error> {
             "width and height must each be between 1 and {MAX_SIDE}"
         )));
     }
-    if !(1..=100).contains(&quality) {
-        return Err(Error::Options("quality must be between 1 and 100".into()));
+    match quality {
+        Quality::Fixed(q) if !(1..=100).contains(&q) => {
+            return Err(Error::Options("quality must be between 1 and 100".into()));
+        }
+        Quality::Target(t) if !(0. ..=100.).contains(&t) => {
+            return Err(Error::Options("a target must be between 0 and 100".into()));
+        }
+        _ => {}
     }
 
     let kind = preflight(bytes)?;
@@ -293,6 +359,12 @@ pub fn fit(bytes: &[u8], options: &Options) -> Result<Fitted, Error> {
     } else {
         (w, h)
     };
+    if format == Format::Webp && tw.max(th) as usize > vp8::encode::MAX_SIDE {
+        return Err(Error::Encode(format!(
+            "a lossy WebP side is at most {} pixels",
+            vp8::encode::MAX_SIDE
+        )));
+    }
     if (picture.width(), picture.height()) != (tw, th) {
         picture = resize(picture, tw, th)?;
     }
@@ -302,43 +374,58 @@ pub fn fit(bytes: &[u8], options: &Options) -> Result<Fitted, Error> {
     let width = picture.width();
     let height = picture.height();
     let pixels = picture.as_bytes();
-    let color = picture.color().into();
-    let mut out = Vec::new();
-    let encode = |e: image::ImageError| Error::Encode(e.to_string());
-    match format {
+    let (w, h) = (width as usize, height as usize);
+    let (mut chosen, mut judged) = (None, None);
+    let bytes = match format {
         Format::Jpeg => {
-            out = jpeg::encode(
-                pixels,
-                width as usize,
-                height as usize,
-                quality,
-                icc.as_deref(),
-            );
+            let codec = jpeg::Picture::new(pixels, w, h, icc.as_deref());
+            let coded = match quality {
+                Quality::Fixed(q) => {
+                    chosen = Some(q);
+                    codec.code(q)
+                }
+                Quality::Target(t) => {
+                    let (coded, q, j) = auto::search(&codec, &Original::new(pixels, w, h), t);
+                    (chosen, judged) = (Some(q), Some(j));
+                    coded
+                }
+            };
+            codec.write(&coded)
+        }
+        Format::Webp => {
+            let codec = webp::Picture::new(pixels, w, h, icc.as_deref());
+            let coded = match quality {
+                Quality::Fixed(q) => {
+                    chosen = Some(q);
+                    codec.code(q, false)
+                }
+                Quality::Target(t) => {
+                    let (coded, q, j) = auto::search(&&codec, &Original::new(pixels, w, h), t);
+                    (chosen, judged) = (Some(q), Some(j));
+                    coded
+                }
+            };
+            codec.write(&coded)
         }
         Format::Png => {
             let channels = if transparent { 4 } else { 3 };
-            out = png::encode(
-                pixels,
-                width as usize,
-                height as usize,
-                channels,
-                icc.as_deref(),
-            );
+            png::encode(pixels, w, h, channels, icc.as_deref())
         }
-        Format::Webp => {
-            let mut encoder = webp::WebPEncoder::new_lossless(&mut out);
+        Format::WebpLossless => {
+            let mut out = Vec::new();
+            let failed = |e: &dyn fmt::Display| Error::Encode(e.to_string());
+            let mut encoder = WebPEncoder::new_lossless(&mut out);
             if let Some(p) = icc {
-                encoder
-                    .set_icc_profile(p)
-                    .map_err(|e| Error::Encode(e.to_string()))?;
+                encoder.set_icc_profile(p).map_err(|e| failed(&e))?;
             }
             encoder
-                .write_image(pixels, width, height, color)
-                .map_err(encode)?;
+                .write_image(pixels, width, height, picture.color().into())
+                .map_err(|e| failed(&e))?;
+            out
         }
-    }
+    };
     Ok(Fitted {
-        bytes: out,
+        bytes,
         format,
         width,
         height,
@@ -346,6 +433,8 @@ pub fn fit(bytes: &[u8], options: &Options) -> Result<Fitted, Error> {
         source_height,
         orientation: orientation.to_exif().into(),
         profile,
+        quality: chosen,
+        judged,
     })
 }
 
