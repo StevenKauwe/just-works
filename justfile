@@ -37,20 +37,26 @@ list:
 affected base="origin/main":
     cargo run -q -p jw -- affected --base {{base}}
 
-# Run every check a change since BASE needs, here: what to pass before pushing or merging to main.
+# Run every check a change since BASE needs, here: what to pass before pushing or merging to main. Formatting goes first,
+# since it takes seconds and most tools' checks start with a WebAssembly build. Stops at the first check that fails.
 ci base="origin/main":
     #!/usr/bin/env bash
     set -euo pipefail
     # Assigned on its own line, so a plan that can't be made stops here instead of reading as nothing to check.
     plan=$(cargo run -q -p jw -- affected --base {{base}})
     [ -n "$plan" ] || { echo "ci: nothing to check since {{base}}"; exit 0; }
+    plan="cargo fmt --all --check"$'\n'"$plan"
     printf 'ci: to run\n%s\n' "$plan"
     checks=() times=()
     while IFS= read -r check; do checks+=("$check"); done <<<"$plan"
-    for check in "${checks[@]}"; do
+    for i in "${!checks[@]}"; do
+        check=${checks[i]} start=$SECONDS
         echo "== $check"
-        start=$SECONDS
-        $check || { echo "ci: failed: $check" >&2; exit 1; }
+        $check || {
+            [ $((i + 1)) -eq ${#checks[@]} ] || printf 'ci: not run: %s\n' "${checks[@]:i+1}" >&2
+            echo "ci: failed; to run just this check again: $check" >&2
+            exit 1
+        }
         times+=("$((SECONDS - start))s  $check")
     done
     printf '%s\n' "ci: passed" "${times[@]}"
