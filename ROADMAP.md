@@ -13,8 +13,8 @@ tabicl-anywhere) and SpeechWorks.
 - BrushWorks: the demo page's UI in JavaScript on `brushworks-wasm` (`stabilize` into the binding), so `brushworks-web`
   goes and the page ships the binding's `pkg/` as it is.
 
-- ImageWorks: lossy WebP and AVIF (if a pure-Rust encoder is quick enough in WebAssembly), and conversion of a
-  non-sRGB profile to sRGB, measured against what it costs in the browser.
+- ImageWorks: smaller JPEGs with trellis quantisation, AVIF (if a pure-Rust encoder is quick enough in WebAssembly),
+  and conversion of a non-sRGB profile to sRGB, measured against what it costs in the browser.
 
 ## A CAD kernel library
 

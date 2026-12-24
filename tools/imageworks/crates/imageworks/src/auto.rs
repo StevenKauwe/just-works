@@ -2,6 +2,9 @@
 use crate::score::Original;
 use crate::{Judged, jpeg, webp};
 
+#[cfg(test)]
+mod tests;
+
 /// A picture an encoder can code at any quality, and show as a decoder would without writing the file.
 pub(crate) trait Codec {
     type Coded;
