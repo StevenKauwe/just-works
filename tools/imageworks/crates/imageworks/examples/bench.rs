@@ -1,7 +1,7 @@
 //! Time `fit` on pictures: `cargo run --release -p imageworks --example bench -- [--runs N] [--format F]
-//! [--box N] [--batch N] FILE...`. Prints the median and best wall time of N runs per file, after one warm-up run.
+//! [--quality Q | --target T] [--box N] [--batch N] FILE...`. Prints the median and best wall time of N runs per file, after one warm-up run.
 //! With `--batch N`, each run fits N copies at once and the line gives pictures per second.
-use imageworks::{Format, Options, fit};
+use imageworks::{Format, Options, Quality, fit};
 use std::time::Instant;
 
 fn main() {
@@ -13,6 +13,8 @@ fn main() {
             "--runs" => runs = value().parse().expect("a count"),
             "--batch" => batch = value().parse().expect("a count"),
             "--format" => options.format = value().parse::<Format>().expect("a format"),
+            "--quality" => options.quality = Quality::Fixed(value().parse().expect("a quality")),
+            "--target" => options.quality = Quality::target(&value()).expect("a target"),
             "--box" => {
                 let side = value().parse().expect("pixels");
                 (options.max_width, options.max_height) = (side, side);

@@ -82,7 +82,7 @@ pub(super) fn reconstruct<const N: usize>(
     }
 }
 
-fn predict<const N: usize>(
+pub(super) fn predict<const N: usize>(
     tile: &mut [[u8; N]; N],
     mode: Mode,
     up: &[u8; N],
@@ -167,7 +167,13 @@ fn smooth(a: u8, b: u8, c: u8) -> u8 {
     ((u16::from(a) + 2 * u16::from(b) + u16::from(c) + 2) >> 2) as u8
 }
 
-fn intra(mode: Intra, p: u8, up: [u8; 4], right: [u8; 4], left: [u8; 4]) -> [[u8; 4]; 4] {
+pub(super) fn intra(
+    mode: Intra,
+    p: u8,
+    up: [u8; 4],
+    right: [u8; 4],
+    left: [u8; 4],
+) -> [[u8; 4]; 4] {
     let [a, b, c, d] = up;
     let [e, f, g, h] = right;
     let [i, j, k, l] = left;
@@ -274,7 +280,7 @@ fn add(pixels: &mut [[u8; 4]; 4], block: &[i16; 16], q: [i32; 2], dc: i32, end: 
 /// Both transforms run down columns first. Only the cosine products
 /// need widening, even for the largest token and quantiser.
 #[inline]
-fn transform<const WALSH: bool>(block: &[i16; 16], q: [i32; 2], dc: i32) -> [i32; 16] {
+pub(super) fn transform<const WALSH: bool>(block: &[i16; 16], q: [i32; 2], dc: i32) -> [i32; 16] {
     let pass = |[a, b, c, d]: [i32; 4]| {
         if WALSH {
             let (s, t, u, v) = (a + d, b + c, b - c, a - d);

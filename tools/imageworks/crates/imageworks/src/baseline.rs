@@ -6,6 +6,7 @@ use zune_core::{bytestream::ZCursor, colorspace::ColorSpace};
 use zune_jpeg::JpegDecoder;
 
 mod pixels;
+pub(crate) use pixels::rebuild;
 
 pub struct Scan<'a> {
     pub tables: Vec<&'a [u8]>,

@@ -2,32 +2,80 @@
 //! chroma averaging, accurate integer DCT, quantisation, `jpeg_simple_progression` scan script and per-scan optimal
 //! Huffman tables. Each scan is cut into bands that are counted and coded in parallel; a band ends any pending run
 //! of empty blocks, so the bands join without shared state.
+use crate::baseline;
 use rayon::prelude::*;
 
-/// Encode `rgb` (width × height × 3 bytes) as a progressive 4:2:0 JPEG at `quality` (1 to 100).
-pub fn encode(rgb: &[u8], width: usize, height: usize, quality: u8, icc: Option<&[u8]>) -> Vec<u8> {
-    // A band per four MCU rows: enough work for every core, and the same file on any machine.
-    encode_in(
-        rgb,
-        width,
-        height,
-        quality,
-        icc,
-        height.div_ceil(64).clamp(1, 64),
-    )
-}
-
-/// [`encode`] with each scan cut into `bands`.
-pub(crate) fn encode_in(
-    rgb: &[u8],
+/// A picture ready to be coded at any quality: its DCT, eight times too large and not yet quantised.
+pub(crate) struct Picture<'a> {
+    planes: [Plane; 3],
+    icc: Option<&'a [u8]>,
     width: usize,
     height: usize,
-    quality: u8,
+}
+
+/// A picture quantised for one quality.
+pub(crate) struct Coded {
+    /// The luma and chroma steps in natural order.
+    tables: [[u16; 64]; 2],
+    planes: [Plane; 3],
+}
+
+impl<'a> Picture<'a> {
+    /// `rgb` is width × height × 3 bytes, to be coded as progressive 4:2:0.
+    pub fn new(rgb: &[u8], width: usize, height: usize, icc: Option<&'a [u8]>) -> Self {
+        Self {
+            planes: transform(rgb, width, height),
+            icc,
+            width,
+            height,
+        }
+    }
+
+    /// Quantise for `quality` (1 to 100).
+    pub fn code(&self, quality: u8) -> Coded {
+        let tables = [scaled(&LUMA, quality), scaled(&CHROMA, quality)];
+        let quant = tables.map(|t| Quant::new(&t));
+        let planes = std::array::from_fn(|c| {
+            let plane = &self.planes[c];
+            Plane {
+                blocks: plane
+                    .blocks
+                    .par_iter()
+                    .with_min_len(plane.across)
+                    .map(|block| quant[c.min(1)].divide(block))
+                    .collect(),
+                ..*plane
+            }
+        });
+        Coded { tables, planes }
+    }
+
+    /// The RGB pixels a decoder makes of `coded`.
+    pub fn decoded(&self, coded: &Coded) -> Vec<u8> {
+        let blocks = coded.planes.each_ref().map(|p| &p.blocks[..]);
+        baseline::rebuild(blocks, &coded.tables, self.width, self.height)
+    }
+
+    pub fn write(&self, coded: &Coded) -> Vec<u8> {
+        // A band per four MCU rows: enough work for every core, and the same file on any machine.
+        self.write_in(coded, self.height.div_ceil(64).clamp(1, 64))
+    }
+
+    /// [`Self::write`] with each scan cut into `bands`.
+    pub fn write_in(&self, coded: &Coded, bands: usize) -> Vec<u8> {
+        write(coded, self.width, self.height, self.icc, bands)
+    }
+}
+
+fn write(
+    Coded { tables, planes }: &Coded,
+    width: usize,
+    height: usize,
     icc: Option<&[u8]>,
     bands: usize,
 ) -> Vec<u8> {
-    let tables = [scaled(&LUMA, quality), scaled(&CHROMA, quality)];
-    let planes = transform(rgb, width, height, &tables);
+    let at_least: [Vec<[u64; 3]>; 3] =
+        std::array::from_fn(|c| planes[c].blocks.par_iter().map(at_least).collect());
     let scans = SCRIPT.map(|(comps, ss, se, ah, al)| Scan {
         comps,
         ss,
@@ -44,7 +92,7 @@ pub(crate) fn encode_in(
         tokens
             .tokens
             .reserve(planes[scans[s].comps[0]].blocks.len() * 4 / bands);
-        code_band(&scans[s], &planes, b, bands, &mut tokens);
+        code_band(&scans[s], planes, &at_least, b, bands, &mut tokens);
         tokens
     });
     let huffman: Vec<[Option<Table>; 2]> = (0..scans.len())
@@ -162,17 +210,15 @@ struct Scan {
     al: u8,
 }
 
-/// Quantised coefficients in zigzag order, one block after another in raster order.
-pub(crate) struct Plane {
-    pub blocks: Vec<[i16; 64]>,
-    /// For each block, which coefficients are at least 1, 2 and 4 in size: what each scan codes.
-    pub at_least: Vec<[u64; 3]>,
+/// Coefficients in zigzag order, one block after another in raster order.
+struct Plane {
+    blocks: Vec<[i16; 64]>,
     /// Blocks per row and rows, padded to whole MCUs.
-    pub across: usize,
-    pub down: usize,
+    across: usize,
+    down: usize,
     /// Blocks that hold picture, which a scan of this component alone covers.
-    pub real_across: usize,
-    pub real_down: usize,
+    real_across: usize,
+    real_down: usize,
 }
 
 const LUMA: [u16; 64] = [
@@ -199,17 +245,11 @@ fn scaled(base: &[u16; 64], quality: u8) -> [u16; 64] {
     base.map(|b| ((u32::from(b) * scale + 50) / 100).clamp(1, 255) as u16)
 }
 
-/// Colour conversion, chroma averaging, DCT and quantisation, a row of MCUs per task.
-pub(crate) fn transform(
-    rgb: &[u8],
-    width: usize,
-    height: usize,
-    tables: &[[u16; 64]; 2],
-) -> [Plane; 3] {
+/// Colour conversion, chroma averaging and DCT, a row of MCUs per task.
+fn transform(rgb: &[u8], width: usize, height: usize) -> [Plane; 3] {
     let (mcus_across, mcus_down) = (width.div_ceil(16), height.div_ceil(16));
     let plane = |across, down, real_across, real_down| Plane {
         blocks: vec![[0; 64]; across * down],
-        at_least: Vec::new(),
         across,
         down,
         real_across,
@@ -233,17 +273,13 @@ pub(crate) fn transform(
         chroma(),
         chroma(),
     ];
-    let quant = tables.map(|t| Quant::new(&t));
     let [y, cb, cr] = &mut planes;
     y.blocks
         .par_chunks_mut(4 * mcus_across)
         .zip(cb.blocks.par_chunks_mut(mcus_across))
         .zip(cr.blocks.par_chunks_mut(mcus_across))
         .enumerate()
-        .for_each(|(row, ((y, cb), cr))| mcu_row(rgb, width, height, row, &quant, y, cb, cr));
-    for plane in &mut planes {
-        plane.at_least = plane.blocks.par_iter().map(at_least).collect();
-    }
+        .for_each(|(row, ((y, cb), cr))| mcu_row(rgb, width, height, row, y, cb, cr));
     planes
 }
 
@@ -252,13 +288,11 @@ const fn fix(x: f64) -> i32 {
     (x * 65536.0 + 0.5) as i32
 }
 
-#[allow(clippy::too_many_arguments)]
 fn mcu_row(
     rgb: &[u8],
     width: usize,
     height: usize,
     row: usize,
-    quant: &[Quant; 2],
     y_blocks: &mut [[i16; 64]],
     cb_blocks: &mut [[i16; 64]],
     cr_blocks: &mut [[i16; 64]],
@@ -312,7 +346,7 @@ fn mcu_row(
                 *d = i32::from(v) - 128;
             }
         }
-        *out = quantise(&mut block, &quant[0]);
+        *out = dct(&block);
     }
     for (plane, out) in [(&cbs, cb_blocks), (&crs, cr_blocks)] {
         for (bx, out) in out.iter_mut().enumerate() {
@@ -323,7 +357,7 @@ fn mcu_row(
                     *d = ((i32::from(sum) + 1 + (c & 1) as i32) >> 2) - 128;
                 }
             }
-            *out = quantise(&mut block, &quant[1]);
+            *out = dct(&block);
         }
     }
 }
@@ -340,7 +374,7 @@ fn at_least(block: &[i16; 64]) -> [u64; 3] {
 }
 
 /// A quantisation table as libjpeg divides by it: rounding to nearest, by multiplying with a reciprocal.
-pub(crate) struct Quant {
+struct Quant {
     half: [u32; 64],
     reciprocal: [u64; 64],
 }
@@ -354,11 +388,19 @@ impl Quant {
             reciprocal: std::array::from_fn(|k| (1u64 << 40).div_ceil(step(k))),
         }
     }
+    fn divide(&self, block: &[i16; 64]) -> [i16; 64] {
+        std::array::from_fn(|k| {
+            let v = block[k];
+            let n = u32::from(v.unsigned_abs()) + self.half[k];
+            let m = ((u64::from(n) * self.reciprocal[k]) >> 40) as i16;
+            if v < 0 { -m } else { m }
+        })
+    }
 }
 
-/// libjpeg's accurate integer forward DCT (jfdctint.c), then rounding division into zigzag order. Each pass works
-/// on all eight rows (or columns) at once, so the compiler can use vector instructions.
-fn quantise(data: &mut [i32; 64], quant: &Quant) -> [i16; 64] {
+/// libjpeg's accurate integer forward DCT (jfdctint.c), in zigzag order. Each pass works on all eight rows (or
+/// columns) at once, so the compiler can use vector instructions.
+fn dct(data: &[i32; 64]) -> [i16; 64] {
     // Lanes: lanes[k][j] is element k of row j.
     let mut lanes = [[0i32; 8]; 8];
     for (j, row) in data.as_chunks::<8>().0.iter().enumerate() {
@@ -378,9 +420,8 @@ fn quantise(data: &mut [i32; 64], quant: &Quant) -> [i16; 64] {
     // columns[v][u] is coefficient (row v, column u).
     std::array::from_fn(|k| {
         let n = ZIGZAG[k];
-        let v = columns[n / 8][n % 8];
-        let m = ((u64::from(v.unsigned_abs() + quant.half[k]) * quant.reciprocal[k]) >> 40) as i16;
-        if v < 0 { -m } else { m }
+        // Eight times the coefficient of 8-bit samples: at most 2^13.
+        columns[n / 8][n % 8] as i16
     })
 }
 
@@ -537,7 +578,14 @@ fn bit_length(v: u32) -> u32 {
 }
 
 /// Code one band of a scan: a share of its MCU rows (DC scans) or block rows (AC scans).
-fn code_band(scan: &Scan, planes: &[Plane; 3], band: usize, bands: usize, sink: &mut Tokens) {
+fn code_band(
+    scan: &Scan,
+    planes: &[Plane; 3],
+    at_least: &[Vec<[u64; 3]>; 3],
+    band: usize,
+    bands: usize,
+    sink: &mut Tokens,
+) {
     let al = u32::from(scan.al);
     if scan.ss == 0 {
         let (down, across) = (planes[1].down, planes[1].across);
@@ -589,7 +637,7 @@ fn code_band(scan: &Scan, planes: &[Plane; 3], band: usize, bands: usize, sink: 
         for bx in 0..p.real_across {
             let (block, masks) = (
                 &p.blocks[by * p.across + bx],
-                &p.at_least[by * p.across + bx],
+                &at_least[c][by * p.across + bx],
             );
             if scan.ah == 0 {
                 ac.first(block, masks, scan, sink);

@@ -3,6 +3,9 @@
 use super::tables::{MODES, Tables, ZIGZAG};
 use super::{Header, Intra, Mode, Modes};
 
+/// The probability band of each scan position.
+pub(super) const BAND: [usize; 16] = [0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7];
+
 pub(super) struct Reader<'a> {
     data: &'a [u8],
     value: u64,
@@ -238,7 +241,6 @@ impl<'a> Reader<'a> {
         mut i: usize,
         out: &mut [i16; 16],
     ) -> u8 {
-        const BAND: [usize; 16] = [0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7];
         let mut p = &probs[i][context as usize];
         if !self.bit(p[0]) {
             return 0;

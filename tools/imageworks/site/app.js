@@ -16,6 +16,9 @@ const presets = Array.from(controls.querySelectorAll('[data-side]'));
 const quality = document.getElementById('quality');
 const qualityValue = document.getElementById('quality-value');
 const qualityRow = document.getElementById('quality-row');
+const target = document.getElementById('target');
+const targetRow = document.getElementById('target-row');
+const fixedRow = document.getElementById('fixed-row');
 const status = document.getElementById('status');
 const results = document.getElementById('results');
 const clear = document.getElementById('clear');
@@ -80,24 +83,26 @@ function settings() {
   return {
     side: Math.min(16384, Math.max(16, Number.isFinite(wanted) && wanted > 0 ? wanted : 2048)),
     format: controls.elements.format.value,
-    quality: Number(quality.value),
+    quality: controls.elements.mode.value === 'target' ? { target: target.value } : Number(quality.value),
   };
 }
 
-// Shows the controls as they will be used: a tidy number, the matching preset, quality only for JPEG.
+// Shows the controls as they will be used: a tidy number, the matching preset, quality only for the formats that have one.
 function syncControls() {
   const now = settings();
   side.value = now.side;
   for (const button of presets) button.setAttribute('aria-pressed', String(Number(button.dataset.side) === now.side));
   qualityValue.textContent = quality.value;
-  quality.disabled = now.format !== 'jpeg';
-  qualityRow.classList.toggle('off', quality.disabled);
+  qualityRow.disabled = now.format === 'png' || now.format === 'webp-lossless';
+  qualityRow.classList.toggle('off', qualityRow.disabled);
+  targetRow.hidden = typeof now.quality === 'number';
+  fixedRow.hidden = !targetRow.hidden;
 }
 
 // "<base>-web.<ext>", with -2, -3… when another row already has that name.
 function outputName(item, format) {
   const base = (item.file.name || '').replace(/\.[^./\\]*$/, '') || 'photo';
-  const ext = format === 'jpeg' ? 'jpg' : format;
+  const ext = { jpeg: 'jpg', 'webp-lossless': 'webp' }[format] ?? format;
   const taken = new Set(items.filter((other) => other !== item).map((other) => other.saveAs));
   let name = `${base}-web.${ext}`;
   for (let n = 2; taken.has(name); n += 1) name = `${base}-web-${n}.${ext}`;
@@ -108,6 +113,15 @@ function device(ran) {
   if (!ran?.kind) return '';
   const threads = ran.threads ? `, ${ran.threads} ${ran.threads === 1 ? 'thread' : 'threads'}` : '';
   return `${String(ran.kind).toUpperCase()}${threads}`;
+}
+
+// What the quality search found, in words. Nothing for a fixed quality or an exact format.
+function chosen({ quality: q, score, targetMet }) {
+  if (score === undefined) return '';
+  const close = `scores ${score.toFixed(1)} of 100 for closeness`;
+  return targetMet
+    ? `Quality ${q} is enough: ${close}`
+    : `Not as close as you asked, even at quality ${q}: ${close}. Try another format.`;
 }
 
 function change(before, after) {
@@ -154,6 +168,8 @@ function show(item, outcome) {
   const weight = el('p', 'sizes', `${size(before)} → ${size(after)}`);
   weight.append(el('span', after < before ? 'saved' : '', after < before ? change(before, after) : ` (${change(before, after)})`));
   info.append(weight);
+  const how = chosen(outcome);
+  if (how) info.append(el('p', outcome.targetMet === false ? 'problem' : 'note', how));
   info.append(el('p', 'note', PROFILE[outcome.profile] ?? PROFILE.none));
   const ran = device(outcome.device);
   if (ran) info.append(el('p', 'note device', ran));

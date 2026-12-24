@@ -350,7 +350,7 @@ fn quality() {
         fit(
             &noise,
             &Options {
-                quality,
+                quality: Quality::Fixed(quality),
                 ..Options::default()
             },
         )
@@ -540,7 +540,8 @@ fn separate_and_progressive_scans_stay_serial() {
     enc.set_optimized_huffman_tables(true);
     enc.encode(&rgb, 61, 47, ColorType::Rgb).unwrap();
 
-    for data in [separate, jpeg::encode(&rgb, 61, 47, 85, None)] {
+    let picture = jpeg::Picture::new(&rgb, 61, 47, None);
+    for data in [separate, picture.write(&picture.code(85))] {
         assert!(bands::plan(&data, 4).is_none());
         decode_jpeg(&data, 2048, 2048).unwrap();
     }
@@ -583,11 +584,13 @@ fn psnr(a: &[u8], b: &[u8]) -> f64 {
 fn jpeg_encoder() {
     for (w, h) in [(1, 1), (17, 9), (33, 31), (640, 480)] {
         let rgb = noisy(w, h);
-        let one = jpeg::encode_in(&rgb, w as usize, h as usize, 90, None, 1);
+        let picture = jpeg::Picture::new(&rgb, w as usize, h as usize, None);
+        let coded = picture.code(90);
+        let one = picture.write_in(&coded, 1);
         let decoded = zune_rgb(&one);
         // Bands only end runs of empty blocks early: the coefficients, so the pixels, are the same.
         for bands in [2, 7, 64] {
-            let many = jpeg::encode_in(&rgb, w as usize, h as usize, 90, None, bands);
+            let many = picture.write_in(&coded, bands);
             assert!(zune_rgb(&many) == decoded, "{w}×{h} in {bands} bands");
         }
         // As good as jpeg-encoder averaging its chroma: measured equal to 0.01 dB (17.6 to 138 dB on this noise).
