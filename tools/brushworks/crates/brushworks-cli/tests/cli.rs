@@ -23,9 +23,15 @@ fn command(args: &[&Path]) -> Vec<u8> {
     output.stdout
 }
 
-/// The just-works store of every command these tests run: one for the test program, in the temporary folder.
+/// The just-works store of the commands a test runs: its own, since tests paint the same programs and one of them
+/// removes what it saved.
 fn store() -> PathBuf {
-    std::env::temp_dir().join(format!("brushworks-cli-store-{}", std::process::id()))
+    let thread = std::thread::current();
+    let test = thread.name().expect("called on the test's own thread");
+    std::env::temp_dir().join(format!(
+        "brushworks-cli-store-{}-{test}",
+        std::process::id()
+    ))
 }
 
 fn directory(test: &str) -> PathBuf {
