@@ -1,4 +1,4 @@
-//! The lowest quality that still looks close enough to the original.
+//! The search for a quality that looks just close enough to the original.
 use crate::score::Original;
 use crate::{Judged, jpeg, webp};
 
@@ -61,8 +61,16 @@ impl<'a> Codec for &'a webp::Picture<'_> {
 /// Tries after which the search halves what is left instead of trusting the curve.
 const TRUSTED: usize = 5;
 
-/// Code at the lowest quality whose score against `original` reaches `target`: the one below it misses. If even 100
-/// misses, that is the answer, and says so.
+/// The qualities to climb through on a calm picture. Under 20 they are closer together: there JPEG's coarse steps
+/// for a block's mean hit or miss a flat colour by luck.
+const CLIMB: [u8; 16] = [1, 2, 3, 5, 6, 8, 10, 12, 20, 30, 45, 60, 70, 80, 90, 100];
+
+/// Code at a quality whose score against `original` reaches `target`, while the quality below it misses. If nothing
+/// tried reaches it, the answer is 100, and says so.
+///
+/// On most pictures the score rises with quality, which makes that the lowest quality that will do. Faint grain on a
+/// flat colour is the exception: a low quality smooths it away, which looks closer than the clumsy copy a middling
+/// one makes. So a calm picture is climbed from the bottom to the first quality on the way that reaches the target.
 pub(crate) fn search<C: Codec>(
     codec: &C,
     original: &Original,
@@ -77,6 +85,7 @@ pub(crate) fn search<C: Codec>(
     // The best known miss as (quality, score), and the best known hit.
     let mut low: Option<(u8, f64)> = None;
     let mut high: Option<(C::Coded, u8, f64)> = None;
+    let calm = original.calm();
     for tried in 0.. {
         // How much more quality than usual this picture needs, as the known scores show it.
         let over = |(q, score): (u8, f64)| f64::from(q) - usual(score);
@@ -88,6 +97,7 @@ pub(crate) fn search<C: Codec>(
             0.
         };
         let guess = match (low, top) {
+            (_, None) if calm => f64::from(*CLIMB.iter().find(|&&q| q > bottom).unwrap()),
             (Some(l), Some(h)) if tried < TRUSTED => {
                 let part = (target - l.1) / (h.1 - l.1);
                 usual(target) + over(l) + part * (over(h) - over(l))

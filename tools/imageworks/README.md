@@ -1,16 +1,16 @@
 # ImageWorks
 
-Photos and pictures made ready for the web. ImageWorks takes a JPEG, PNG or WebP, turns it upright and shrinks it
-to fit a box. You get a fresh JPEG, PNG or WebP with just the pixels and an optional RGB colour profile. Say how close it must
-look to the original and it finds the smallest JPEG or lossy WebP for each picture.
-It runs locally in Rust or as WebAssembly in a browser, so the original can stay on your device.
+Photos and pictures made ready for the web. ImageWorks takes a JPEG, PNG or WebP, turns it upright and shrinks it to fit
+a box. You get a fresh JPEG, PNG or WebP with just the pixels and an optional RGB colour profile. Say how close it must
+look to the original and it searches for a JPEG or lossy WebP that just reaches that, picture by picture. It runs
+locally in Rust or as WebAssembly in a browser, so the original can stay on your device.
 
 **Free to copy.** MIT OR Apache-2.0, like the rest of just-works.
 
 ## In a browser
 
-`just imageworks wasm` builds `pkg/web/`; serve it at `./pkg/` beside your script. `just imageworks web` builds a demo page
-into `dist/`: drop photos on it, choose a size and format, download the results.
+`just imageworks wasm` builds `pkg/web/`; serve it at `./pkg/` beside your script. `just imageworks web` builds a demo
+page into `dist/`: drop photos on it, choose a size and format, download the results.
 
 `just imageworks threads` builds `pkg-threaded/`, the same engine on every core, for pages that are cross-origin
 isolated (served with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`).
@@ -35,10 +35,11 @@ for automatic quality. PNG and lossless WebP take no notice of it.
 just imageworks cli fit IMG_0042.jpg --width 1600 --height 1200 --format webp --target high --out ready.webp --json
 ```
 
-The default is a 2048 × 2048 box and JPEG at quality 80. `--quality` and `--target` are for JPEG and lossy WebP. The input can be a path, store id or `@name`.
-`fit` saves the result as `imageworks.image` in the [just-works store](../../docs/store.md).
-Use `--no-store --out FILE` to write only the file. The JSON report includes upright source and output dimensions,
-byte counts, orientation, profile status, the quality used, the score, whether it meets the target, and the device.
+The default is a 2048 × 2048 box and JPEG at quality 80. `--quality` and `--target` are for JPEG and lossy WebP. The
+input can be a path, store id or `@name`. `fit` saves the result as `imageworks.image` in the [just-works
+store](../../docs/store.md). Use `--no-store --out FILE` to write only the file. The JSON report includes upright source
+and output dimensions, byte counts, orientation, profile status, the quality used, the score, whether it meets the
+target, and the device.
 
 ## In Rust
 
@@ -50,8 +51,8 @@ std::fs::write("ready.jpg", &picture.bytes)?;
 ## Automatic quality
 
 One quality number suits no two pictures: 80 is wasteful on one and visibly rough on another. Give a target instead.
-ImageWorks codes the fitted picture, decodes the result, scores how close the two look, and searches for the lowest
-quality that reaches the target, so the one below it misses.
+ImageWorks codes the fitted picture, decodes the result, scores how close the two look, and searches for a quality
+that reaches the target only just.
 
 | Target | Score | What it means |
 |---|---|---|
@@ -64,13 +65,37 @@ Any number from 0 to 100 works too. The score is [SSIMULACRA2](https://github.co
 was fitted to thousands of people's opinions of compressed pictures; the names and meanings are its authors'.
 
 - The comparison is with the picture after resizing, never with the full-size original.
-- If quality 100 misses the target, you get the file at quality 100 and the report says the target wasn't met.
-  Both formats store colour at half resolution, so sharp edges between strong colours can put a target out of reach.
-  Our lossy WebP tops out at 88.6–90.3 on the five photos below, so `visually-lossless` usually needs JPEG or a
-  lossless format.
+- The score in the report is always the score of the file you get, and when the target is met, one quality lower would
+  miss it.
+- If no quality the search tried reaches the target, you get the file at quality 100 and the report says the target
+  wasn't met. Both formats store colour at half resolution, so sharp edges between strong colours can put a target out
+  of reach. Our lossy WebP tops out at 88.6–90.3 on the five photos below, so `visually-lossless` usually needs JPEG or
+  a lossless format.
 - A transparent picture is judged on a dark and on a light background, and the worse score counts.
 - Pictures under 8 pixels on a side are padded to 8 for scoring, where the metric is defined.
 - The score reads the pixels as sRGB, whatever profile travels with them.
+
+### What the search doesn't promise
+
+The search tries a few qualities, not all 100. On photos the score rises with quality, and then the answer is the lowest
+quality that will do: on the 24 Kodak pictures, at nine targets in both formats, its files were within 2% of the
+smallest that trying all 100 found.
+
+Faint grain on flat colour, as in a night sky or a scan of blank paper, breaks that rule. A low quality smooths the
+grain away and can score higher than a middling one, and the score jumps up and down between them. So when fewer than a
+quarter of a picture's 8 × 8 blocks have any real detail, the search climbs from quality 1 instead, in up to 16 steps,
+to the first one that reaches the target. A lucky quality between two steps can still go unseen:
+
+- Of 1,278 searches on 71 made-up pictures of grain, skies, text and busy patches (640 × 480), 29 gave a file more
+  than 2% larger than the smallest that would do. The worst was 9.9 times its size (27.5 KB for 2.8 KB), where a narrow
+  run of qualities cleared the target by a third of a point. The other 28 were at most 1.8 times.
+- None of those called a reachable target missed. On smaller pictures we have seen it, where the best quality passed
+  by less than half a point.
+- A picture just over the quarter gets the ordinary search, with the same weakness.
+
+Telling the two kinds apart takes 0.4–0.7 ms for a photo of 2048 × 1536 on every core (3 ms on one). The climb costs
+less than the ordinary search when a low quality will do, and more when it won't: on three flat 2048 × 1536 pictures it
+took 27–249 ms as JPEG and 33–561 ms as WebP, on a busy machine (load 6 to 19).
 
 ## What it does
 
@@ -93,8 +118,8 @@ was fitted to thousands of people's opinions of compressed pictures; the names a
 9. Shrink with Lanczos3 in gamma-encoded values, like sharp by default. Premultiply by alpha before filtering
    and divide it back out afterward.
 10. Rotate or mirror the smaller picture as directed by EXIF.
-11. Write progressive JPEG or lossy WebP, both with 4:2:0 sampling, PNG or lossless WebP. Only the accepted profile travels with the
-    pixels. EXIF, XMP and comments stay behind.
+11. Write progressive JPEG or lossy WebP, both with 4:2:0 sampling, PNG or lossless WebP. Only the accepted profile
+    travels with the pixels. EXIF, XMP and comments stay behind.
 
 ## Speed
 
@@ -127,20 +152,21 @@ ImageWorks shares the work across cores with rayon natively and in the browser's
   read, in parallel (one below 1,024 macroblocks). The file is the same for any number of threads.
 - **Scoring** (`src/score.rs`) streams bands of rows through nine-tap blurs on every core. It skips the maps to which
   the metric gives almost no weight, and combines two of its five blurs.
-- **The quality search** works out what doesn't depend on quality once: the DCT for JPEG, the colour planes and
-  alpha for WebP, the smaller scales of the original. Each try quantises and rebuilds the pixels without writing a
-  file. It starts from what an average photo needs and took 2.7 tries on average for 11 targets on the five photos below.
+- **The quality search** works out what doesn't depend on quality once: the DCT for JPEG, the colour planes and alpha
+  for WebP, the smaller scales of the original. Each try quantises and rebuilds the pixels without writing a file. It
+  starts from what an average photo needs and took 2.7 tries on average for 11 targets on the five photos below. A
+  mostly flat picture is climbed from quality 1 instead (see above).
 - **PNG encoding** (`src/png.rs`) filters bands of rows in parallel (each row by the filter with the smallest sum
   of absolute values) and deflates them at zlib level 6, each primed with the 32 KiB before it and ended on a sync
   flush, so they join into one stream (pigz's method).
 - **Resizing** is fast_image_resize on every core, and the EXIF turn runs a row per task.
 
-The photos are Wikimedia Commons originals (12–42 MP camera JPEGs); the 4:2:0, PNG and WebP inputs were made from
-them with sharp. Measured on an Apple M2 Max (12 cores), fitting into 2048 × 2048 as JPEG quality 80,
-median of 9 runs. Load average was 1.5–3.7 in the original comparison and 6.1 when timing the new decoder
-on the two pictures without markers. sharp 0.35.6 (libvips 8.18.8, libjpeg-turbo-compatible mozjpeg build) with the same settings:
-`rotate()`, Lanczos3, progressive 4:2:0 with optimised coding. Size and SSIMULACRA2 (higher is better) against
-Pillow's Lanczos of the same picture, a third resizer:
+The photos are Wikimedia Commons originals (12–42 MP camera JPEGs); the 4:2:0, PNG and WebP inputs were made from them
+with sharp. Measured on an Apple M2 Max (12 cores), fitting into 2048 × 2048 as JPEG quality 80, median of 9 runs. Load
+average was 1.5–3.7 in the original comparison and 6.1 when timing the new decoder on the two pictures without markers.
+sharp 0.35.6 (libvips 8.18.8, libjpeg-turbo-compatible mozjpeg build) with the same settings: `rotate()`, Lanczos3,
+progressive 4:2:0 with optimised coding. Size and SSIMULACRA2 (higher is better) against Pillow's Lanczos of the same
+picture, a third resizer:
 
 | Photo | ImageWorks before | ImageWorks now | sharp | sharp, mozjpeg |
 |---|---|---|---|---|
@@ -160,11 +186,11 @@ For the phone photo and the 4:2:0 ibex, parallelising the continuous scan cut de
 With 24 copies of the original garden photo, ImageWorks processed 70.5 pictures per second, up from 69.2.
 In the original comparison sharp processed 57 with 12 libuv threads. One core took about 114 ms per job.
 
-In Chromium (headless shell, same machine), the garden photo: `pkg-threaded/` 28 ms, `pkg/` (one thread) 173 ms (166
-ms before), and the canvas route (`createImageBitmap`, `drawImage` with high smoothing, `convertToBlob` at 0.8)
-130 ms for a 727 kB file scoring 67.0. The 42 MP ibex: 62 ms threaded, 268 ms by canvas. The phone-style photo without
-restart markers: 25 ms threaded (82 ms before this decoder), 130 ms by canvas. Lossy WebP (garden q80, forest q90): 128 and 206 ms
-threaded, 187 and 263 ms by canvas.
+In Chromium (headless shell, same machine), the garden photo: `pkg-threaded/` 28 ms, `pkg/` (one thread) 173 ms (166 ms
+before), and the canvas route (`createImageBitmap`, `drawImage` with high smoothing, `convertToBlob` at 0.8) 130 ms for
+a 727 kB file scoring 67.0. The 42 MP ibex: 62 ms threaded, 268 ms by canvas. The phone-style photo without restart
+markers: 25 ms threaded (82 ms before this decoder), 130 ms by canvas. Lossy WebP (garden q80, forest q90): 128 and 206
+ms threaded, 187 and 263 ms by canvas.
 
 For lossy WebP, the same M2 Max decoded the four single-partition files below. Each pair shows the change
 from image-webp 0.2.5 to the VP8 decoder. Times are medians of nine runs after warm-up, seven for sharp.
@@ -233,9 +259,10 @@ In Chromium 159 (headless shell, load 5) the same jobs took, on 12 threads and o
 | Lake | 29, 146 ms | 46, 280 ms | 85, 415 ms | 200, 1022 ms |
 | Ibex | 68, 443 ms | 88, 583 ms | 106, 646 ms | 187, 1120 ms |
 
-The WebAssembly grew from 1,424,187 to 1,697,917 bytes (480,205 to 576,173 gzipped).
+The WebAssembly grew from 1,424,187 to 1,704,982 bytes (480,205 to 578,005 gzipped).
 
-`cargo run --release -p imageworks --example bench -- FILE...` times `fit` (`--quality Q` or `--target T`, `--batch N` for throughput).
+`cargo run --release -p imageworks --example bench -- FILE...` times `fit` (`--quality Q` or `--target T`, `--batch N`
+for throughput).
 
 ## Devices
 
@@ -243,8 +270,8 @@ Every job runs on the CPU: `--device auto` and `cpu` report the CPU and why, and
 Decoding and encoding are entropy coding, which is CPU work; only resizing could move to the GPU, and opening a GPU
 device takes 42–83 ms on an M2 Max, longer than the whole job on every core (about 25 ms for a 12 MP photo).
 
-Scoring would suit a GPU. But the 2.7 comparisons of an average search take about 25 ms on every core, less than
-opening the device, before any pixels are uploaded or sums read back. The rest of a WebP try is choosing modes, where each
+Scoring would suit a GPU. But the 2.7 comparisons of an average search take about 25 ms on every core, less than opening
+the device, before any pixels are uploaded or sums read back. The rest of a WebP try is choosing modes, where each
 macroblock waits for its neighbours.
 
 ## Tests
@@ -274,14 +301,19 @@ header was wrapped in a WebP RIFF chunk with even padding.
 | `eight.webp` | 258 × 194 | 8 | All partitions and a partial final band |
 
 The lossy WebP encoder must predict exactly what our decoder and image-webp make of its files, plane by plane. The
-search is run on flat, grey, noisy, transparent and one-pixel pictures, for targets from 0 to 100: the file must be
-the one that quality writes, its reported score must be what a separate decode scores, and the quality below it must
-miss. The metric is held against a plain 64-bit version of its formulas: the largest difference was 0.002 and the tests
-allow 0.01. (The ssimulacra2 crate works in 32 bits with a recursive filter whose rounding adds up: on a photo with a smooth
+search is run on flat, grey, noisy, transparent and one-pixel pictures, for targets from 0 to 100: the file must be the
+one that quality writes, its reported score must be what a separate decode scores, and the quality below it must miss.
+The metric is held against a plain 64-bit version of its formulas: the largest difference was 0.002 and the tests allow
+0.01. (The ssimulacra2 crate works in 32 bits with a recursive filter whose rounding adds up: on a photo with a smooth
 sky, at a score near 90, it reads 1.7 lower than the 64-bit version.)
 
-By hand, libwebp decoded our files to the same pixels as our decoder at qualities 1, 30 and 100 and for a target,
-from 1 × 40 to 16,383 pixels wide and 50 megapixels of noise. Chromium decoded what the page made.
+Flat pictures with faint grain are held against all 100 qualities: the file must be under 1.5 times the smallest that
+would do (1.37 was the worst), and a target may only be called missed when no quality passes it by half a point.
+
+By hand, libwebp decoded our files to the same pixels as our decoder at qualities 1, 30 and 100 and for a target, from 1
+× 40 to 16,383 pixels wide and 50 megapixels of noise. Chromium decoded what the page made. On Linux x86,
+libwebp 1.6 read about 175 more awkward files of ours, with exact alpha. There, 50 megapixels of noise needed 681 MB
+of memory at a fixed quality and 1,428 MB with a target.
 
 ## Third-party code
 

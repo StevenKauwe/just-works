@@ -33,7 +33,7 @@ enum Command {
         /// Quality of a JPEG or lossy WebP, from 1 to 100 [default: 80].
         #[arg(long, conflicts_with = "target")]
         quality: Option<u8>,
-        /// Find the lowest quality that looks this close to the fitted picture: medium, high, very-high,
+        /// Search for a quality that looks just this close to the fitted picture: medium, high, very-high,
         /// visually-lossless, or an SSIMULACRA2 score from 0 to 100.
         #[arg(long, value_parser = Quality::target)]
         target: Option<Quality>,

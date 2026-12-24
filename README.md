@@ -39,7 +39,7 @@ shows it, and `jw queue run gpu -- <command>` puts any command in it: [docs/queu
 |---|---|
 | [BrushWorks](tools/brushworks) | An oil painter in pure Rust: repaints flat shapes, film frames or a photo as bristle strokes, steady from frame to frame. |
 | [CueWorks](tools/cueworks) | Songs in, music videos out: a song's beats, bars, sections, lyric lines and individual words drive a film written in Rust and painted by BrushWorks. |
-| [ImageWorks](tools/imageworks) | Pictures ready for the web: turned upright, shrunk to fit with Lanczos3 and encoded as JPEG, PNG or WebP with nothing but the pixels and the colour profile, at the lowest quality that looks as close to the original as you ask, natively or in the browser. |
+| [ImageWorks](tools/imageworks) | Pictures ready for the web: turned upright, shrunk to fit with Lanczos3 and encoded as JPEG, PNG or WebP with nothing but the pixels and the colour profile, at a quality chosen by how close to the original it looks, natively or in the browser. |
 | [InverseDesignWorks](tools/inversedesignworks) | A workbook-driven decision engine: inputs with bounds and constraints, outcomes predicted by TabICL, and an evolutionary search for the rows that best meet your goals. |
 | [LatticeWorks](tools/latticeworks) | Solve integer and Boolean models with ranked objectives and named conflicts. Independent LPs run in parallel on CPU cores natively and in WebAssembly. |
 | [OCRWorks](tools/ocrworks) | The text in photos and scans (OCR), in lines and words with their boxes, natively or in the browser. |

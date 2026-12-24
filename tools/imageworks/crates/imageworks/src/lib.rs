@@ -82,8 +82,9 @@ impl FromStr for Format {
 pub enum Quality {
     /// The encoder's own scale, from 1 to 100.
     Fixed(u8),
-    /// The lowest quality whose result, decoded, scores at least this against the fitted picture. The score is
-    /// SSIMULACRA2, from 0 to 100; see [`TARGETS`].
+    /// Search for a quality whose result, decoded, scores at least this against the fitted picture, while one lower
+    /// doesn't. The score is SSIMULACRA2, from 0 to 100; see [`TARGETS`]. Only a few qualities are tried: on photos
+    /// that finds the lowest that will do, but on flat colour with faint grain a lower one can go unseen.
     Target(f64),
 }
 /// Names for targets, as the metric's authors describe the scores.
@@ -115,7 +116,7 @@ pub struct Judged {
     pub score: f64,
 }
 impl Judged {
-    /// False when even quality 100 misses the target: the file is then at quality 100.
+    /// False when no quality the search tried reaches the target: the file is then at quality 100.
     pub fn met(&self) -> bool {
         self.score >= self.target
     }

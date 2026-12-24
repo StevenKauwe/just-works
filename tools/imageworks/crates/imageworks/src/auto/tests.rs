@@ -247,3 +247,93 @@ fn threads_do_not_change_the_file() {
         assert!(pool.install(make) == expected, "{threads}");
     }
 }
+
+/// Faint grain on flat colours, where a low quality can look closer than a middling one, held against every quality
+/// there is.
+#[test]
+fn calm_pictures_against_every_quality() {
+    use rayon::prelude::*;
+    let (w, h) = (320, 240);
+    // Near enough to a normal distribution, from -6 to 6 with a deviation of 1.
+    let grain = |x: u32, y: u32, c: usize| {
+        let at = ((y * w + x) as usize * 3 + c) * 12;
+        (at..at + 12)
+            .map(|i| f64::from(noise(i)) / 255.)
+            .sum::<f64>()
+            - 6.
+    };
+    let draw = |at: &dyn Fn(u32, u32) -> [f64; 3]| {
+        RgbImage::from_fn(w, h, |x, y| image::Rgb(at(x, y).map(|v| v.round() as u8)))
+    };
+    let pictures = [
+        (
+            "nearly black",
+            draw(&|x, y| [0, 1, 2].map(|c| (1.5 + grain(x, y, c)).clamp(0., 3.))),
+        ),
+        (
+            "grey, coloured grain",
+            draw(&|x, y| [0, 1, 2].map(|c| 128. + grain(x, y, c))),
+        ),
+        (
+            "light grey, grey grain",
+            draw(&|x, y| [240. + 2. * grain(x, y, 0); 3]),
+        ),
+        (
+            "sky",
+            draw(&|x, y| {
+                let (down, grain) = (f64::from(y) / f64::from(h), 0.7 * grain(x, y, 0));
+                [90. + 90. * down, 140. + 70. * down, 220. + 20. * down].map(|v| v + grain)
+            }),
+        ),
+        (
+            "a busy corner",
+            draw(&|x, y| {
+                let size = if x < 60 && y < 60 { 10. } else { 1.5 };
+                [0, 1, 2].map(|c| 90. + size * grain(x, y, c))
+            }),
+        ),
+    ];
+    for (name, picture) in pictures {
+        let source = png(picture.clone().into());
+        let original = Original::new(&picture, w as usize, h as usize);
+        assert!(original.calm(), "{name}");
+        for format in [Format::Jpeg, Format::Webp] {
+            let every: Vec<(f64, usize)> = (1..=100)
+                .into_par_iter()
+                .map(|q| {
+                    let file = fit(&source, &options(format, Quality::Fixed(q))).unwrap();
+                    let decoded = image::load_from_memory(&file.bytes).unwrap().to_rgb8();
+                    (original.score(&decoded), file.bytes.len())
+                })
+                .collect();
+            for target in [50., 60., 70., 80., 85., 88., 90., 95.] {
+                let what = format!("{name} as {} for {target}", format.as_str());
+                let result = fit(&source, &options(format, Quality::Target(target))).unwrap();
+                let hits = every.iter().filter(|e| e.0 >= target);
+                let Some(least) = hits.map(|e| e.1).min() else {
+                    assert!(!result.judged.unwrap().met(), "{what}");
+                    continue;
+                };
+                if !result.judged.unwrap().met() {
+                    // Only a peak between the steps of the climb can hide, and none here passes by half a point.
+                    assert!(every.iter().all(|e| e.0 < target + 0.5), "{what}");
+                    continue;
+                }
+                let times = result.bytes.len() as f64 / least as f64;
+                // The worst here is the sky as WebP for 80, at 1.37 times the smallest.
+                assert!(times < 1.5, "{what}: {times}");
+            }
+        }
+    }
+}
+
+#[test]
+fn photos_are_not_calm() {
+    let busy = |picture: &DynamicImage| {
+        let rgb = picture.to_rgb8();
+        !Original::new(&rgb, rgb.width() as usize, rgb.height() as usize).calm()
+    };
+    assert!(busy(&photo(333, 217).into()));
+    assert!(busy(&photo(17, 17).into()));
+    assert!(!busy(&RgbImage::new(1, 1).into()));
+}

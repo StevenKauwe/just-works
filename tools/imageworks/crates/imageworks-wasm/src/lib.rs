@@ -7,8 +7,8 @@ use wasm_bindgen::prelude::*;
 pub use wasm_bindgen_rayon::init_thread_pool;
 
 /// Fit a JPEG, PNG or WebP into `max_width`×`max_height` as `format` ("jpeg", "png", "webp" or "webp-lossless").
-/// `quality` is for JPEG and lossy WebP: a number from 1 to 100 (80 if left out), or `{ target }` for the lowest
-/// quality that looks that close to the fitted picture: "medium", "high", "very-high", "visually-lossless" or an
+/// `quality` is for JPEG and lossy WebP: a number from 1 to 100 (80 if left out), or `{ target }` to search for a
+/// quality that looks just that close to the fitted picture: "medium", "high", "very-high", "visually-lossless" or an
 /// SSIMULACRA2 score from 0 to 100. `device` is "auto" (the default), "cpu" or "gpu". Throws an Error saying why a
 /// picture can't be fitted.
 #[wasm_bindgen]

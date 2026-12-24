@@ -74,6 +74,35 @@ impl Original {
             .map(|(rgb, face)| compare(face, &rgb, w, h))
             .fold(100., f64::min)
     }
+
+    /// Whether most of the picture is flat, or nearly: fewer than a quarter of its 8 × 8 blocks stray from their mean
+    /// by more than 6 of 255. In 29 photos at least 36% did.
+    pub fn calm(&self) -> bool {
+        let across = self.width.max(8) * 3;
+        self.faces.iter().any(|face| {
+            let (busy, blocks) = face
+                .rgb
+                .par_chunks_exact(across * 8)
+                .map(|rows| {
+                    let busy = (0..across / 24).filter(|x| {
+                        let (mut sum, mut squares) = ([0u32; 3], 0u32);
+                        for row in rows.chunks_exact(across) {
+                            for px in row[x * 24..][..24].as_chunks::<3>().0 {
+                                for (sum, &v) in sum.iter_mut().zip(px) {
+                                    *sum += u32::from(v);
+                                    squares += u32::from(v) * u32::from(v);
+                                }
+                            }
+                        }
+                        // 64 times the squared distance from the means, over 3 colours.
+                        squares - sum.iter().map(|s| s * s / 64).sum::<u32>() > 3 * 64 * 6 * 6
+                    });
+                    (busy.count(), across / 24)
+                })
+                .reduce(|| (0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+            busy * 4 < blocks
+        })
+    }
 }
 
 /// The RGB pictures to judge, at least 8 pixels on each side: the metric is defined from there, so smaller ones
