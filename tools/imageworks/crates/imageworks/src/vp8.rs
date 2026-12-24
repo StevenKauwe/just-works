@@ -2,12 +2,15 @@
 //! Copyright the image-webp contributors. MIT OR Apache-2.0.
 //! See tools/imageworks/LICENSE-image-webp and the repository's LICENSE-APACHE.
 mod color;
+pub(crate) mod encode;
 mod entropy;
 mod filter;
 mod pixels;
 mod tables;
 #[cfg(test)]
 mod tests;
+mod wave;
+mod write;
 
 use entropy::{Coeffs, Context, Reader};
 use filter::Filter;

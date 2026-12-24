@@ -34,6 +34,9 @@ self.addEventListener('message', async ({ data }) => {
       sourceWidth: result.sourceWidth,
       sourceHeight: result.sourceHeight,
       profile: result.profile,
+      quality: result.quality,
+      score: result.score,
+      targetMet: result.targetMet,
       device: { ...result.device },
     }, [out.buffer]);
   } catch (error) {

@@ -48,26 +48,40 @@ pub(super) fn apply<const N: usize>(
     for (r, line) in filters.chunks_exact(stride / N).enumerate() {
         let y = (row + r) * N;
         for (x, &f) in line.iter().enumerate() {
-            if f.limit == 0 {
-                continue;
-            }
             let start = y * stride + x * N;
-            if x > 0 {
-                vertical::<N, true>(pixels, start - 4, stride, f, simple);
-            }
-            if f.sub {
-                for dx in (0..N - 4).step_by(4) {
-                    vertical::<N, false>(pixels, start + dx, stride, f, simple);
-                }
-            }
-            if y > 0 {
-                horizontal::<N, true>(pixels, start - 4 * stride, stride, f, simple);
-            }
-            if f.sub {
-                for dy in (0..N - 4).step_by(4) {
-                    horizontal::<N, false>(pixels, start + dy * stride, stride, f, simple);
-                }
-            }
+            macroblock::<N>(pixels, start, stride, [x > 0, y > 0], f, simple);
+        }
+    }
+}
+
+/// Filter the macroblock at `start` and, where `edges` says there is one, its edge with the one to its left and
+/// the one above.
+#[inline]
+pub(super) fn macroblock<const N: usize>(
+    pixels: &mut [u8],
+    start: usize,
+    stride: usize,
+    edges: [bool; 2],
+    f: Filter,
+    simple: bool,
+) {
+    if f.limit == 0 {
+        return;
+    }
+    if edges[0] {
+        vertical::<N, true>(pixels, start - 4, stride, f, simple);
+    }
+    if f.sub {
+        for dx in (0..N - 4).step_by(4) {
+            vertical::<N, false>(pixels, start + dx, stride, f, simple);
+        }
+    }
+    if edges[1] {
+        horizontal::<N, true>(pixels, start - 4 * stride, stride, f, simple);
+    }
+    if f.sub {
+        for dy in (0..N - 4).step_by(4) {
+            horizontal::<N, false>(pixels, start + dy * stride, stride, f, simple);
         }
     }
 }
