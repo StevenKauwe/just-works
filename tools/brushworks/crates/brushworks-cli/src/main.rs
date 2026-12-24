@@ -153,7 +153,20 @@ fn main() -> std::process::ExitCode {
 
 /// A program argument: a file, or an artifact by id or `@name`.
 fn program_arg(arg: &str) -> Result<(Program, Input), Box<dyn std::error::Error>> {
-    let (path, input) = Store::open().input(TOOL, "program", arg)?;
+    let store = Store::open();
+    if arg.starts_with('@') || jw_store::is_id(arg) {
+        let id = store.lookup(TOOL, arg)?;
+        let mut artifact = store.get(&id)?;
+        let studio_program = studio::artifact_program(&artifact, &id)?;
+        store.touch(&mut artifact)?;
+        let program = match studio_program {
+            Some(program) => program,
+            None => Program::from_json(&fs::read_to_string(artifact.path())?)?,
+        };
+        return Ok((program, Input::artifact("program", &artifact.meta.id)));
+    }
+
+    let (path, input) = store.input(TOOL, "program", arg)?;
     Ok((Program::from_json(&fs::read_to_string(path)?)?, input))
 }
 
