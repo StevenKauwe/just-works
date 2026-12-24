@@ -16,21 +16,44 @@ const WORDS = {
 const drop = document.getElementById('drop');
 const picker = document.getElementById('picker');
 const status = document.getElementById('status');
+const progress = document.getElementById('progress');
 const results = document.getElementById('results');
 const clear = document.getElementById('clear');
 
+const NO_ENGINE = 'The photo cleaner could not start in this browser. Reload the page to try again.';
+
 const urls = new Set();
 let queue = Promise.resolve();
-let waiting = 0;
+// What the list on the page adds up to. Clear starts a new one, and whatever was still queued for the old one is dropped.
+let batch = newBatch();
 
 const engine = init().then(
   () => true,
   (error) => {
     console.error(error);
-    status.textContent = 'The photo cleaner could not start in this browser. Reload the page to try again.';
+    say(NO_ENGINE, { problem: true });
     return false;
   },
 );
+
+function newBatch() {
+  return { total: 0, cleaned: 0, failed: 0 };
+}
+
+// The status is the page's one live region, so a screen reader hears that cleaning started and how it ended.
+// `doing`, the photo being cleaned, is only shown: a long batch would otherwise be read out name by name.
+function say(message, { problem = false, doing = '' } = {}) {
+  if (status.textContent !== message) status.textContent = message;
+  status.classList.toggle('problem', problem);
+  progress.textContent = doing;
+}
+
+function sayResult({ cleaned, failed }) {
+  const done = `${cleaned} ${cleaned === 1 ? 'photo' : 'photos'} cleaned.`;
+  if (failed === 0) return say(`Done: ${done}`);
+  const missed = `${failed} ${failed === 1 ? 'file was' : 'files were'} not cleaned.`;
+  say(cleaned === 0 ? missed : `${missed} ${done}`, { problem: true });
+}
 
 function size(bytes) {
   if (bytes < 1000) return `${bytes} B`;
@@ -130,7 +153,18 @@ function row(name, before, outcome) {
   return item;
 }
 
-async function handle(file) {
+async function handle(file, mine) {
+  if (mine !== batch) return;
+  const at = mine.cleaned + mine.failed + 1;
+  say('Cleaning…', { doing: `${mine.total > 1 ? `${at} of ${mine.total}: ` : ''}${file.name || 'photo'}` });
+  if (!(await engine)) {
+    batch = newBatch();
+    say(NO_ENGINE, { problem: true });
+    return;
+  }
+  // Let the browser paint the status before the engine runs.
+  await new Promise((resolve) => setTimeout(resolve));
+
   let outcome;
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -138,26 +172,21 @@ async function handle(file) {
   } catch (error) {
     outcome = { error: error?.message || String(error) };
   }
+  if (mine !== batch) return;
   const name = file.name || `photo.${outcome.format ? extension(outcome.format) : 'jpg'}`;
   results.prepend(row(name, file.size, outcome));
   clear.hidden = false;
+  mine[outcome.error ? 'failed' : 'cleaned'] += 1;
+  if (mine.cleaned + mine.failed === mine.total) sayResult(mine);
 }
 
 function add(files) {
   const list = Array.from(files ?? []);
   if (list.length === 0) return;
-  waiting += list.length;
+  const mine = batch;
+  mine.total += list.length;
   for (const file of list) {
-    queue = queue.then(async () => {
-      if (!(await engine)) return;
-      status.textContent = `Cleaning ${file.name || 'photo'}…`;
-      // Let the browser paint the status before the engine runs.
-      await new Promise((resolve) => setTimeout(resolve));
-      await handle(file);
-    }).catch((error) => console.error(error)).finally(() => {
-      waiting -= 1;
-      if (waiting === 0 && (status.textContent.startsWith('Cleaning'))) status.textContent = '';
-    });
+    queue = queue.then(() => handle(file, mine)).catch((error) => console.error(error));
   }
 }
 
@@ -212,7 +241,8 @@ clear.addEventListener('click', () => {
   results.replaceChildren();
   release();
   clear.hidden = true;
-  status.textContent = '';
+  batch = newBatch();
+  say('');
   picker.focus();
 });
 
