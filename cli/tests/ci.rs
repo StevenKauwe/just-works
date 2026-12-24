@@ -1,18 +1,22 @@
-//! What `just ci`, the check before every merge, relies on. First `just ci` itself, with a stand-in `cargo` that prints a made-up plan: it passes only when the
-//! plan was made and every check in it passed. One test, case after case: on Linux a script can't run while another
-//! thread's new process still holds it open for writing. Then the workspace's targets.
+//! What `just ci`, the check before every merge, relies on. First `just ci` itself, with a stand-in `cargo` that prints a
+//! made-up plan and says how the formatting is: it passes only when the plan was made and every check passed. One test,
+//! case after case: on Linux a script can't run while another thread's new process still holds it open for writing. Then
+//! the workspace's targets.
 #![cfg(unix)]
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::{Command, Output};
 
-/// Run `just ci` with a `cargo` whose body is `script`.
-fn ci(name: &str, script: &str) -> (Output, String) {
+/// Run `just ci` with a `cargo` that runs `fmt` for `cargo fmt --all --check` and `plan` for `jw affected`.
+fn ci(name: &str, fmt: &str, plan: &str) -> (Output, String) {
     let bin = std::env::temp_dir().join(format!("jw-ci-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&bin).unwrap();
     let cargo = bin.join("cargo");
-    std::fs::write(&cargo, format!("#!/bin/sh\n{script}\n")).unwrap();
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in\n'fmt --all --check') {fmt} ;;\n*' affected '*) {plan} ;;\n*) exit 9 ;;\nesac\n"
+    );
+    std::fs::write(&cargo, script).unwrap();
     std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
     let path = std::env::var("PATH").unwrap();
     let out = Command::new("just")
@@ -28,15 +32,16 @@ fn ci(name: &str, script: &str) -> (Output, String) {
 
 #[test]
 fn passes_only_when_the_plan_was_made_and_every_check_passed() {
-    let (out, text) = ci("broken", "exit 101");
+    let (out, text) = ci("broken", "exit 0", "exit 101");
     assert!(!out.status.success(), "{text}");
     assert!(!text.contains("nothing to check"), "{text}");
 
-    let (out, text) = ci("empty", "exit 0");
+    // Nothing to check doesn't look at the formatting either.
+    let (out, text) = ci("empty", "exit 1", "exit 0");
     assert!(out.status.success(), "{text}");
     assert!(text.contains("nothing to check"), "{text}");
 
-    let (out, text) = ci("passes", "echo 'echo one'; echo 'echo two'");
+    let (out, text) = ci("passes", "exit 0", "echo 'echo one'; echo 'echo two'");
     assert!(out.status.success(), "{text}");
     assert!(text.contains("ci: passed"), "{text}");
     assert!(
@@ -44,13 +49,35 @@ fn passes_only_when_the_plan_was_made_and_every_check_passed() {
         "{text}"
     );
 
+    // Formatting is wrong: no check starts.
+    let (out, text) = ci("format", "exit 1", "echo 'echo one'");
+    assert!(!out.status.success(), "{text}");
+    assert!(!text.contains("\none\n"), "{text}");
+    assert!(text.contains("ci: not run: echo one\n"), "{text}");
+    assert!(text.contains("again: cargo fmt --all --check\n"), "{text}");
+
+    // The first failure stops the run, which ends with that check's command and the checks left out.
     let (out, text) = ci(
         "fails",
-        "echo 'echo one'; echo 'test 1 = 2'; echo 'echo three'",
+        "exit 0",
+        "echo 'echo one'; echo 'test 1 = 2'; echo 'echo three'; echo 'echo four'",
     );
     assert!(!out.status.success(), "{text}");
-    assert!(text.contains("ci: failed: test 1 = 2"), "{text}");
+    assert!(text.contains("\none\n"), "{text}");
     assert!(!text.contains("\nthree\n"), "{text}");
+    assert!(!text.contains("ci: passed"), "{text}");
+    assert!(
+        text.contains(
+            "ci: not run: echo three\nci: not run: echo four\nci: failed; to run just this check again: test 1 = 2\n"
+        ),
+        "{text}"
+    );
+
+    // The last check fails: nothing was left out.
+    let (out, text) = ci("last", "exit 0", "echo 'test 1 = 2'");
+    assert!(!out.status.success(), "{text}");
+    assert!(!text.contains("not run"), "{text}");
+    assert!(text.contains("again: test 1 = 2\n"), "{text}");
 }
 
 /// `cargo doc` writes a binary and another package's library of one name to the same pages, at the same time, and now
