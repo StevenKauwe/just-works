@@ -15,6 +15,10 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
+# Every job only reads the repository; the one that reads nothing says so.
+permissions:
+  contents: read
+
 jobs:
   plan:
     runs-on: ubuntu-24.04
@@ -25,18 +29,25 @@ jobs:
       tools: ${{ steps.affected.outputs.tools }}
       threads: ${{ steps.affected.outputs.threads }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - id: affected
         env:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
         run: |
           case "$EVENT" in
-            pull_request|push) plan=$(cargo run -q -p jw -- affected --base "$BASE" --json) ;;
+            # A change to the workflows runs everything: only a real run tests them (`just ci` checks just their
+            # safety rules, cli/tests/workflows.rs).
+            pull_request|push) if git diff --quiet "$BASE...HEAD" -- .github/workflows; then
+                 plan=$(cargo run -q -p jw -- affected --base "$BASE" --json)
+               else
+                 plan=$(cargo run -q -p jw -- affected --all --json)
+               fi ;;
             # Nightly and by hand: everything, unless nothing landed on main since the last night.
             *) if [ "$EVENT" = schedule ] && [ -z "$(git log -1 --since='24 hours ago' --format=%H)" ]; then
                  plan='{"privacy":false,"deps":false,"core":false,"tools":[]}'
@@ -60,11 +71,13 @@ jobs:
     if: needs.plan.outputs.privacy == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: taiki-e/install-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: just
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: just privacy
 
   # deny.toml: licences, sources and bans when the change can have moved them; advisories, which appear without a
@@ -74,12 +87,14 @@ jobs:
     if: needs.plan.outputs.deps == 'true' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: rustup toolchain install
       - id: deny
         run: |
           echo "version=$(sed -n 's/^const CARGO_DENY: &str = "\(.*\)";$/\1/p' cli/src/main.rs)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: just,cargo-deny@${{ steps.deny.outputs.version }}
       - run: just deps
@@ -93,10 +108,12 @@ jobs:
     if: needs.plan.outputs.core == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: just
       - run: just check-cli
@@ -110,26 +127,30 @@ jobs:
       matrix:
         tool: ${{ fromJSON(needs.plan.outputs.tools) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.tool }}
       # Pinned model downloads (checked by SHA-256 in each tool's recipes) are fetched once, not on every run.
-      - uses: actions/cache@v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: tools/${{ matrix.tool }}/models
           key: models-${{ matrix.tool }}-${{ hashFiles(format('tools/{0}/weights.sha256', matrix.tool), format('tools/{0}/models.lock.json', matrix.tool)) }}
       - id: wb
         run: echo "version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' Cargo.lock)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: just${{ steps.wb.outputs.version && format(',wasm-bindgen-cli@{0}', steps.wb.outputs.version) || '' }}
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - uses: astral-sh/setup-uv@v6
-      - run: just ${{ matrix.tool }} check
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: just "$TOOL" check
+        env:
+          TOOL: ${{ matrix.tool }}
 
   # Only this job uses nightly: WebAssembly threads need -Z build-std to rebuild std with atomics.
   threads:
@@ -141,17 +162,21 @@ jobs:
       matrix:
         tool: ${{ fromJSON(needs.plan.outputs.threads) }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: threads-${{ matrix.tool }}
       - id: wb
         run: echo "version=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/[^0-9.]/, ""); print; exit }' Cargo.lock)" >> "$GITHUB_OUTPUT"
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: just${{ steps.wb.outputs.version && format(',wasm-bindgen-cli@{0}', steps.wb.outputs.version) || '' }}
-      - run: just ${{ matrix.tool }} threads
+      - run: just "$TOOL" threads
+        env:
+          TOOL: ${{ matrix.tool }}
 
   # The one required check: green when the plan passed and every check it asked for passed; a check the change
   # does not touch is skipped, which counts as passing.
@@ -159,9 +184,13 @@ jobs:
     needs: [plan, privacy, deps, cli, check, threads]
     if: always()
     runs-on: ubuntu-24.04
+    permissions: {}
     steps:
-      - run: |
-          [ "${{ needs.plan.result }}" = success ] || exit 1
-          for r in "${{ needs.privacy.result }}" "${{ needs.deps.result }}" "${{ needs.cli.result }}" "${{ needs.check.result }}" "${{ needs.threads.result }}"; do
+      - env:
+          PLAN: ${{ needs.plan.result }}
+          CHECKS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          [ "$PLAN" = success ] || exit 1
+          for r in $CHECKS; do
             case "$r" in success|skipped) ;; *) exit 1 ;; esac
           done
