@@ -28,21 +28,22 @@ const mask = cutout.mask; // a grey PNG, white where the subject is
 cutout.free();
 ```
 
-`Engine.load(weights, device)`: `device` is `"auto"` (the default), `"cpu"` or `"gpu"`, and `cutout.device` says what ran.
-`cut(bytes, format, quality, background)`: `format` is `"png"` (the default), `"webp-lossless"`, `"webp"`
-(lossy colours, exact transparency) or, with a background, `"jpeg"`; `background` is a colour such as `"ffffff"` to put
-the subject on. Cutting takes seconds, so run it in a Web Worker, as [site/worker.js](site/worker.js) does.
+`Engine.load(weights, device)`: `device` is `"auto"` (the default), `"cpu"` or `"gpu"`, and `cutout.device` says what
+ran. `cut(bytes, format, quality, background)`: `format` is `"png"` (the default), `"webp-lossless"`, `"webp"` (lossy
+colours, exact transparency) or, with a background, `"jpeg"`; `background` is a colour such as `"ffffff"` to put the
+subject on. Cutting takes seconds, so run it in a Web Worker, as [site/worker.js](site/worker.js) does.
 
-`just cutoutworks wasm` builds `pkg/web/` (@@WASM; it needs 128-bit SIMD, which every browser has had since 2023).
-Serve the weights yourself, beside the page: `just cutoutworks cli weights` makes them and prints where they are, and
-`Engine.load` refuses any other bytes. **They are 182 MB**, so load them when someone asks for a cutout, not with the
-page, and let the browser cache them. `just cutoutworks web` builds a demo page with everything in `dist/`.
+`just cutoutworks wasm` builds `pkg/web/` (2.3 MB of WebAssembly, 0.8 MB gzipped; it needs 128-bit SIMD, which every
+browser has had since 2023). Serve the weights yourself, beside the page: `just cutoutworks cli weights` makes them and
+prints where they are, and `Engine.load` refuses any other bytes. **They are 182 MB**, so load them when someone asks
+for a cutout, not with the page, and let the browser cache them. `just cutoutworks web` builds a demo page with
+everything in `dist/`.
 
 ### On every core
 
-Without a GPU the engine runs on the processor and shows the network the photo at 512 × 512 instead of 1024 × 1024, which
-keeps it to seconds. `just cutoutworks threads` builds `pkg-threaded/`, the same engine on several threads, for pages
-that are cross-origin isolated (served with `Cross-Origin-Opener-Policy: same-origin` and
+Without a GPU the engine runs on the processor and shows the network the photo at 512 × 512 instead of 1024 × 1024,
+which keeps it to seconds. `just cutoutworks threads` builds `pkg-threaded/`, the same engine on several threads, for
+pages that are cross-origin isolated (served with `Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp`). Start its threads once, in a Worker, before making an `Engine`:
 
 ```js
@@ -65,9 +66,9 @@ just cutoutworks cli cut photo.jpg --format jpeg --background ffffff --out white
 just cutoutworks cli weights                                             # fetch and pack the network (once), print its path
 ```
 
-The input can be a path, store id or `@name`; without `--out` the result goes to the
-[just-works store](../../docs/store.md). The network is fetched once (625 MB, from its authors), packed to 4 bits in a few
-seconds and kept in the store's cache (182 MB); the download is deleted.
+The input can be a path, store id or `@name`; without `--out` the result goes to the [just-works
+store](../../docs/store.md). The network is fetched once (625 MB, from its authors), packed to 4 bits in a few seconds
+and kept in the store's cache (182 MB); the download is deleted.
 
 ## In Rust
 
@@ -104,7 +105,8 @@ std::fs::write("cutout.png", cutout.picture.encode(Format::Png, Quality::Fixed(9
 - **Choosing.** It cuts out what stands out, and there is no way to point at the thing you mean. The network was trained
   to find detailed objects: an animal behind a wire fence comes with the fence.
 - **Glass, smoke and shadows.** Untested; expect the background to show through and shadows to go.
-- **Small devices.** @@MEM and it has not been tried on a phone.
+- **Small devices.** It takes 0.4 to 0.9 GB of memory in a browser without a GPU, about 2 GB on a GPU, and has
+  not been tried on a phone.
 
 ## How it compares
 
@@ -120,12 +122,14 @@ area either covers, 1 being the same mask:
 
 There is no true mask for these photos. The full network is the measure, so the first two rows say what 4 bits and the
 smaller picture cost, not how good it is. The worst photo is a cactus close up and half out of focus, where the full
-network itself is unsure; the next worst is 0.959. The first row was measured on the CPU. That the small network is worse shows in the photos: it finds nothing of the
-subject in three of the 20 (a parked bicycle, a chain-link fence, a row of palm trees), all of which the full one cuts
-out. By its authors' figures for DIS5K's validation set, the full network scores 0.932 and the small one 0.907 (maximum
-F-measure).
+network itself is unsure; the next worst is 0.959. The first row was measured on the CPU. That the small network is
+worse shows in the photos: it finds nothing of the subject in three of the 20 (a parked bicycle, a chain-link fence, a
+row of palm trees), all of which the full one cuts out. By its authors' figures for DIS5K's validation set, the full
+network scores 0.932 and the small one 0.907 (maximum F-measure).
 
-**Why 4-bit floats.** The same measure for ways to store the weights, over the same photos, everything else at full
+### Why 4-bit floats
+
+The same measure for ways to store the weights, over the same photos, everything else at full
 precision:
 
 | weights | size | average overlap | worst |
@@ -151,20 +155,43 @@ rounded to 7 bits on the CPU, except where it showed: the queries, keys and valu
 attention keeps 14 bits of its weights (7 took the average from 0.983 to 0.945, and one photo to 0.490). On the GPU they
 are 16-bit floats.
 
+The alternatives:
+
 - **[@imgly/background-removal](https://github.com/imgly/background-removal-js)**, the usual choice in a browser, is
   AGPL-3.0, which reaches the page that ships it. Not run side by side with this.
 - **[rembg](https://pypi.org/project/rembg/)** (MIT) is Python, with a choice of networks, the full BiRefNet among
   them: take it for batches on a server where a gigabyte of network is fine.
 - **remove.bg** and its like take your photos to their servers. Not measured here; expect better hair.
 
-@@SPEED
+## Speed
+
+On an Apple M2 Max with other work running (load average 3 to 6), after loading the network (0.5 s on the GPU, 0.15 s on
+the CPU, 2.5 s in WebAssembly):
+
+| | 1024 × 683 photo | 4000 × 3000 picture |
+|---|---|---|
+| **natively, GPU** | **1.3 s** | **1.3 s** |
+| natively, CPU, 12 threads | 4.6 s | 4.7 s |
+| **Chrome 159, GPU** | **3.2 s** (900 × 600) | |
+| WebAssembly without a GPU, 512 × 512: 12 threads | 3.0 s | |
+| 8 threads | 3.1 s | 3.3 s |
+| 4 threads | 5.6 s | |
+| 1 thread | 19 s | 20 s |
+
+The network itself, 312 million weights at 1024 × 1024, takes 1.2 s of the GPU's time. Chrome takes longer because a
+page can't use the 8 × 8 matrix instructions that attention and the matrix products run on natively. The small network
+CutoutWorks used before took 0.6 s natively and 1.1 s on 12 WebAssembly threads: without a GPU, the better masks cost
+time.
+
+The most memory, on the 4000 × 3000 picture, was 1.2 GB on the CPU and 2.1 GB on the GPU, which shares the computer's
+memory on a Mac. A 48-megapixel picture takes 0.9 GB in WebAssembly on 4 threads.
 
 ## Tests
 
 `just cutoutworks check` runs the library and command line on drawn pictures whose true mask is known, damaged and
 hostile files, one-pixel and 16,384 × 3 pictures, holds the GPU's masks to the CPU's, and runs both WebAssembly builds
-under Node. `just cutoutworks browser`
-runs the page in a real Chrome or Chromium.
+under Node. `just cutoutworks browser` runs the page in a real
+Chrome or Chromium.
 
 ## Licences
 
