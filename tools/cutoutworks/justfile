@@ -18,9 +18,11 @@ check: web
     RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
     node scripts/test-wasm.mjs
 
-# The command line, e.g. `just cutoutworks cli cut photo.jpg --out cutout.png`.
+# The command line, run where you are: `just cutoutworks cli cut photo.jpg --out cutout.png`.
+[no-cd]
+[positional-arguments]
 cli *args:
-    cargo run -q --release --locked -p cutoutworks-cli -- {{args}}
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/cutoutworks-cli/Cargo.toml" -- "$@"
 
 # The engine for the browser (pkg/web): no threads, with 128-bit SIMD (every
 # browser since 2023). It has a target folder of its own, so its flags don't rebuild the other tools' crates.
