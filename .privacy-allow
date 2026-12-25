@@ -18,3 +18,6 @@ rten
 BM25
 # A public Rust target triple (deny.toml lists the ones the tools ship to), which reads as a secret.
 aarch64-apple-darwin
+# The workflows pin each action to a public release commit, which reads as a secret.
+[\w./-]*@[0-9a-f]{40}
+501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
