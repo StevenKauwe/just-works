@@ -661,3 +661,46 @@ fn lossy_webp_metadata() {
         Err(Error::Animated)
     ));
 }
+
+#[test]
+fn picture_in_memory() {
+    let rgb = gradient(39, 23, 0);
+    let stored = jpeg(&rgb, 6, Some(profile(b"RGB ")));
+    let picture = Picture::decode(&stored).unwrap();
+    assert_eq!((picture.width, picture.height), (23, 39));
+    assert_eq!(picture.pixels.len(), 23 * 39 * 3);
+    assert_eq!(picture.profile, Profile::Kept);
+    // Written again it is what `fit` makes of the same file.
+    for format in [Png, WebpLossless, Jpeg, Webp] {
+        let written = picture.encode(format, Quality::Fixed(80)).unwrap();
+        assert_eq!(written, fit(&stored, &options(format, 64)).unwrap().bytes);
+    }
+    let clear = Picture {
+        pixels: [10, 20, 30, 40].repeat(23 * 39),
+        ..picture.clone()
+    };
+    assert!(matches!(
+        clear.encode(Jpeg, Quality::Fixed(80)),
+        Err(Error::Transparent)
+    ));
+    let again = Picture::decode(&clear.encode(Png, Quality::Fixed(80)).unwrap()).unwrap();
+    assert_eq!(again.pixels, clear.pixels);
+    let short = Picture {
+        pixels: vec![0; 5],
+        ..picture
+    };
+    assert!(matches!(
+        short.encode(Png, Quality::Fixed(80)),
+        Err(Error::Options(_))
+    ));
+}
+
+#[test]
+fn grey_masks() {
+    let grey: Vec<u8> = (0..301 * 237).map(|i| (i * 7 % 256) as u8).collect();
+    let decoded = load_from_memory(&grey_png(&grey, 301, 237).unwrap()).unwrap();
+    assert_eq!(decoded.color(), image::ColorType::L8);
+    assert_eq!(decoded.as_bytes(), grey);
+    assert!(grey_png(&grey, 300, 237).is_err());
+    assert!(grey_png(&[], 0, 0).is_err());
+}

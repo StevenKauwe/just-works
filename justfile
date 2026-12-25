@@ -6,6 +6,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 mod brushworks 'tools/brushworks'
 mod cueworks 'tools/cueworks'
+mod cutoutworks 'tools/cutoutworks'
 mod imageworks 'tools/imageworks'
 mod inversedesignworks 'tools/inversedesignworks'
 mod latticeworks 'tools/latticeworks'

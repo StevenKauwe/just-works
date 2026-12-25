@@ -949,6 +949,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "cutoutworks"
+version = "0.1.0"
+dependencies = [
+ "fast_image_resize",
+ "imageworks",
+ "jw-device",
+ "jw-store",
+ "rayon",
+ "rten",
+ "rten-tensor",
+ "serde",
+ "sha2",
+]
+
+[[package]]
+name = "cutoutworks-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "cutoutworks",
+ "jw-device",
+ "jw-store",
+ "serde_json",
+]
+
+[[package]]
+name = "cutoutworks-wasm"
+version = "0.1.0"
+dependencies = [
+ "cutoutworks",
+ "serde",
+ "serde-wasm-bindgen",
+ "wasm-bindgen",
+ "wasm-bindgen-rayon",
+]
+
+[[package]]
 name = "dashmap"
 version = "6.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

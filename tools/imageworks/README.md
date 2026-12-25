@@ -48,6 +48,9 @@ let picture = imageworks::fit(&bytes, &imageworks::Options::default())?;
 std::fs::write("ready.jpg", &picture.bytes)?;
 ```
 
+To change pixels in between, `Picture::decode` reads a file into upright RGB or RGBA pixels under the same limits, and
+its `encode` writes them with the same encoders. [CutoutWorks](../cutoutworks) does.
+
 ## Automatic quality
 
 One quality number suits no two pictures: 80 is wasteful on one and visibly rough on another. Give a target instead.

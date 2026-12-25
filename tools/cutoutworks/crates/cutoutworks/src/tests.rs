@@ -1,0 +1,321 @@
+//! On drawn pictures, whose true mask and colours are known, with the real network (fetched pinned into the store's
+//! cache, once). Bars are measured values with room to spare; each test prints what it measured.
+use super::*;
+use std::sync::LazyLock;
+
+static ENGINE: LazyLock<Engine> = LazyLock::new(|| Engine::new(weights()).unwrap());
+
+fn weights() -> Vec<u8> {
+    let path = jw_store::fetch_pinned(WEIGHTS.url, WEIGHTS.bytes, WEIGHTS.sha256).unwrap();
+    std::fs::read(path).unwrap()
+}
+
+fn picture(width: usize, height: usize, pixels: Vec<u8>) -> Picture {
+    Picture {
+        width: width as u32,
+        height: height as u32,
+        pixels,
+        icc: None,
+        profile: Profile::None,
+    }
+}
+
+const PLAIN: [f32; 3] = [0.45, 0.55, 0.62];
+
+/// A lit orange ball a little left of and above the middle, on a wall of one colour, and how much of each pixel it is.
+fn ball(width: usize, height: usize, wall: [f32; 3]) -> (Picture, Vec<f32>) {
+    let (w, h) = (width as f32, height as f32);
+    let (cx, cy, radius) = (w * 0.42, h * 0.45, w.min(h) * 0.3);
+    let (mut pixels, mut truth) = (Vec::new(), Vec::new());
+    for y in 0..height {
+        for x in 0..width {
+            let (dx, dy) = (
+                (x as f32 + 0.5 - cx) / radius,
+                (y as f32 + 0.5 - cy) / radius,
+            );
+            let out = dx.hypot(dy);
+            let a = ((1. - out) * radius + 0.5).clamp(0., 1.);
+            let z = (1. - out * out).max(0.).sqrt();
+            let light = (0.6 * z - 0.45 * dx - 0.6 * dy).max(0.);
+            let shine = light.powi(30) * 0.6;
+            for (c, own) in [0.95, 0.42, 0.1].into_iter().enumerate() {
+                let own = own * (0.25 + 0.75 * light) + shine;
+                let v = own * a + wall[c] * (1. - a);
+                pixels.push((v.min(1.) * 255.).round() as u8);
+            }
+            truth.push(a);
+        }
+    }
+    (picture(width, height, pixels), truth)
+}
+
+/// The average difference between a mask and the true one, 0 to 1.
+fn off(mask: &[u8], truth: &[f32]) -> f32 {
+    assert_eq!(mask.len(), truth.len());
+    let sum: f32 = mask
+        .iter()
+        .zip(truth)
+        .map(|(&m, t)| (f32::from(m) / 255. - t).abs())
+        .sum();
+    sum / truth.len() as f32
+}
+
+/// The network with its deformable convolutions computed here, against every step as the file has it.
+#[test]
+fn deformable_convolutions_match_the_file() {
+    let (photo, _) = ball(640, 480, PLAIN);
+    let input = normalised(&photo.pixels, 640, 480);
+    let share = |v: f32| 1. / (1. + (-v).exp());
+    let whole = ENGINE.0.run_whole(input.clone());
+    let ours = ENGINE.0.run(input).unwrap();
+    assert_eq!(ours.len(), SIDE * SIDE);
+    let worst = whole
+        .iter()
+        .zip(&ours)
+        .map(|(a, b)| (share(*a) - share(*b)).abs())
+        .fold(0., f32::max);
+    println!("the mask differs by at most {worst}");
+    assert!(worst < 0.005, "{worst}");
+}
+
+#[test]
+fn cuts_a_ball_out() {
+    for (name, w, h, wall) in [
+        ("plain", 900, 600, PLAIN),
+        ("white", 600, 600, [1.; 3]),
+        ("large", 2400, 3000, PLAIN),
+        ("tiny", 48, 40, PLAIN),
+    ] {
+        let (photo, truth) = ball(w, h, wall);
+        let cutout = ENGINE.cut(&photo, None).unwrap();
+        let wrong = off(&cutout.mask, &truth);
+        let share = truth.iter().sum::<f32>() / truth.len() as f32;
+        println!("{name}: mask off by {wrong}, coverage {}", cutout.coverage);
+        assert!(wrong < 0.004, "{name}: {wrong}");
+        assert!((cutout.coverage as f32 - share).abs() < 0.004, "{name}");
+        assert_eq!(cutout.picture.pixels.len(), w * h * 4);
+        // The mask is the picture's transparency, and nothing of the wall is left where there is no ball.
+        for (p, &m) in cutout
+            .picture
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(&cutout.mask)
+        {
+            assert_eq!(p[3], m);
+            assert!(m > 0 || *p == [0; 4]);
+        }
+    }
+}
+
+#[test]
+fn puts_it_on_a_colour() {
+    let (mut photo, _) = ball(600, 400, PLAIN);
+    photo.icc = Some(vec![1, 2, 3]);
+    photo.profile = Profile::Kept;
+    let on_nothing = ENGINE.cut(&photo, None).unwrap();
+    let on_green = ENGINE.cut(&photo, Some([0, 200, 80])).unwrap();
+    assert_eq!(on_green.mask, on_nothing.mask);
+    assert_eq!(on_green.picture.icc, photo.icc);
+    assert_eq!(on_green.picture.profile, Profile::Kept);
+    assert_eq!(on_green.picture.pixels.len(), 600 * 400 * 3);
+    let pixels = on_green.picture.pixels.as_chunks::<3>().0;
+    let was = photo.pixels.as_chunks::<3>().0;
+    for ((p, was), &m) in pixels.iter().zip(was).zip(&on_green.mask) {
+        match m {
+            0 => assert_eq!(*p, [0, 200, 80]),
+            255 => assert_eq!(p, was),
+            _ => {}
+        }
+    }
+}
+
+/// What was see-through stays so, whatever its hidden colour, and the ball around it is still found.
+#[test]
+fn keeps_what_was_transparent() {
+    let (photo, truth) = ball(600, 400, PLAIN);
+    let given = |x: usize| match x {
+        0..200 => 0,
+        200..260 => 128,
+        _ => 255,
+    };
+    let pixels = photo
+        .pixels
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .enumerate()
+        .flat_map(|(i, &[r, g, b])| match given(i % 600) {
+            0 => [255, 0, 255, 0],
+            a => [r, g, b, a],
+        })
+        .collect();
+    let cutout = ENGINE.cut(&picture(600, 400, pixels), None).unwrap();
+    let truth: Vec<f32> = truth
+        .iter()
+        .enumerate()
+        .map(|(i, a)| a * f32::from(given(i % 600)) / 255.)
+        .collect();
+    let wrong = off(&cutout.mask, &truth);
+    println!("mask off by {wrong}");
+    assert!(wrong < 0.001, "{wrong}");
+    for (i, p) in cutout.picture.pixels.as_chunks::<4>().0.iter().enumerate() {
+        assert!(p[3] <= given(i % 600));
+        assert!(p[3] > 0 || *p == [0; 4]);
+    }
+    let nothing = picture(300, 200, vec![0; 300 * 200 * 4]);
+    assert!(matches!(ENGINE.cut(&nothing, None), Err(Error::NoSubject)));
+}
+
+#[test]
+fn says_when_there_is_no_subject() {
+    let mut seed = 7u32;
+    let mut noise = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 24) as u8
+    };
+    let count = 640 * 480;
+    for (name, pixels) in [
+        ("white", vec![255; count * 3]),
+        ("black", vec![0; count * 3]),
+        ("noise", (0..count * 3).map(|_| noise()).collect()),
+        (
+            "gradient",
+            (0..count).flat_map(|i| [(i / 640 / 2) as u8; 3]).collect(),
+        ),
+    ] {
+        let result = ENGINE.cut(&picture(640, 480, pixels), None);
+        let found = result.as_ref().map(|c| c.coverage).ok();
+        assert!(matches!(result, Err(Error::NoSubject)), "{name}: {found:?}");
+    }
+}
+
+/// Any shape gives a picture of its own size or a plain refusal.
+#[test]
+fn extreme_shapes() {
+    for (w, h) in [(1, 1), (2, 1), (1, 4000), (4000, 1), (16_384, 3), (5, 9000)] {
+        for channels in [3, 4] {
+            let pixels = (0..w * h * channels).map(|i| (i * 37 % 251) as u8);
+            match ENGINE.cut(&picture(w, h, pixels.collect()), None) {
+                Ok(cutout) => {
+                    assert_eq!(cutout.mask.len(), w * h);
+                    assert_eq!(cutout.picture.pixels.len(), w * h * 4);
+                }
+                Err(e) => assert!(matches!(e, Error::NoSubject), "{w}×{h}: {e}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn refuses_pixels_that_do_not_fit() {
+    for (w, h, len) in [
+        (0, 0, 0),
+        (10, 0, 0),
+        (10, 10, 299),
+        (10, 10, 100),
+        (u32::MAX, u32::MAX, 12),
+        // 2^32 pixels: none, if counted in 32 bits.
+        (65_536, 65_536, 0),
+        (65_536, 65_536, 3),
+    ] {
+        let photo = Picture {
+            width: w,
+            height: h,
+            ..picture(0, 0, vec![0; len])
+        };
+        let result = ENGINE.cut(&photo, None);
+        assert!(matches!(result, Err(Error::Pixels { .. })), "{w}×{h} {len}");
+    }
+}
+
+#[test]
+fn refuses_other_weights() {
+    let refused = |data| match Engine::new(data) {
+        Err(Error::Weights(why)) => why,
+        Err(e) => panic!("{e}"),
+        Ok(_) => panic!("loaded"),
+    };
+    assert!(refused(vec![]).contains("0 bytes, not the pinned"));
+    let mut data = weights();
+    data[50_000_000] ^= 1;
+    assert!(refused(data.clone()).contains("SHA-256"));
+    data.pop();
+    assert!(refused(data).contains("not the pinned"));
+}
+
+#[test]
+fn colours() {
+    assert_eq!(colour("0aFF80"), Ok([10, 255, 128]));
+    assert_eq!(colour("#ffffff"), Ok([255; 3]));
+    for wrong in [
+        "", "#", "fff", "fffffff", "+fffff", "##ffff", "gggggg", "ééé",
+    ] {
+        assert!(colour(wrong).is_err(), "{wrong}");
+    }
+}
+
+/// Strands three pixels wide, which the network's mask can only blur: the photo's own pixels must sharpen the mask,
+/// and the wall's colour must come out of their edges.
+#[test]
+fn refines_fine_edges() {
+    let (w, h) = (1536, 1536);
+    let (hair, wall) = ([0.2f32, 0.12, 0.08], [0.55f32, 0.75, 0.9]);
+    let truth: Vec<f32> = (0..w * h)
+        .map(|i| {
+            let (x, y) = ((i % w) as f32, (i / w) as f32);
+            // A solid head to the left, and strands out of it that sway.
+            let solid = (500. - x + 0.5).clamp(0., 1.);
+            let line = (y + 6. * (x / 60.).sin()).rem_euclid(24.) - 12.;
+            let strand = if x < 700. {
+                (2. - line.abs()).clamp(0., 1.)
+            } else {
+                0.
+            };
+            solid.max(strand)
+        })
+        .collect();
+    let rgb: Vec<u8> = truth
+        .iter()
+        .flat_map(|a| {
+            let v = |c: usize| ((hair[c] * a + wall[c] * (1. - a)) * 255.).round() as u8;
+            [v(0), v(1), v(2)]
+        })
+        .collect();
+    // The network's mask at its best: the true one, averaged down to its size.
+    let n = w / SIDE;
+    let mask: Vec<f32> = (0..SIDE * SIDE)
+        .map(|i| {
+            let (x, y) = (i % SIDE * n, i / SIDE * n);
+            let cell = (0..n * n).map(|j| truth[(y + j / n) * w + x + j % n]);
+            cell.sum::<f32>() / (n * n) as f32
+        })
+        .collect();
+    let grid = refine::Grid::new(&rgb, w, h, &mask, SIDE);
+    let (mut before, mut after, mut halo, mut cleaned, mut edges) = (0., 0., 0., 0., 0.);
+    for y in 0..h {
+        grid.row(&rgb[y * w * 3..][..w * 3], y, h, |x, a, colour| {
+            let t = truth[y * w + x];
+            before += (mask[y / n * SIDE + x / n] - t).abs();
+            after += (a - t).abs();
+            if t > 0.1 && t < 0.9 && x < 690 {
+                edges += 1.;
+                for c in 0..3 {
+                    halo += (f32::from(rgb[(y * w + x) * 3 + c]) / 255. - hair[c]).abs() / 3.;
+                    cleaned += (colour[c] - hair[c]).abs() / 3.;
+                }
+            }
+        });
+    }
+    let count = (w * h) as f32;
+    println!(
+        "mask off by {} before, {} after; edge colours off by {} before, {} after",
+        before / count,
+        after / count,
+        halo / edges,
+        cleaned / edges
+    );
+    assert!(after < before * 0.1);
+    assert!(cleaned < halo * 0.2);
+}

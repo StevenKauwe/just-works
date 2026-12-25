@@ -1,0 +1,25 @@
+[package]
+name = "cutoutworks-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Cut the subject out of a photo"
+publish = false
+
+[[bin]]
+name = "cutoutworks"
+path = "src/main.rs"
+# The library of the same name owns these doc pages, and cargo would write both at once.
+doc = false
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+jw-store = { path = "../../../../shared/jw-store" }
+jw-device = { path = "../../../../shared/jw-device", features = ["cli"] }
+cutoutworks = { path = "../cutoutworks" }
+serde_json = "1"
+
+[lints]
+workspace = true

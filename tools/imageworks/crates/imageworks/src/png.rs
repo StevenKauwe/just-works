@@ -7,7 +7,7 @@ use rayon::prelude::*;
 
 const WINDOW: usize = 32 * 1024;
 
-/// Encode 8-bit RGB (`channels` 3) or RGBA (4) as PNG, with an optional ICC profile.
+/// Encode 8-bit grey (`channels` 1), RGB (3) or RGBA (4) as PNG, with an optional ICC profile.
 pub fn encode(
     pixels: &[u8],
     width: usize,
@@ -62,7 +62,12 @@ pub(crate) fn encode_in(
     let mut header = Vec::with_capacity(13);
     header.extend_from_slice(&(width as u32).to_be_bytes());
     header.extend_from_slice(&(height as u32).to_be_bytes());
-    header.extend_from_slice(&[8, if channels == 4 { 6 } else { 2 }, 0, 0, 0]);
+    let color = match channels {
+        1 => 0,
+        3 => 2,
+        _ => 6,
+    };
+    header.extend_from_slice(&[8, color, 0, 0, 0]);
     chunk(&mut out, b"IHDR", &[&header]);
     if let Some(icc) = icc {
         let packed = deflate(icc, &[], true);

@@ -1,0 +1,151 @@
+//! cutoutworks on the command line: a photo's subject on a transparent or plain background, or its mask.
+use clap::{Parser, Subcommand};
+use cutoutworks::{Engine, Format, Picture, Quality, WEIGHTS};
+use jw_store::cli::Save;
+use jw_store::{Spec, Store};
+use serde_json::json;
+use std::fs;
+use std::time::Instant;
+
+const TOOL: &str = "cutoutworks";
+
+#[derive(Parser)]
+#[command(name = "cutoutworks", version, about)]
+struct Cli {
+    #[command(flatten)]
+    device: jw_device::cli::Device,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Cut the subject out of a photo (JPEG, PNG or WebP). Fails if nothing in it stands out.
+    Cut {
+        /// Photo path, store id or @name.
+        input: String,
+        /// Output format: png, webp-lossless, webp (lossy, with the mask kept exactly), or jpeg with --background.
+        #[arg(long, default_value = "png")]
+        format: Format,
+        /// Quality of a JPEG or lossy WebP, from 1 to 100 [default: 90].
+        #[arg(long)]
+        quality: Option<u8>,
+        /// Put the subject on this colour (RRGGBB) instead of on nothing.
+        #[arg(long, value_parser = cutoutworks::colour, value_name = "RRGGBB")]
+        background: Option<[u8; 3]>,
+        /// Write the mask instead: a grey PNG, white where the subject is.
+        #[arg(long, conflicts_with_all = ["format", "quality", "background"])]
+        mask: bool,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        save: Save,
+    },
+    /// Fetch the pinned network weights into the store's cache (once) and print where they are.
+    Weights,
+    #[command(flatten)]
+    Store(jw_store::cli::Verb),
+}
+
+fn main() {
+    if let Err(error) = run(Cli::parse()) {
+        eprintln!("cutoutworks: {error}");
+        std::process::exit(1);
+    }
+}
+
+fn weights() -> Result<std::path::PathBuf, String> {
+    jw_store::fetch_pinned(WEIGHTS.url, WEIGHTS.bytes, WEIGHTS.sha256)
+}
+
+fn run(cli: Cli) -> Result<(), String> {
+    match cli.command {
+        Command::Store(verb) => verb.run(TOOL),
+        Command::Weights => {
+            println!("{}", weights()?.display());
+            Ok(())
+        }
+        Command::Cut {
+            input,
+            format,
+            quality,
+            background,
+            mask,
+            json,
+            save,
+        } => {
+            if quality.is_some() && !format.lossy() {
+                return Err(format!("{} is exact: it takes no quality", format.as_str()));
+            }
+            if format == Format::Jpeg && background.is_none() {
+                return Err(
+                    "a JPEG can't be transparent: choose png or webp, or a --background".into(),
+                );
+            }
+            let quality = quality.unwrap_or(90);
+            let ran = cutoutworks::device(cli.device.device)?;
+            let (path, recorded) = Store::open().input(TOOL, "image", &input)?;
+            let read =
+                |p: &std::path::Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+            let (kind, file, params) = if mask {
+                ("cutoutworks.mask", "mask.png".into(), json!({}))
+            } else {
+                let mut params = json!({ "format": format.as_str() });
+                if format.lossy() {
+                    params["quality"] = quality.into();
+                }
+                if let Some([r, g, b]) = background {
+                    params["background"] = format!("{r:02x}{g:02x}{b:02x}").into();
+                }
+                let file = format!("cutout.{}", format.extension());
+                ("cutoutworks.cutout", file, params)
+            };
+            let mut report = json!({});
+            let saved = save.file(
+                Spec::new(kind, env!("CARGO_PKG_VERSION"), params).input(recorded),
+                &file,
+                |to| {
+                    let photo = Picture::decode(&read(&path)?).map_err(|e| e.to_string())?;
+                    let started = Instant::now();
+                    let engine = Engine::new(read(&weights()?)?).map_err(|e| e.to_string())?;
+                    let loaded = started.elapsed();
+                    let cutout = engine.cut(&photo, background).map_err(|e| e.to_string())?;
+                    let cut = started.elapsed() - loaded;
+                    let bytes = if mask {
+                        cutout.mask_png()
+                    } else {
+                        cutout.picture.encode(format, Quality::Fixed(quality))
+                    }
+                    .map_err(|e| e.to_string())?;
+                    let ms = |d: std::time::Duration| (d.as_secs_f64() * 1e4).round() / 10.;
+                    report = json!({
+                        "mime": if mask { "image/png" } else { format.mime() },
+                        "width": photo.width,
+                        "height": photo.height,
+                        "coverage": cutout.coverage,
+                        "profile": photo.profile.as_str(),
+                        "bytes": bytes.len(),
+                        "load_ms": ms(loaded),
+                        "cut_ms": ms(cut),
+                        "device": ran,
+                    });
+                    fs::write(to, bytes).map_err(|e| format!("{}: {e}", to.display()))
+                },
+            )?;
+            if !json && !saved.reused {
+                eprintln!(
+                    "{}×{}, {:.0}% subject; network loaded in {} ms, cut in {} ms",
+                    report["width"],
+                    report["height"],
+                    report["coverage"].as_f64().unwrap_or(0.) * 100.,
+                    report["load_ms"],
+                    report["cut_ms"]
+                );
+                eprintln!("device: {ran}");
+            }
+            saved.print(json, report);
+            Ok(())
+        }
+    }
+}
