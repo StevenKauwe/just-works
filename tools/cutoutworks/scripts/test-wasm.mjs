@@ -25,7 +25,7 @@ let first;
 async function check({ Engine, weights }, threads, memory) {
   assert.equal(weights().bytes, network.length);
   await assert.rejects(Engine.load(new Uint8Array(3)), /3 bytes, not the pinned/);
-  await assert.rejects(Engine.load(network, "gpu"), /GPU/);
+  await assert.rejects(Engine.load(network, "gpu"), /no GPU adapter/);
   await assert.rejects(Engine.load(network, "tpu"), /is not a device/);
   const engine = await Engine.load(network);
   const started = performance.now();

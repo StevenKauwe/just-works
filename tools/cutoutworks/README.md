@@ -114,12 +114,13 @@ area either covers, 1 being the same mask:
 
 | | average overlap | median | worst | to download |
 |---|---|---|---|---|
-| **on the GPU, and natively: 1024 × 1024** | @@1024 | | | 182 MB |
-| **on the CPU in a browser: 512 × 512** | @@512 | | | the same |
+| **natively, and on the GPU: 1024 × 1024** | 0.983 | 0.993 | 0.875 | 182 MB |
+| **on the CPU in a browser: 512 × 512** | 0.941 | 0.963 | 0.769 | the same |
 | BiRefNet_lite, 512 × 512 | 0.732 | 0.911 | 0 | 98 MB |
 
 There is no true mask for these photos. The full network is the measure, so the first two rows say what 4 bits and the
-smaller picture cost, not how good it is; that the small network is worse shows in the photos: it finds nothing of the
+smaller picture cost, not how good it is. The worst photo is a cactus close up and half out of focus, where the full
+network itself is unsure; the next worst is 0.959. The first row was measured on the CPU. That the small network is worse shows in the photos: it finds nothing of the
 subject in three of the 20 (a parked bicycle, a chain-link fence, a row of palm trees), all of which the full one cuts
 out. By its authors' figures for DIS5K's validation set, the full network scores 0.932 and the small one 0.907 (maximum
 F-measure).
@@ -132,7 +133,23 @@ precision:
 | 16-bit floats, as published | 625 MB | 0.999 | 0.994 |
 | **FP4 with whole-number multipliers, used here** | **182 MB** | **0.983** | **0.886** |
 
-@@TEN
+On ten of them, the cactus included, against other formats:
+
+| weights | average overlap | worst |
+|---|---|---|
+| 8-bit integers, twice the size | 0.995 | 0.977 |
+| NVFP4, a scale for each 16 weights | 0.982 | 0.938 |
+| **FP4 with whole-number multipliers** | **0.973** | **0.886** |
+| 4-bit integers, a scale for each 32 | 0.967 | 0.896 |
+| NF4, a scale for each 64 | 0.965 | 0.873 |
+| MXFP4, a power of two for each 32 | 0.944 | 0.721 |
+
+NVFP4 is a little closer, but its scales are fractions, which have to be applied inside the innermost loop. Here each 16
+weights share a whole number from 1 to 10, so weight times multiplier is a whole number of 8 bits, and a layer is one
+product of whole numbers, which every processor has fast instructions for. The numbers multiplied with the weights are
+rounded to 7 bits on the CPU, except where it showed: the queries, keys and values are made from 14-bit numbers, and
+attention keeps 14 bits of its weights (7 took the average from 0.983 to 0.945, and one photo to 0.490). On the GPU they
+are 16-bit floats.
 
 - **[@imgly/background-removal](https://github.com/imgly/background-removal-js)**, the usual choice in a browser, is
   AGPL-3.0, which reaches the page that ships it. Not run side by side with this.
