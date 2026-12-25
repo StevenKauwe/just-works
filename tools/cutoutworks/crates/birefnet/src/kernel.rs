@@ -2,9 +2,9 @@
 //! 32-bit floats ([`tile_f32`]) or in integers ([`tile_i8`]).
 //!
 //! The integer one takes 7-bit unsigned numbers on the left (0 to 127) and signed ones of at most ±127 on the right.
-//! That one bit less on the left is what makes it exact everywhere: the pairs of products that AVX2's `vpmaddubsw`
-//! and WebAssembly's relaxed dot product add in 16 bits never reach 32,768 (2 × 127 × 127 = 32,258), so every
-//! processor and every browser gives the same integers.
+//! That one bit less on the left is what makes it exact everywhere: the pairs of products that AVX2 and WebAssembly
+//! add in 16 bits never reach 32,768 (2 × 127 × 127 = 32,258), so every processor and every browser gives the same
+//! integers.
 
 /// Columns of a panel.
 pub const NR: usize = 16;
@@ -62,6 +62,19 @@ pub fn tile_i8(a: [&[u8]; MR], panel: &[i8], k: usize, out: &mut [[i32; NR]; MR]
     return unsafe { wasm::tile_i8(a, panel, k, out) };
     #[allow(unreachable_code)]
     plain_i8(a, panel, k, out)
+}
+
+/// [`tile_i8`] for rows of 14-bit numbers, given as their upper and lower 7 bits. The sums must fit 32 bits.
+#[inline]
+pub fn tile_14(rows: [[&[u8]; MR]; 2], panel: &[i8], k: usize, out: &mut [[i32; NR]; MR]) {
+    let mut low = [[0; NR]; MR];
+    tile_i8(rows[0], panel, k, out);
+    tile_i8(rows[1], panel, k, &mut low);
+    for (out, low) in out.iter_mut().zip(&low) {
+        for (o, l) in out.iter_mut().zip(low) {
+            *o = *o * 128 + l;
+        }
+    }
 }
 
 #[allow(dead_code)]
@@ -270,30 +283,6 @@ mod wasm {
     use super::{MR, NR};
     use std::arch::wasm32::*;
 
-    #[inline(always)]
-    fn madd(a: v128, b: v128, c: v128) -> v128 {
-        #[cfg(target_feature = "relaxed-simd")]
-        return f32x4_relaxed_madd(a, b, c);
-        #[cfg(not(target_feature = "relaxed-simd"))]
-        f32x4_add(f32x4_mul(a, b), c)
-    }
-
-    /// `acc` plus, in each lane, four products of the signed `w` and the 7-bit `a`.
-    #[inline(always)]
-    fn dot(acc: v128, w: v128, a: v128) -> v128 {
-        #[cfg(target_feature = "relaxed-simd")]
-        return i32x4_relaxed_dot_i8x16_i7x16_add(w, a, acc);
-        #[cfg(not(target_feature = "relaxed-simd"))]
-        {
-            // Two products fit 16 bits, so the pairs are added there and widened once.
-            let low = i16x8_extmul_low_i8x16(w, a);
-            let high = i16x8_extmul_high_i8x16(w, a);
-            let even = i16x8_shuffle::<0, 2, 4, 6, 8, 10, 12, 14>(low, high);
-            let odd = i16x8_shuffle::<1, 3, 5, 7, 9, 11, 13, 15>(low, high);
-            i32x4_add(acc, i32x4_extadd_pairwise_i16x8(i16x8_add(even, odd)))
-        }
-    }
-
     pub unsafe fn tile_f32(a: [&[f32]; MR], p: &[f32], k: usize, out: &mut [[f32; NR]; MR]) {
         let a = a.map(<[f32]>::as_ptr);
         // SAFETY: row i < k of the panel and number i of each row, as the caller checked; 16 floats a row of `out`.
@@ -305,7 +294,7 @@ mod wasm {
                 for (acc, a) in acc.iter_mut().zip(a) {
                     let v = v128_load32_splat(a.add(i).cast());
                     for (acc, w) in acc.iter_mut().zip(w) {
-                        *acc = madd(w, v, *acc);
+                        *acc = f32x4_add(*acc, f32x4_mul(w, v));
                     }
                 }
             }
@@ -317,25 +306,91 @@ mod wasm {
         }
     }
 
+    /// Eight columns at a time, so that their sums stay in registers: two for every four columns, each lane the first
+    /// or the second half of a column's products, added up at the end.
     pub unsafe fn tile_i8(a: [&[u8]; MR], p: &[i8], k: usize, out: &mut [[i32; NR]; MR]) {
         let a = a.map(<[u8]>::as_ptr);
-        // SAFETY: group g < k / 4 of the panel and four numbers of each row, as the caller checked.
-        unsafe {
-            let mut acc = [[i32x4_splat(0); 4]; MR];
-            for g in 0..k / 4 {
-                let at = p.as_ptr().add(g * 4 * NR);
-                let w: [_; 4] = std::array::from_fn(|c| v128_load(at.add(16 * c).cast()));
-                for (acc, a) in acc.iter_mut().zip(a) {
-                    let v = v128_load32_splat(a.add(4 * g).cast());
-                    for (acc, w) in acc.iter_mut().zip(w) {
-                        *acc = dot(*acc, w, v);
+        for half in 0..2 {
+            let mut acc = [[[i32x4_splat(0); 2]; 2]; MR];
+            // SAFETY: groups g and, if there is one, g + 1 < k / 4 of the panel, and four numbers of each row for
+            // each, as the caller checked.
+            unsafe {
+                for g in (0..k / 4).step_by(2) {
+                    let next = usize::from(g + 1 < k / 4);
+                    let at = |c| p.as_ptr().add((g * 4 + 2 * half + c) * 16);
+                    let w = [0, 1].map(|c| {
+                        let after = v128_load(at(c + 4 * next).cast());
+                        [v128_load(at(c).cast()), after]
+                    });
+                    for (acc, a) in acc.iter_mut().zip(a) {
+                        let v = v128_load32_splat(a.add(4 * g).cast());
+                        let after = v128_load32_splat(a.add(4 * (g + next)).cast());
+                        // Past the last group there is nothing to add.
+                        let after = v128_and(after, i8x16_splat(-(next as i8)));
+                        for (acc, w) in acc.iter_mut().zip(w) {
+                            // Two products fit 16 bits.
+                            let low = i16x8_add(
+                                i16x8_extmul_low_i8x16(w[0], v),
+                                i16x8_extmul_low_i8x16(w[1], after),
+                            );
+                            let high = i16x8_add(
+                                i16x8_extmul_high_i8x16(w[0], v),
+                                i16x8_extmul_high_i8x16(w[1], after),
+                            );
+                            acc[0] = i32x4_add(acc[0], i32x4_extadd_pairwise_i16x8(low));
+                            acc[1] = i32x4_add(acc[1], i32x4_extadd_pairwise_i16x8(high));
+                        }
                     }
                 }
             }
             for (out, acc) in out.iter_mut().zip(acc) {
-                for (c, acc) in acc.into_iter().enumerate() {
-                    v128_store(out.as_mut_ptr().add(4 * c).cast(), acc);
+                let columns = out[half * 8..].as_chunks_mut::<4>().0;
+                for (out, [low, high]) in columns.iter_mut().zip(acc) {
+                    let first = i32x4_shuffle::<0, 2, 4, 6>(low, high);
+                    let second = i32x4_shuffle::<1, 3, 5, 7>(low, high);
+                    // SAFETY: 4 integers.
+                    unsafe { v128_store(out.as_mut_ptr().cast(), i32x4_add(first, second)) };
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Odd and even numbers of groups, and the largest numbers there are, which come nearest to overflowing.
+    #[test]
+    fn every_kernel_is_the_plain_one() {
+        for k in [4, 8, 12, 64, 1028] {
+            let mixed = |i: usize| (i * 37 % 128) as u8;
+            for pick in [mixed, |_| 127] {
+                let rows: Vec<u8> = (0..MR * k).map(pick).collect();
+                let panel: Vec<i8> = (0..NR * k)
+                    .map(|i| {
+                        if rows[0] == 127 {
+                            -127
+                        } else {
+                            (i * 73 % 255) as i8
+                        }
+                    })
+                    .map(|v: i8| v.max(-127))
+                    .collect();
+                let a = std::array::from_fn(|r| &rows[r * k..][..k]);
+                let (mut got, mut want) = ([[1; NR]; MR], [[2; NR]; MR]);
+                tile_i8(a, &panel, k, &mut got);
+                plain_i8(a, &panel, k, &mut want);
+                assert_eq!(got, want, "{k}");
+
+                // Small whole numbers, which floats hold exactly in any order.
+                let rows: Vec<f32> = rows.iter().map(|&v| f32::from(v)).collect();
+                let panel: Vec<f32> = panel.iter().map(|&v| f32::from(v)).collect();
+                let a = std::array::from_fn(|r| &rows[r * k..][..k]);
+                let (mut got, mut want) = ([[1.; NR]; MR], [[2.; NR]; MR]);
+                tile_f32(a, &panel, k, &mut got);
+                plain_f32(a, &panel, k, &mut want);
+                assert_eq!(got, want, "{k}");
             }
         }
     }

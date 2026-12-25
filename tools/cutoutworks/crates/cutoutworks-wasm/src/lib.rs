@@ -1,5 +1,5 @@
-//! cutoutworks for JavaScript: `await Engine.load(weights)` with the network's bytes, then `await engine.cut(bytes)` for each
-//! photo.
+//! cutoutworks for JavaScript: `await Engine.load(weights)` with the network's bytes, then `await engine.cut(bytes)`
+//! for each photo.
 use cutoutworks::{Choice, Format, Picture, Quality, Ran};
 use serde::Serialize;
 use std::str::FromStr;
@@ -60,6 +60,7 @@ impl Engine {
             width: cutout.picture.width,
             height: cutout.picture.height,
             coverage: cutout.coverage,
+            seen: cutout.seen as u32,
             profile: cutout.picture.profile.as_str(),
             ran: self.0.ran(),
         })
@@ -80,6 +81,9 @@ pub struct Cutout {
     /// How much of the photo is subject, 0 to 1.
     #[wasm_bindgen(readonly)]
     pub coverage: f64,
+    /// Side of the square picture the network saw: 1024 on the GPU, 512 on the CPU.
+    #[wasm_bindgen(readonly)]
+    pub seen: u32,
     profile: &'static str,
     ran: Ran,
 }

@@ -40,7 +40,7 @@ for_this_processor! {
     /// FP4 codes to whole numbers (see [`fp4::decode`]).
     pub fn decode(cells: &[u8], out: &mut [i8]) = fp4::decode_plain;
     /// The best multipliers for a row of FP4 weights at one scale, and the error left.
-    pub fn multipliers(row: &[f32], importance: &[f32], scale: f32, chosen: &mut [u8]) -> f32 = fp4::multipliers_plain;
+    pub fn multipliers(row: &[f32], scale: f32, chosen: &mut [u8]) -> f32 = fp4::multipliers_plain;
     /// Layer normalisation of one row in place: to mean 0 and variance 1 (`eps` added to it), then `· gain + bias`.
     pub fn layer_norm(row: &mut [f32], gain: &[f32], bias: &[f32], eps: f32) = layer_norm_plain;
     /// GELU of each number, by the error function, as PyTorch's default.
@@ -51,6 +51,8 @@ for_this_processor! {
     pub fn softmax(row: &mut [f32]) = softmax_plain;
     /// Whole numbers from 0 to 127 for a row, and what gives it back: `(number - zero) · scale`.
     pub fn to_u7(row: &[f32], out: &mut [u8]) -> (f32, i32) = to_u7_plain;
+    /// As [`to_u7`] with whole numbers from 0 to 16,383, by their upper and lower 7 bits. The scale is `least` or more.
+    pub fn to_u14(row: &[f32], least: f32, high: &mut [u8], low: &mut [u8]) -> (f32, i32) = to_u14_plain;
     /// Whole numbers from -127 to 127 for a row, and the scale that gives it back.
     pub fn to_i8(row: &[f32], out: &mut [i8]) -> f32 = to_i8_plain;
     /// `out = (sums - shift) · scale`, number by number, then `+ bias`.
@@ -70,6 +72,18 @@ const LANES: usize = 32;
 
 fn add(a: f32, b: f32) -> f32 {
     a + b
+}
+
+// Compared by hand: `f32::min`, `max` and `clamp` also settle what a NaN gives, which keeps WebAssembly's build from
+// using its vector instructions.
+#[inline(always)]
+fn less(a: f32, b: f32) -> f32 {
+    if b < a { b } else { a }
+}
+
+#[inline(always)]
+fn more(a: f32, b: f32) -> f32 {
+    if b > a { b } else { a }
 }
 
 /// `f` over a row in [`LANES`] lanes, each from `start`, then `join`ed.
@@ -108,7 +122,7 @@ fn layer_norm_plain(row: &mut [f32], gain: &[f32], bias: &[f32], eps: f32) {
 #[inline(always)]
 fn exp(x: f32) -> f32 {
     const ROUND: f32 = 12_582_912.;
-    let x = x.clamp(-87., 88.);
+    let x = less(more(x, -87.), 88.);
     let t = x * std::f32::consts::LOG2_E + ROUND;
     let n = t - ROUND;
     let r = x - n * 0.693_359_4 + n * 2.121_944_4e-4;
@@ -140,7 +154,7 @@ fn sigmoid_plain(row: &mut [f32]) {
 
 #[inline(always)]
 fn softmax_plain(row: &mut [f32]) {
-    let top = fold(row, f32::max, f32::NEG_INFINITY, f32::max);
+    let top = fold(row, more, f32::NEG_INFINITY, more);
     for v in row.iter_mut() {
         *v = exp(*v - top);
     }
@@ -152,20 +166,38 @@ fn softmax_plain(row: &mut [f32]) {
 
 #[inline(always)]
 fn to_u7_plain(row: &[f32], out: &mut [u8]) -> (f32, i32) {
-    let least = fold(row, f32::min, f32::INFINITY, f32::min).min(0.);
-    let most = fold(row, f32::max, f32::NEG_INFINITY, f32::max).max(0.);
-    let scale = ((most - least) / 127.).max(f32::MIN_POSITIVE);
-    let zero = (-least / scale).round();
+    let (scale, zero) = spread(row, 127., f32::MIN_POSITIVE);
     let by = 1. / scale;
     for (o, v) in out.iter_mut().zip(row) {
-        *o = (v * by + zero + 0.5).clamp(0., 127.) as i32 as u8;
+        *o = less(v * by + zero + 0.5, 127.) as i32 as u8;
     }
     (scale, zero as i32)
 }
 
 #[inline(always)]
+fn to_u14_plain(row: &[f32], least: f32, high: &mut [u8], low: &mut [u8]) -> (f32, i32) {
+    let (scale, zero) = spread(row, 16_383., least);
+    let by = 1. / scale;
+    for ((h, l), v) in high.iter_mut().zip(low).zip(row) {
+        let whole = less(v * by + zero + 0.5, 16_383.) as i32;
+        *h = (whole >> 7) as u8;
+        *l = (whole & 127) as u8;
+    }
+    (scale, zero as i32)
+}
+
+/// The scale, no smaller than `least`, that spreads a row and 0 over whole numbers from 0 to `top`, and 0's number.
+#[inline(always)]
+fn spread(row: &[f32], top: f32, least: f32) -> (f32, f32) {
+    let bottom = fold(row, less, f32::INFINITY, less).min(0.);
+    let most = fold(row, more, f32::NEG_INFINITY, more).max(0.);
+    let scale = ((most - bottom) / top).max(least);
+    (scale, (-bottom / scale).round())
+}
+
+#[inline(always)]
 fn to_i8_plain(row: &[f32], out: &mut [i8]) -> f32 {
-    let most = fold(row, |m, v| m.max(v.abs()), 0., f32::max).max(f32::MIN_POSITIVE);
+    let most = fold(row, |m, v| more(m, v.abs()), 0., more).max(f32::MIN_POSITIVE);
     let by = 127. / most;
     for (o, v) in out.iter_mut().zip(row) {
         // Up to 127.5 above zero, cut off, then moved back: rounds to the nearest.

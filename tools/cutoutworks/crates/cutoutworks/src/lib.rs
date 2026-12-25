@@ -59,12 +59,14 @@ pub const URL: &str = "https://huggingface.co/ZhengPeng7/BiRefNet-V2-DIS5K/resol
 /// What [`pack`] makes of [`ORIGINAL`], the same bytes on every machine.
 pub const WEIGHTS: Pin = Pin {
     file: "birefnet-v2-fp4.safetensors",
-    bytes: 0,
-    sha256: "",
+    bytes: 182_157_958,
+    sha256: "baa3f081498343e9b646a1851a285c1669eaeef571841cd7c282dbe5319ee839",
 };
 
-/// Side of the square picture the network sees.
+/// Side of the square picture the network sees, the one it was trained at.
 const SIDE: usize = 1024;
+/// The same in a browser that has no GPU for it, where [`SIDE`] would take most of a minute on one thread.
+const SMALL: usize = 512;
 
 /// The least of a picture that must be subject, by the network's mask: one part in 2,000. With less there is none.
 const LEAST: f64 = 1. / 2000.;
@@ -155,6 +157,9 @@ pub struct Cutout {
     pub mask: Vec<u8>,
     /// How much of the picture is subject, 0 to 1.
     pub coverage: f64,
+    /// Side of the square picture the network saw: 1024, or 512 on the CPU in a browser. Where it saw the photo smaller
+    /// than it is, the edges were sharpened on the photo itself.
+    pub seen: usize,
 }
 
 impl Cutout {
@@ -185,6 +190,14 @@ impl Runs {
             Arc::new(network),
             Ran::cpu(rayon::current_num_threads(), why),
         ))
+    }
+
+    /// Side of the square picture the network is shown there.
+    fn side(&self) -> usize {
+        match self {
+            Runs::Cpu(..) if cfg!(target_arch = "wasm32") => SMALL,
+            _ => SIDE,
+        }
     }
 }
 
@@ -256,12 +269,12 @@ impl Engine {
             Cow::Borrowed(&photo.pixels)
         };
 
-        let mask = self.mask(&rgb, width, height).await?;
+        let (mask, seen) = self.mask(&rgb, width, height).await?;
         let found = mask.iter().filter(|&&a| a > 0.5).count();
         if (found as f64) < LEAST * mask.len() as f64 {
             return Err(Error::NoSubject);
         }
-        let grid = refine::Grid::new(&rgb, width, height, &mask, SIDE);
+        let grid = refine::Grid::new(&rgb, width, height, &mask, seen);
 
         let channels = if background.is_some() { 3 } else { 4 };
         let mut pixels = vec![0u8; count * channels];
@@ -310,36 +323,45 @@ impl Engine {
             },
             mask,
             coverage: total as f64 / 255. / count as f64,
+            seen,
         })
     }
 
-    /// The network's own mask, a square of [`SIDE`] over the whole picture, 0 to 1.
-    async fn mask(&self, rgb: &[u8], width: usize, height: usize) -> Result<Vec<f32>, Error> {
-        let picture = normalised(rgb, width, height);
-        let logits = match self.runs() {
-            Runs::Cpu(network, _) => network.run(picture, SIDE, SIDE),
-            Runs::Gpu(network, weights, _) => match network.run(&picture, SIDE, SIDE).await {
-                Ok(logits) => logits,
+    /// The network's own mask, 0 to 1, a square over the whole picture, and the square's side.
+    async fn mask(
+        &self,
+        rgb: &[u8],
+        width: usize,
+        height: usize,
+    ) -> Result<(Vec<f32>, usize), Error> {
+        let see = |side| normalised(rgb, (width, height), side);
+        let mut runs = self.runs();
+        if let Runs::Gpu(network, weights, _) = &runs {
+            match network.run(&see(SIDE), SIDE, SIDE).await {
+                Ok(logits) => return Ok((sigmoid(&logits), SIDE)),
                 Err(e) => {
                     let why = self.choice.fall_back(e).map_err(Error::Network)?;
-                    let cpu = Runs::cpu(&weights, why)?;
-                    let Runs::Cpu(network, _) = &cpu else {
-                        unreachable!("the CPU was asked for")
-                    };
-                    let logits = network.run(picture, SIDE, SIDE);
-                    *self.runs.lock().unwrap_or_else(PoisonError::into_inner) = cpu;
-                    logits
+                    runs = Runs::cpu(weights, why)?;
+                    *self.runs.lock().unwrap_or_else(PoisonError::into_inner) = runs.clone();
                 }
-            },
+            }
+        }
+        let side = runs.side();
+        let Runs::Cpu(network, _) = runs else {
+            unreachable!("a GPU that failed gave way to the CPU")
         };
-        Ok(logits.iter().map(|v| 1. / (1. + (-v).exp())).collect())
+        Ok((sigmoid(&network.run(see(side), side, side)), side))
     }
+}
+
+fn sigmoid(logits: &[f32]) -> Vec<f32> {
+    logits.iter().map(|v| 1. / (1. + (-v).exp())).collect()
 }
 
 /// The picture as the network was trained to see it: squeezed into a square, each colour around its average in
 /// ImageNet, a pixel's colours side by side.
-fn normalised(rgb: &[u8], width: usize, height: usize) -> Vec<f32> {
-    let small = resize(rgb, (width, height), (SIDE, SIDE));
+fn normalised(rgb: &[u8], size: (usize, usize), side: usize) -> Vec<f32> {
+    let small = resize(rgb, size, (side, side));
     let scale = [(0.485, 0.229), (0.456, 0.224), (0.406, 0.225)];
     let scale = scale.iter().cycle();
     small

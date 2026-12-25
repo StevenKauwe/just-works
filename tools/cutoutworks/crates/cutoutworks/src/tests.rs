@@ -81,7 +81,10 @@ fn the_gpu_agrees() {
     let cpu = cut(&photo, None).unwrap();
     let wide: Vec<f32> = cpu.mask.iter().map(|&m| f32::from(m) / 255.).collect();
     let (apart, wrong) = (off(&gpu.mask, &wide), off(&gpu.mask, &truth));
-    println!("{}: {apart} from the CPU's mask, {wrong} from the true one", engine.ran());
+    println!(
+        "{}: {apart} from the CPU's mask, {wrong} from the true one",
+        engine.ran()
+    );
     assert!(apart < 0.002, "{apart}");
     assert!(wrong < 0.004, "{wrong}");
 }
@@ -292,20 +295,20 @@ fn refines_fine_edges() {
         })
         .collect();
     // The network's mask at its best: the true one, averaged down to its size.
-    let n = w / SIDE;
-    let mask: Vec<f32> = (0..SIDE * SIDE)
+    let n = w / SMALL;
+    let mask: Vec<f32> = (0..SMALL * SMALL)
         .map(|i| {
-            let (x, y) = (i % SIDE * n, i / SIDE * n);
+            let (x, y) = (i % SMALL * n, i / SMALL * n);
             let cell = (0..n * n).map(|j| truth[(y + j / n) * w + x + j % n]);
             cell.sum::<f32>() / (n * n) as f32
         })
         .collect();
-    let grid = refine::Grid::new(&rgb, w, h, &mask, SIDE);
+    let grid = refine::Grid::new(&rgb, w, h, &mask, SMALL);
     let (mut before, mut after, mut halo, mut cleaned, mut edges) = (0., 0., 0., 0., 0.);
     for y in 0..h {
         grid.row(&rgb[y * w * 3..][..w * 3], y, h, |x, a, colour| {
             let t = truth[y * w + x];
-            before += (mask[y / n * SIDE + x / n] - t).abs();
+            before += (mask[y / n * SMALL + x / n] - t).abs();
             after += (a - t).abs();
             if t > 0.1 && t < 0.9 && x < 690 {
                 edges += 1.;

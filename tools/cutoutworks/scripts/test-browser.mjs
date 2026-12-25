@@ -136,7 +136,7 @@ try {
     assert.ok(saved.cutout.ball[0] > saved.cutout.ball[2] + 50, `an orange ball: ${saved.cutout.ball}`);
     assert.deepEqual(saved.cutout.wall, [0, 0, 0, 0]);
     assert.deepEqual([saved.mask.ball[0], saved.mask.wall[0]], [255, 0]);
-    assert.match(summary, isolated ? /CPU, \d+ threads/ : /CPU, 1 thread$/);
+    assert.match(summary, isolated ? /GPU$|CPU, \d+ threads/ : /GPU$|CPU, 1 thread$/);
     if (process.env.SHOT) {
       const { data } = await page("Page.captureScreenshot", { captureBeyondViewport: true });
       writeFileSync(process.env.SHOT, Buffer.from(data, "base64"));

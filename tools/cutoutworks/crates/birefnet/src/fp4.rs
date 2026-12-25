@@ -12,6 +12,22 @@ pub const BLOCK: usize = 16;
 pub const CELL: usize = NR / 2 + NR * BLOCK / 2;
 /// The largest multiplier.
 const MOST: i32 = 10;
+/// The scales tried for a row, of the widest it could need: each 2^(1/8) under the last. Written out, since the same file
+/// must come of every processor's mathematics.
+const SHARES: [f32; 12] = [
+    1.,
+    0.917_004_05,
+    0.840_896_4,
+    0.771_105_4,
+    0.707_106_77,
+    0.648_419_8,
+    0.594_603_54,
+    0.545_253_9,
+    0.5,
+    0.458_502_02,
+    0.420_448_2,
+    0.385_552_7,
+];
 /// The E2M1 numbers, doubled.
 const VALUES: [i32; 8] = [0, 1, 2, 3, 4, 6, 8, 12];
 
@@ -20,17 +36,11 @@ pub fn size(n: usize, k: usize) -> usize {
     n.div_ceil(NR) * k.div_ceil(BLOCK) * CELL
 }
 
-/// Encode `n` rows of `k` weights: the codes, and each row's scale. `k` is a multiple of [`BLOCK`]. `importance` says
-/// how much an error in each of the `k` columns matters (the mean square of the input it multiplies).
-pub fn encode(weights: &[f32], k: usize, importance: Option<&[f32]>) -> (Vec<u8>, Vec<f32>) {
+/// Encode `n` rows of `k` weights: the codes, and each row's scale. `k` is a multiple of [`BLOCK`].
+pub fn encode(weights: &[f32], k: usize) -> (Vec<u8>, Vec<f32>) {
     use rayon::prelude::*;
     assert!(k.is_multiple_of(BLOCK) && weights.len().is_multiple_of(k));
-    let even = vec![1.; k];
-    let importance = importance.unwrap_or(&even);
-    let rows: Vec<(f32, Vec<u8>, Vec<u8>)> = weights
-        .par_chunks_exact(k)
-        .map(|row| encode_row(row, importance))
-        .collect();
+    let rows: Vec<(f32, Vec<u8>, Vec<u8>)> = weights.par_chunks_exact(k).map(encode_row).collect();
     let mut codes = vec![0u8; size(rows.len(), k)];
     let across = k / BLOCK;
     for (r, (_, multipliers, values)) in rows.iter().enumerate() {
@@ -49,16 +59,16 @@ pub fn encode(weights: &[f32], k: usize, importance: Option<&[f32]>) -> (Vec<u8>
 
 /// The scale, multipliers and codes of one row with the least error, out of twelve scales an eighth of a doubling
 /// apart.
-fn encode_row(row: &[f32], importance: &[f32]) -> (f32, Vec<u8>, Vec<u8>) {
+fn encode_row(row: &[f32]) -> (f32, Vec<u8>, Vec<u8>) {
     let peak = row.iter().fold(0f32, |m, w| m.max(w.abs()));
     let widest = peak / (VALUES[7] * MOST) as f32;
     let (mut least, mut scale) = (f32::INFINITY, 0.);
     let mut multipliers = vec![1; row.len() / BLOCK];
     if peak > 0. {
-        for step in 0..12 {
-            let tried = widest * 2f32.powf(-step as f32 / 8.);
+        for by in SHARES {
+            let tried = widest * by;
             let mut chosen = vec![1; multipliers.len()];
-            let error = crate::simd::multipliers(row, importance, tried, &mut chosen);
+            let error = crate::simd::multipliers(row, tried, &mut chosen);
             if error < least {
                 (least, scale, multipliers) = (error, tried, chosen);
             }
@@ -74,32 +84,23 @@ fn encode_row(row: &[f32], importance: &[f32]) -> (f32, Vec<u8>, Vec<u8>) {
 
 /// The best multiplier for each block of a row at this scale, and the row's error with them.
 #[inline(always)]
-pub(crate) fn multipliers_plain(
-    row: &[f32],
-    importance: &[f32],
-    scale: f32,
-    chosen: &mut [u8],
-) -> f32 {
-    let blocks = row
-        .as_chunks::<BLOCK>()
-        .0
-        .iter()
-        .zip(importance.as_chunks::<BLOCK>().0);
+pub(crate) fn multipliers_plain(row: &[f32], scale: f32, chosen: &mut [u8]) -> f32 {
+    let blocks = row.as_chunks::<BLOCK>().0.iter();
     let mut total = 0.;
-    for ((w, importance), chosen) in blocks.zip(chosen) {
+    for (w, chosen) in blocks.zip(chosen) {
         let mut least = f32::INFINITY;
         for m in 1..=MOST {
             let s = scale * m as f32;
             let by = 1. / s;
             let mut errors = [0f32; BLOCK];
-            for ((e, w), i) in errors.iter_mut().zip(w).zip(importance) {
+            for (e, w) in errors.iter_mut().zip(w) {
                 let a = w.abs();
                 let mut near = 0.;
                 for (middle, up) in MIDDLES.into_iter().zip(STEPS) {
                     near += if a * by > middle { up } else { 0. };
                 }
                 let off = a - near * s;
-                *e = off * off * i;
+                *e = off * off;
             }
             let error = errors.iter().sum();
             if error < least {
@@ -206,7 +207,7 @@ mod tests {
         let weights: Vec<f32> = (0..n * k)
             .map(|i| whole(i / k, i % k) as f32 * row_scale(i / k))
             .collect();
-        let (codes, scales) = encode(&weights, k, None);
+        let (codes, scales) = encode(&weights, k);
         assert_eq!(codes.len(), size(n, k));
         for (p, cells) in codes.chunks_exact(k / BLOCK * CELL).enumerate() {
             let mut out = vec![0; NR * k];
@@ -227,7 +228,7 @@ mod tests {
 
     #[test]
     fn a_row_of_nothing() {
-        let (codes, scales) = encode(&[0.; 32], 32, None);
+        let (codes, scales) = encode(&[0.; 32], 32);
         let mut out = vec![1; NR * 32];
         decode(&codes, &mut out);
         assert!(out.iter().all(|&v| v == 0) && scales == [0.]);

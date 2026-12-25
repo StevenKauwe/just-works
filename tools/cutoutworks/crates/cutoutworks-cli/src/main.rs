@@ -153,6 +153,7 @@ fn run(cli: Cli) -> Result<(), String> {
                         "width": photo.width,
                         "height": photo.height,
                         "coverage": cutout.coverage,
+                        "seen": cutout.seen,
                         "profile": photo.profile.as_str(),
                         "bytes": bytes.len(),
                         "load_ms": ms(loaded),

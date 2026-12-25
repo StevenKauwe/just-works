@@ -75,7 +75,9 @@ impl Backbone {
                     let bias = bias
                         .then(|| tensors.floats(&format!("{name}.bias"), &[outputs]))
                         .transpose()?;
-                    Ok::<_, String>(Fp4::new(codes, scales, inputs, bias))
+                    // Of the four layers, what this one is given gains the most from more bits.
+                    let fine = name.ends_with("qkv");
+                    Ok::<_, String>(Fp4::new(codes, scales, inputs, bias, fine))
                 };
                 Ok(Block {
                     norm1: norm("norm1")?,

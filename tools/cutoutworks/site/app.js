@@ -23,7 +23,7 @@ function fail(message) {
   say(down, true);
 }
 
-const worker = new Worker('./worker.js', { type: 'module' });
+const worker = new Worker(`./worker.js${location.search}`, { type: 'module' });
 worker.addEventListener('error', (event) => fail(event.message || 'the worker failed'));
 worker.addEventListener('message', ({ data }) => {
   if (data.fatal) return fail(data.fatal);
@@ -39,8 +39,9 @@ worker.addEventListener('message', ({ data }) => {
   urls = [file, png(data.image), png(data.mask)].map((blob) => URL.createObjectURL(blob));
   [photo.src, cutout.src] = urls;
   [, save.href, saveMask.href] = urls;
-  const threads = `${data.threads} ${data.threads === 1 ? 'thread' : 'threads'}`;
-  summary.textContent = `${data.width} × ${data.height} · ${(data.ms / 1000).toFixed(2)} s · CPU, ${threads}`;
+  const { kind, threads } = data.device;
+  const ran = kind === 'gpu' ? 'GPU' : `CPU, ${threads} ${threads === 1 ? 'thread' : 'threads'}`;
+  summary.textContent = `${data.width} × ${data.height} · ${(data.ms / 1000).toFixed(2)} s · ${ran}`;
   bar.hidden = false;
   result.hidden = false;
   say('Done.');
@@ -54,7 +55,7 @@ async function load(next) {
   bar.hidden = true;
   result.hidden = true;
   if (loaded) cutting();
-  else say('Loading the network (98 MB, once)…');
+  else say('Loading the network (182 MB, once)…');
   try {
     const bytes = await next.arrayBuffer();
     if (id === run) worker.postMessage({ id, bytes }, [bytes]);

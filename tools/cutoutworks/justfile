@@ -2,7 +2,7 @@
 # tools/cutoutworks.
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-crates := "-p cutoutworks -p cutoutworks-cli -p cutoutworks-wasm"
+crates := "-p birefnet -p cutoutworks -p cutoutworks-cli -p cutoutworks-wasm"
 target := env("CARGO_TARGET_DIR", "../../target")
 
 default:
@@ -14,7 +14,7 @@ check: web
     cargo fmt {{crates}} --check
     cargo clippy {{crates}} --all-targets --locked -- -D warnings
     cargo clippy -p cutoutworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
-    cargo test -p cutoutworks -p cutoutworks-cli --release --locked
+    cargo test {{crates}} --release --locked
     RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
     node scripts/test-wasm.mjs
 
@@ -39,7 +39,7 @@ wasm:
 threads:
     ../../scripts/wasm-threaded.sh cutoutworks-wasm wasm-threads plain pkg-threaded cutoutworks_wasm
 
-# The page in dist/: site/ with both engines and the network's pinned weights beside it. Serve dist/ from any static
+# The page in dist/: site/ with both engines and the packed network beside it. Serve dist/ from any static
 # host; with the two cross-origin isolation headers it runs on every core.
 web: wasm threads
     #!/usr/bin/env bash
@@ -50,7 +50,7 @@ web: wasm threads
     cp site/index.html site/app.js site/worker.js dist/
     cp pkg/web/cutoutworks_wasm.js pkg/web/cutoutworks_wasm_bg.wasm dist/pkg/
     cp -R pkg-threaded dist/pkg-threaded
-    cp "$("{{target}}/release/cutoutworks" weights)" dist/weights/birefnet-lite-512.onnx
+    cp "$("{{target}}/release/cutoutworks" weights)" dist/weights/birefnet-v2-fp4.safetensors
     cp LICENSE-weights dist/weights/
     du -ah dist
 

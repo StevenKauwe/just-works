@@ -133,7 +133,7 @@ pub fn pack(file: &[u8]) -> Result<Vec<u8>, String> {
         let &[rows, inputs] = shape.as_slice() else {
             return Err(format!("{name} is not a matrix"));
         };
-        let (made, scales) = fp4::encode(&tensors.floats(name, shape)?, inputs, None);
+        let (made, scales) = fp4::encode(&tensors.floats(name, shape)?, inputs);
         let scales: Vec<u8> = scales.iter().flat_map(|s| s.to_le_bytes()).collect();
         add(format!("{name}.scales"), "F32", vec![rows], &scales);
         codes.push((format!("{name}.codes"), made));

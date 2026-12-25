@@ -484,17 +484,9 @@ impl Gpu {
     async fn enable_flash(&mut self) -> Result<()> {
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let internal = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
-        let kernels = self.kernels(
-            if FLASH_ROWS() == 16 {
-                include_str!("flash2.wgsl")
-            } else {
-                include_str!("flash.wgsl")
-            },
-            ["pack", "flash"],
-        );
+        let kernels = self.kernels(include_str!("flash.wgsl"), ["pack", "flash"]);
         let errors = [internal.pop().await, validation.pop().await];
         if errors.iter().any(Option::is_some) {
-            eprintln!("DBG {errors:?}");
             return Ok(());
         }
         // Keys that grow, so that later ones take over from what was summed before, and rows that don't fill a step.
@@ -523,13 +515,6 @@ impl Gpu {
             });
             answers.push(run.await?);
         }
-        eprintln!(
-            "DBG flash off by {:e}",
-            answers[0]
-                .iter()
-                .zip(&answers[1])
-                .fold(0f32, |m, (a, b)| m.max((a - b).abs()))
-        );
         if !answers[0]
             .iter()
             .zip(&answers[1])
@@ -1084,10 +1069,8 @@ fn fail(failure: &Mutex<Option<String>>, message: String) {
         .get_or_insert(message);
 }
 
-#[allow(non_snake_case)]
-fn FLASH_ROWS() -> usize {
-    std::env::var("FLASH").map_or(32, |v| v.parse().unwrap())
-}
+/// Queries a workgroup of `flash.wgsl` takes.
+const FLASH_ROWS: usize = 8;
 /// Keys per workgroup of `Pass::attend`.
 const ATTEND_KEYS: usize = 256;
 
@@ -1728,7 +1711,7 @@ impl<'a> Pass<'a> {
                 flash,
                 &[&packed, o],
                 &params,
-                [t.div_ceil(FLASH_ROWS()), heads, 1],
+                [t.div_ceil(FLASH_ROWS), heads, 1],
             );
         }
         let pos = pos.unwrap_or(qk);

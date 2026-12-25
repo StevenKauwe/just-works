@@ -1,6 +1,6 @@
 //! Matrix products on every core: rows of numbers times a layer's weights, and attention.
 use crate::fp4::{self, BLOCK, CELL};
-use crate::kernel::{MR, NR, tile_f32, tile_i8};
+use crate::kernel::{MR, NR, tile_14, tile_f32, tile_i8};
 use crate::simd;
 use rayon::prelude::*;
 
@@ -99,20 +99,31 @@ impl Dense {
     }
 }
 
-/// `y = x · weightsᵀ + bias` with FP4 weights ([`fp4`]) and `x` rounded, row by row, to 7 bits.
+/// `y = x · weightsᵀ + bias` with FP4 weights ([`fp4`]) and `x` rounded, row by row, to 7 bits, or to 14 if `fine`.
 pub struct Fp4 {
     pub inputs: usize,
     pub outputs: usize,
     pub codes: Vec<u8>,
     pub scales: Vec<f32>,
     pub bias: Vec<f32>,
+    fine: bool,
     /// The sum of each row's whole numbers, which times an input row's zero comes off its results.
     sums: Vec<i32>,
 }
 
 impl Fp4 {
-    pub fn new(codes: Vec<u8>, scales: Vec<f32>, inputs: usize, bias: Option<Vec<f32>>) -> Self {
+    pub fn new(
+        codes: Vec<u8>,
+        scales: Vec<f32>,
+        inputs: usize,
+        bias: Option<Vec<f32>>,
+        fine: bool,
+    ) -> Self {
         let outputs = scales.len();
+        assert!(
+            !fine || inputs <= 1024,
+            "sums of 14-bit numbers fit 32 bits"
+        );
         assert!(outputs.is_multiple_of(NR) && inputs.is_multiple_of(BLOCK));
         assert_eq!(codes.len(), fp4::size(outputs, inputs));
         let mut sums = vec![0; outputs];
@@ -136,6 +147,7 @@ impl Fp4 {
             codes,
             scales,
             bias,
+            fine,
             sums,
         }
     }
@@ -144,12 +156,21 @@ impl Fp4 {
     pub fn run(&self, x: &[f32]) -> Vec<f32> {
         let (k, n) = (self.inputs, self.outputs);
         let rows = x.len() / k;
-        let mut whole = vec![0u8; x.len()];
+        // Each row's upper 7 bits beside its lower ones, or its only ones.
+        let parts = if self.fine { 2 } else { 1 };
+        let mut whole = vec![0u8; parts * x.len()];
         let mut by = vec![(0., 0); rows];
         x.par_chunks_exact(k)
-            .zip(whole.par_chunks_exact_mut(k))
+            .zip(whole.par_chunks_exact_mut(parts * k))
             .zip(&mut by)
-            .for_each(|((x, whole), by)| *by = simd::to_u7(x, whole));
+            .for_each(|((x, whole), by)| {
+                *by = if self.fine {
+                    let (high, low) = whole.split_at_mut(k);
+                    simd::to_u14(x, f32::MIN_POSITIVE, high, low)
+                } else {
+                    simd::to_u7(x, whole)
+                };
+            });
 
         let mut out = vec![0.; rows * n];
         let shared = Shared::new(&mut out);
@@ -169,9 +190,17 @@ impl Fp4 {
                 let mut tile = [[0; NR]; MR];
                 let end = (start + half).min(rows);
                 for r in (start..end).step_by(MR) {
-                    let a = std::array::from_fn(|i| &whole[(r + i).min(rows - 1) * k..][..k]);
+                    let part = |part: usize| {
+                        std::array::from_fn(|i| {
+                            &whole[((r + i).min(rows - 1) * parts + part) * k..][..k]
+                        })
+                    };
                     for (p, panel) in numbers.chunks_exact(k * NR).enumerate() {
-                        tile_i8(a, panel, k, &mut tile);
+                        if self.fine {
+                            tile_14([part(0), part(1)], panel, k, &mut tile);
+                        } else {
+                            tile_i8(part(0), panel, k, &mut tile);
+                        }
                         let from = (group * panels + p) * NR;
                         for (i, tile) in tile.iter().enumerate().take(end - r) {
                             let (scale, zero) = by[r + i];
@@ -198,7 +227,8 @@ impl Fp4 {
 
 /// Attention of `heads` heads in integers. `qkv` is a row of queries, keys and values for each token; the result is a
 /// row of `heads · size` for each. Queries are rounded to 7 bits and keys to 8, token by token, and values to 8, column
-/// by column; the attention weights are rounded to 7 bits, query by query.
+/// by column; the attention weights are rounded to 14 bits, query by query: over thousands of tokens many small ones
+/// add up to much, and 7 bits would lose them.
 pub fn attention(qkv: &[f32], heads: usize, size: usize) -> Vec<f32> {
     let width = heads * size;
     let tokens = qkv.len() / (3 * width);
@@ -267,12 +297,15 @@ pub fn attention(qkv: &[f32], heads: usize, size: usize) -> Vec<f32> {
     let spread = 1. / (size as f32).sqrt();
     let none = vec![0.; tokens.next_multiple_of(NR)];
     let nothing = vec![0; size];
+    /// The attention weights of a query add up to 1, so at this scale or a larger one their whole numbers add up to 2^24
+    /// or less, and times values of up to 127 still fit 32 bits.
+    const LEAST: f32 = 1. / (1 << 24) as f32;
     jobs.into_par_iter().for_each_init(
         || {
             (
                 vec![0u8; MR * size],
                 vec![0f32; MR * none.len()],
-                vec![0u8; MR * deep],
+                [vec![0u8; MR * deep], vec![0u8; MR * deep]],
             )
         },
         |(queries, scores, weights), (h, start)| {
@@ -305,13 +338,16 @@ pub fn attention(qkv: &[f32], heads: usize, size: usize) -> Vec<f32> {
                 let mut each = [0.; MR];
                 for i in 0..here {
                     let scores = &mut scores[i * none.len()..][..tokens];
-                    let weights = &mut weights[i * deep..][..tokens];
+                    let [high, low] = weights;
+                    let (high, low) = (&mut high[i * deep..], &mut low[i * deep..]);
                     simd::softmax(scores);
-                    each[i] = simd::to_u7(scores, weights).0;
+                    each[i] = simd::to_u14(scores, LEAST, high, low).0;
                 }
-                let a = std::array::from_fn(|i| &weights[i.min(here - 1) * deep..][..deep]);
+                let part = |part: usize| {
+                    std::array::from_fn(|i| &weights[part][i.min(here - 1) * deep..][..deep])
+                };
                 for (p, panel) in head.values.chunks_exact(deep * NR).enumerate() {
-                    tile_i8(a, panel, deep, &mut tile);
+                    tile_14([part(0), part(1)], panel, deep, &mut tile);
                     let from = p * NR;
                     let to = (from + NR).min(size);
                     for i in 0..here {
@@ -334,4 +370,44 @@ pub fn attention(qkv: &[f32], heads: usize, size: usize) -> Vec<f32> {
         },
     );
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Attention spread evenly over many tokens, which 7-bit weights lose and too large whole numbers overflow on, and
+    /// attention to a few.
+    #[test]
+    fn attention_is_the_floats() {
+        let (heads, size, tokens) = (2, 16, 4101);
+        let width = heads * size;
+        for strength in [0., 0.5, 4.] {
+            let number = |i: usize| (i * 7919 % 1009) as f32 / 504. - 1.;
+            let qkv: Vec<f32> = (0..tokens * 3 * width)
+                .map(|i| match i % (3 * width) / width {
+                    2 => number(i) + 1.,
+                    _ => number(i) * strength,
+                })
+                .collect();
+            let got = attention(&qkv, heads, size);
+            let part = |t: usize, which: usize, h: usize| {
+                &qkv[(3 * t + which) * width + h * size..][..size]
+            };
+            for (t, h) in [(0, 0), (1, 1), (4100, 1)] {
+                let mut weights: Vec<f32> = (0..tokens)
+                    .map(|k| simd::dot(part(t, 0, h), part(k, 1, h)) / 4.)
+                    .collect();
+                simd::softmax(&mut weights);
+                for c in 0..size {
+                    let want: f32 = (0..tokens).map(|k| weights[k] * part(k, 2, h)[c]).sum();
+                    let got = got[t * width + h * size + c];
+                    assert!(
+                        (got - want).abs() < 0.02,
+                        "{strength} {t} {c}: {got} {want}"
+                    );
+                }
+            }
+        }
+    }
 }

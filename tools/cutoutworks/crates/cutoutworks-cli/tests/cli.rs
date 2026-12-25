@@ -1,4 +1,4 @@
-//! The command line on drawn pictures with the real network (fetched pinned into the store's cache, once).
+//! The command line on drawn pictures with the real network (fetched and packed into the store's cache, once).
 use cutoutworks::{Format, Picture, Profile, Quality};
 use serde_json::Value;
 use std::fs;
@@ -82,7 +82,8 @@ fn every_format_and_the_mask() {
     ] {
         let to = dir.join(file);
         let report = cut_to(&photo, &to, args);
-        assert_eq!(report["device"]["kind"], "cpu", "{report}");
+        let ran = report["device"]["kind"].as_str();
+        assert!(matches!(ran, Some("cpu" | "gpu")), "{report}");
         assert_eq!(
             (&report["width"], &report["height"]),
             (&640.into(), &400.into())
@@ -139,7 +140,7 @@ fn refuses_with_a_reason_and_writes_nothing() {
     let out = dir.join("never.png");
     let to = ["--out", out.to_str().unwrap()];
     let with = |args: &[&str]| refusal(&photo, &[&to[..], args].concat());
-    assert!(with(&["--device", "gpu"]).contains("no GPU path"));
+    assert!(with(&["--device", "tpu"]).contains("invalid value"));
     assert!(with(&["--format", "jpeg"]).contains("can't be transparent"));
     assert!(with(&["--quality", "50"]).contains("takes no quality"));
     assert!(with(&["--format", "webp", "--quality", "0"]).contains("between 1 and 100"));

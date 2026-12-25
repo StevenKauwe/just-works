@@ -37,6 +37,12 @@ export function ball(width, height) {
   });
 }
 
+/** How much of a pixel the ball is: 0, 1 or, on its edge, between. */
+export function inBall(width, height, x, y) {
+  const radius = Math.min(width, height) * 0.3;
+  return Math.min(Math.max(radius - Math.hypot(x - width * 0.42, y - height * 0.45) + 0.5, 0), 1);
+}
+
 /** The pixels of a grey 8-bit PNG. */
 export function grey(file) {
   const bytes = Buffer.from(file);
