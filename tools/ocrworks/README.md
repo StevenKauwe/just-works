@@ -119,6 +119,9 @@ Node):
 | 3000 × 4000 page, 1,535 words | 1.3 s | 15.4 s | 4.3 s | 2.5 s | 2.2 s |
 | 1800 × 2400 photo | 0.3 s | 3.6 s | 1.0 s | 0.6 s | 0.6 s |
 
+Memory grows with the lines recognised at once, so a page with more text than about 500 words goes to the networks in
+parts. A 1,500-word page peaks near 1 GB natively.
+
 In Chrome 159 the 472-word page takes 1.5 s on 12 threads. The WebAssembly builds find the same lines and boxes as the
 native one (`scripts/test-wasm.mjs`, `scripts/test-threads.mjs`).
 

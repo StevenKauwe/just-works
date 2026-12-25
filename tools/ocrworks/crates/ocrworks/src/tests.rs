@@ -173,3 +173,14 @@ fn the_gpu_is_refused_with_the_reason() {
     assert!(device(Choice::Gpu).unwrap_err().contains("no GPU path"));
     assert!(matches!(device(Choice::Auto), Ok(Ran::Cpu { .. })));
 }
+
+#[test]
+fn lines_go_to_recognition_in_bounded_runs() {
+    assert_eq!(drawn_width(500.0, 40.0), 800);
+    assert_eq!(drawn_width(501.0, 40.0), 850);
+    assert_eq!(drawn_width(9000.0, 10.0), 2400);
+    assert_eq!(runs([]), []);
+    // Every line, in order, and a run takes another while it stays within the bound.
+    let half = WIDTH_AT_ONCE / 2;
+    assert_eq!(runs([half, half, 50, half, half]), [0..2, 2..4, 4..5]);
+}
