@@ -1,13 +1,20 @@
-//! On drawn pictures, whose true mask and colours are known, with the real network (fetched pinned into the store's
-//! cache, once). Bars are measured values with room to spare; each test prints what it measured.
+//! On drawn pictures, whose true mask and colours are known, with the real network (which `cutoutworks weights` puts in
+//! the store's cache). Bars are measured values with room to spare; each test prints what it measured.
 use super::*;
+use pollster::block_on;
 use std::sync::LazyLock;
 
-static ENGINE: LazyLock<Engine> = LazyLock::new(|| Engine::new(weights()).unwrap());
+static ENGINE: LazyLock<Engine> =
+    LazyLock::new(|| block_on(Engine::load(weights(), Choice::Cpu)).unwrap());
 
 fn weights() -> Vec<u8> {
-    let path = jw_store::fetch_pinned(WEIGHTS.url, WEIGHTS.bytes, WEIGHTS.sha256).unwrap();
-    std::fs::read(path).unwrap()
+    let path = jw_store::Store::open().cache_path(WEIGHTS.sha256);
+    let missing = |e| panic!("{e}: run `just cutoutworks cli weights` once first");
+    std::fs::read(path).unwrap_or_else(missing)
+}
+
+fn cut(photo: &Picture, background: Option<[u8; 3]>) -> Result<Cutout, Error> {
+    block_on(ENGINE.cut(photo, background))
 }
 
 fn picture(width: usize, height: usize, pixels: Vec<u8>) -> Picture {
@@ -60,22 +67,23 @@ fn off(mask: &[u8], truth: &[f32]) -> f32 {
     sum / truth.len() as f32
 }
 
-/// The network with its deformable convolutions computed here, against every step as the file has it.
+/// The GPU keeps what it multiplies in 16-bit floats where the CPU rounds it to 7 bits: the masks are not the same, but
+/// they are the same cutout.
 #[test]
-fn deformable_convolutions_match_the_file() {
-    let (photo, _) = ball(640, 480, PLAIN);
-    let input = normalised(&photo.pixels, 640, 480);
-    let share = |v: f32| 1. / (1. + (-v).exp());
-    let whole = ENGINE.0.run_whole(input.clone());
-    let ours = ENGINE.0.run(input).unwrap();
-    assert_eq!(ours.len(), SIDE * SIDE);
-    let worst = whole
-        .iter()
-        .zip(&ours)
-        .map(|(a, b)| (share(*a) - share(*b)).abs())
-        .fold(0., f32::max);
-    println!("the mask differs by at most {worst}");
-    assert!(worst < 0.005, "{worst}");
+fn the_gpu_agrees() {
+    let engine = match block_on(Engine::load(weights(), Choice::Gpu)) {
+        Ok(engine) => engine,
+        Err(why) => return eprintln!("skipped: {why}"),
+    };
+    let (photo, truth) = ball(900, 600, PLAIN);
+    let gpu = block_on(engine.cut(&photo, None)).unwrap();
+    assert!(matches!(engine.ran(), Ran::Gpu { .. }));
+    let cpu = cut(&photo, None).unwrap();
+    let wide: Vec<f32> = cpu.mask.iter().map(|&m| f32::from(m) / 255.).collect();
+    let (apart, wrong) = (off(&gpu.mask, &wide), off(&gpu.mask, &truth));
+    println!("{}: {apart} from the CPU's mask, {wrong} from the true one", engine.ran());
+    assert!(apart < 0.002, "{apart}");
+    assert!(wrong < 0.004, "{wrong}");
 }
 
 #[test]
@@ -87,7 +95,7 @@ fn cuts_a_ball_out() {
         ("tiny", 48, 40, PLAIN),
     ] {
         let (photo, truth) = ball(w, h, wall);
-        let cutout = ENGINE.cut(&photo, None).unwrap();
+        let cutout = cut(&photo, None).unwrap();
         let wrong = off(&cutout.mask, &truth);
         let share = truth.iter().sum::<f32>() / truth.len() as f32;
         println!("{name}: mask off by {wrong}, coverage {}", cutout.coverage);
@@ -114,8 +122,8 @@ fn puts_it_on_a_colour() {
     let (mut photo, _) = ball(600, 400, PLAIN);
     photo.icc = Some(vec![1, 2, 3]);
     photo.profile = Profile::Kept;
-    let on_nothing = ENGINE.cut(&photo, None).unwrap();
-    let on_green = ENGINE.cut(&photo, Some([0, 200, 80])).unwrap();
+    let on_nothing = cut(&photo, None).unwrap();
+    let on_green = cut(&photo, Some([0, 200, 80])).unwrap();
     assert_eq!(on_green.mask, on_nothing.mask);
     assert_eq!(on_green.picture.icc, photo.icc);
     assert_eq!(on_green.picture.profile, Profile::Kept);
@@ -151,7 +159,7 @@ fn keeps_what_was_transparent() {
             a => [r, g, b, a],
         })
         .collect();
-    let cutout = ENGINE.cut(&picture(600, 400, pixels), None).unwrap();
+    let cutout = cut(&picture(600, 400, pixels), None).unwrap();
     let truth: Vec<f32> = truth
         .iter()
         .enumerate()
@@ -165,7 +173,7 @@ fn keeps_what_was_transparent() {
         assert!(p[3] > 0 || *p == [0; 4]);
     }
     let nothing = picture(300, 200, vec![0; 300 * 200 * 4]);
-    assert!(matches!(ENGINE.cut(&nothing, None), Err(Error::NoSubject)));
+    assert!(matches!(cut(&nothing, None), Err(Error::NoSubject)));
 }
 
 #[test]
@@ -185,7 +193,7 @@ fn says_when_there_is_no_subject() {
             (0..count).flat_map(|i| [(i / 640 / 2) as u8; 3]).collect(),
         ),
     ] {
-        let result = ENGINE.cut(&picture(640, 480, pixels), None);
+        let result = cut(&picture(640, 480, pixels), None);
         let found = result.as_ref().map(|c| c.coverage).ok();
         assert!(matches!(result, Err(Error::NoSubject)), "{name}: {found:?}");
     }
@@ -197,7 +205,7 @@ fn extreme_shapes() {
     for (w, h) in [(1, 1), (2, 1), (1, 4000), (4000, 1), (16_384, 3), (5, 9000)] {
         for channels in [3, 4] {
             let pixels = (0..w * h * channels).map(|i| (i * 37 % 251) as u8);
-            match ENGINE.cut(&picture(w, h, pixels.collect()), None) {
+            match cut(&picture(w, h, pixels.collect()), None) {
                 Ok(cutout) => {
                     assert_eq!(cutout.mask.len(), w * h);
                     assert_eq!(cutout.picture.pixels.len(), w * h * 4);
@@ -225,14 +233,14 @@ fn refuses_pixels_that_do_not_fit() {
             height: h,
             ..picture(0, 0, vec![0; len])
         };
-        let result = ENGINE.cut(&photo, None);
+        let result = cut(&photo, None);
         assert!(matches!(result, Err(Error::Pixels { .. })), "{w}×{h} {len}");
     }
 }
 
 #[test]
 fn refuses_other_weights() {
-    let refused = |data| match Engine::new(data) {
+    let refused = |data| match block_on(Engine::load(data, Choice::Cpu)) {
         Err(Error::Weights(why)) => why,
         Err(e) => panic!("{e}"),
         Ok(_) => panic!("loaded"),
