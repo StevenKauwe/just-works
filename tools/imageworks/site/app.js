@@ -20,10 +20,12 @@ const target = document.getElementById('target');
 const targetRow = document.getElementById('target-row');
 const fixedRow = document.getElementById('fixed-row');
 const status = document.getElementById('status');
+const progress = document.getElementById('progress');
 const results = document.getElementById('results');
 const clear = document.getElementById('clear');
 
-// One entry per chosen file: { file, row, url, saveAs, stale, failed }.
+// One entry per chosen file: { file, row, url, saveAs, stale, result }. `stale` means it still has to be sent to the
+// engine; `result` is 'waiting', 'ready', 'loose' (ready, but not as close to the original as asked) or 'failed'.
 let items = [];
 let running = false;
 let down = false;
@@ -39,10 +41,9 @@ function engineFailed(error) {
   answer?.({ error: DOWN });
   for (const item of items) {
     item.stale = false;
-    item.failed = true;
     show(item, { error: DOWN });
   }
-  status.textContent = DOWN;
+  report();
 }
 
 worker.addEventListener('message', ({ data }) => {
@@ -57,6 +58,38 @@ function prepare(buffer, { side: box, format, quality: q }) {
     sent += 1;
     worker.postMessage({ id: sent, bytes: buffer, maxWidth: box, maxHeight: box, format, quality: q }, [buffer]);
   });
+}
+
+// The status is the page's one live region, so a screen reader hears that preparing started and how it ended.
+// `doing`, the photo being prepared, is only shown: a long batch would otherwise be read out name by name.
+function say(message, { problem = false, doing = '' } = {}) {
+  if (status.textContent !== message) status.textContent = message;
+  status.classList.toggle('problem', problem);
+  progress.textContent = doing;
+}
+
+// Says how the photos on the page are doing, what went wrong first. Call it whenever the list changes.
+function report() {
+  clear.hidden = items.length === 0;
+  if (down) return say(DOWN, { problem: true });
+  if (items.length === 0) return say('');
+
+  const count = (result) => items.filter((item) => item.result === result).length;
+  const waiting = count('waiting');
+  if (waiting > 0) {
+    const at = items.length - waiting + 1;
+    const next = items.find((item) => item.result === 'waiting');
+    return say('Preparing…', { doing: `${items.length > 1 ? `${at} of ${items.length}: ` : ''}${next.file.name || 'photo'}` });
+  }
+
+  const [ready, loose, failed] = ['ready', 'loose', 'failed'].map(count);
+  const photos = (n, more = '') => `${n} ${more}${n === 1 ? 'photo' : 'photos'}`;
+  if (loose + failed === 0) return say(`Done: ${photos(ready)} ready.`);
+  const parts = [];
+  if (failed > 0) parts.push(`${failed} ${failed === 1 ? 'file was' : 'files were'} not prepared.`);
+  if (loose > 0) parts.push(`${photos(loose)} ${loose === 1 ? 'is' : 'are'} ready, but not as close to the original as you asked.`);
+  if (ready > 0) parts.push(`${photos(ready, loose > 0 ? 'more ' : '')} ready.`);
+  say(parts.join(' '), { problem: true });
 }
 
 function size(bytes) {
@@ -142,6 +175,10 @@ function show(item, outcome) {
   const info = el('div', 'info');
   info.append(el('p', 'name', name));
   release(item);
+  item.result = 'ready';
+  if (outcome.waiting) item.result = 'waiting';
+  else if (outcome.error) item.result = 'failed';
+  else if (outcome.targetMet === false) item.result = 'loose';
 
   if (outcome.waiting || outcome.error) {
     const blank = el('div', 'noimg');
@@ -165,8 +202,8 @@ function show(item, outcome) {
   const before = item.file.size;
   const after = outcome.bytes.byteLength;
   info.append(el('p', 'sizes', `${outcome.sourceWidth} × ${outcome.sourceHeight} → ${outcome.width} × ${outcome.height} pixels`));
-  const weight = el('p', 'sizes', `${size(before)} → ${size(after)}`);
-  weight.append(el('span', after < before ? 'saved' : '', after < before ? change(before, after) : ` (${change(before, after)})`));
+  const weight = el('p', 'sizes', `${size(before)} → ${size(after)} `);
+  weight.append(el('span', after < before ? 'saved' : '', after < before ? change(before, after) : `(${change(before, after)})`));
   info.append(weight);
   const how = chosen(outcome);
   if (how) info.append(el('p', outcome.targetMet === false ? 'problem' : 'note', how));
@@ -183,14 +220,6 @@ function show(item, outcome) {
   item.row.replaceChildren(preview, info, actions);
 }
 
-function summary() {
-  const failed = items.filter((item) => item.failed).length;
-  const ready = items.length - failed;
-  if (items.length === 0) return '';
-  const photos = (count) => `${count} ${count === 1 ? 'photo' : 'photos'}`;
-  return failed === 0 ? `${photos(ready)} ready.` : `${photos(ready)} ready, ${failed} not prepared.`;
-}
-
 // Works through every file that is new or whose settings changed, one at a time.
 async function run() {
   if (running || down) return;
@@ -200,7 +229,6 @@ async function run() {
     while (!down && (item = items.find((entry) => entry.stale))) {
       item.stale = false;
       const now = settings();
-      status.textContent = `Preparing ${item.file.name || 'photo'}…`;
       let outcome;
       try {
         outcome = await prepare(await item.file.arrayBuffer(), now);
@@ -209,10 +237,9 @@ async function run() {
       }
       // Skip the answer if the engine failed, the file was cleared or the settings changed meanwhile.
       if (down || !items.includes(item) || item.stale) continue;
-      item.failed = Boolean(outcome.error);
       show(item, outcome);
+      report();
     }
-    if (!down) status.textContent = summary();
   } finally {
     running = false;
   }
@@ -222,12 +249,12 @@ function add(files) {
   const list = Array.from(files ?? []);
   if (list.length === 0) return;
   for (const file of list) {
-    const item = { file, row: el('li', 'row'), url: null, saveAs: null, stale: !down, failed: down };
+    const item = { file, row: el('li', 'row'), url: null, saveAs: null, stale: !down };
     show(item, down ? { error: DOWN } : { waiting: true });
     items.push(item);
     results.prepend(item.row);
   }
-  clear.hidden = false;
+  report();
   run();
 }
 
@@ -239,6 +266,7 @@ function rerun() {
     item.stale = true;
     show(item, { waiting: true });
   }
+  report();
   run();
 }
 
@@ -300,8 +328,7 @@ clear.addEventListener('click', () => {
   items.forEach(release);
   items = [];
   results.replaceChildren();
-  clear.hidden = true;
-  status.textContent = down ? DOWN : '';
+  report();
   picker.focus();
 });
 

@@ -34,6 +34,10 @@ wasm:
 threads:
     ../../scripts/wasm-threaded.sh imageworks-wasm wasm-threads plain pkg-threaded imageworks_wasm
 
+# The page in Chromium: what it says while photos are prepared and how it went. Needs Playwright (see the script).
+browser: web
+    node scripts/test-browser.mjs
+
 # The page in dist/: site/ with the engine beside it. Serve dist/ from any static host.
 web: wasm
     rm -rf dist
