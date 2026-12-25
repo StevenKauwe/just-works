@@ -11,9 +11,9 @@ browser studio (see the [roadmap](#roadmap)).
 ## Try it
 
 ```sh
-just cueworks cueworks render pulse --frames 0..48 --size 480x270 --out /tmp/pulse   # the built-in example: 2 s
-just cueworks cueworks synth /tmp/pulse/song.wav                                    # its song
-just cueworks cueworks encode /tmp/pulse --audio /tmp/pulse/song.wav --out /tmp/pulse.mp4
+just cueworks cli render pulse --frames 0..48 --size 480x270 --out /tmp/pulse   # the built-in example: 2 s
+just cueworks cli synth /tmp/pulse/song.wav                                        # its song
+just cueworks cli encode /tmp/pulse --audio /tmp/pulse/song.wav --out /tmp/pulse.mp4
 ```
 
 `pulse` is the starter film (four shapes in a ring, swelling and turning on the beat, a colour for each section)
@@ -22,7 +22,7 @@ on a synthetic song: clicks at 120 bpm in three parts, A B A. At 1920x1080 a fra
 
 ## Commands
 
-`just cueworks cueworks <command>` runs `cueworks` from where you are (paths are yours); `cargo run --release -p
+`just cueworks cli <command>` runs `cueworks` from where you are (paths are yours); `cargo run --release -p
 cueworks-cli -- <command>` is the same.
 
 | command | what it does |

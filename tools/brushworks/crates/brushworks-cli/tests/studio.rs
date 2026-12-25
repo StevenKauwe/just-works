@@ -1,6 +1,5 @@
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     sync::atomic::{AtomicU64, Ordering},
@@ -39,23 +38,17 @@ impl Test {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_brushworks"));
         cmd.args(args)
             .current_dir(&self.root)
-            .env("JUST_WORKS_HOME", self.root.join("store"))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        cmd.stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        });
-        let mut run = cmd.spawn().unwrap();
+            .env("JUST_WORKS_HOME", self.root.join("store"));
+        // A file, not a pipe: a command that refuses its other arguments ends without reading, which would break the pipe
+        // while the test still writes to it.
         if let Some(input) = input {
-            run.stdin
-                .take()
-                .unwrap()
-                .write_all(&serde_json::to_vec(input).unwrap())
-                .unwrap();
+            let typed = self.root.join("stdin.json");
+            fs::write(&typed, serde_json::to_vec(input).unwrap()).unwrap();
+            cmd.stdin(fs::File::open(typed).unwrap());
+        } else {
+            cmd.stdin(Stdio::null());
         }
-        run.wait_with_output().unwrap()
+        cmd.output().unwrap()
     }
 
     fn result(&self, args: &[&str], input: Option<&Value>) -> Value {

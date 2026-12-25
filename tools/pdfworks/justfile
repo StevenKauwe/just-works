@@ -20,13 +20,17 @@ check: web threads
     node scripts/test-wasm.mjs
     node scripts/test-threads.mjs
 
-# The command line, e.g. `just pdfworks cli text leaflet.pdf`.
+# The command line, run where you are: `just pdfworks cli text leaflet.pdf`.
+[no-cd]
+[positional-arguments]
 cli *args:
-    cargo run -q --release --locked -p pdfworks-cli -- {{args}}
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/pdfworks-cli/Cargo.toml" -- "$@"
 
-# Timings of opening, text, thumbnails and redaction for the PDFs given.
+# Timings of opening, text, thumbnails and redaction for the PDFs given, run where you are.
+[no-cd]
+[positional-arguments]
 bench *pdfs:
-    cargo run -q --release --locked -p pdfworks --example bench -- {{pdfs}}
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/pdfworks/Cargo.toml" --example bench -- "$@"
 
 # The engine for the browser (pkg/web) and for Node (pkg/node): one build, no threads, no SIMD needed.
 wasm:

@@ -19,9 +19,11 @@ check:
     just threads
     node scripts/threaded.mjs
 
+# The command line, run where you are: `just latticeworks cli solve model.json`.
 [no-cd]
+[positional-arguments]
 cli *args:
-    cargo run --release --locked --quiet -p latticeworks-cli -- {{args}}
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/latticeworks-cli/Cargo.toml" -- "$@"
 
 wasm:
     cargo build --locked --release -p latticeworks-wasm --target wasm32-unknown-unknown
@@ -32,10 +34,11 @@ native:
     cargo build --release --locked -p latticeworks --example backend --example walking
 
 # Portable replay, with optional --exact /path/to/checker for a second audit.
+[positional-arguments]
 parity *args: native wasm
     node scripts/wasm.mjs
     node scripts/worker.mjs
-    python3 -B scripts/parity.py --wasm {{args}}
+    python3 -B scripts/parity.py --wasm "$@"
     python3 -B scripts/joint.py
 
 threads:

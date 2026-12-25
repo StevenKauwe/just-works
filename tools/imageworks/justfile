@@ -18,9 +18,11 @@ check: web
     cargo build -p imageworks-cli --release --locked
     node scripts/test-wasm.mjs
 
-# The command line, e.g. `just imageworks cli fit photo.jpg --json`.
+# The command line, run where you are: `just imageworks cli fit photo.jpg --json`.
+[no-cd]
+[positional-arguments]
 cli *args:
-    cargo run -q --release --locked -p imageworks-cli -- {{args}}
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/imageworks-cli/Cargo.toml" -- "$@"
 
 # The engine for the browser (pkg/web) and for Node (pkg/node): one build with SIMD.
 wasm:

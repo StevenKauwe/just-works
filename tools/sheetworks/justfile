@@ -15,9 +15,11 @@ check:
     RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
     just example
 
+# The command line, run where you are: `just sheetworks cli check events.plugin.json`.
 [no-cd]
+[positional-arguments]
 cli *args:
-    cargo run --release --locked --quiet -p sheetworks-cli -- {{args}}
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/sheetworks-cli/Cargo.toml" -- "$@"
 
 wasm:
     cargo build --locked --release -p sheetworks-wasm --target wasm32-unknown-unknown
