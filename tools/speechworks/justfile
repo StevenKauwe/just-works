@@ -16,9 +16,11 @@ check:
     npm ci --no-audit --no-fund
     node --test tests/*.test.mjs
 
-# The command line, e.g. `just speechworks cli models install` or `just speechworks cli transcribe talk.wav --json`.
+# The command line, run where you are: `just speechworks cli models install` or `just speechworks cli transcribe talk.wav --json`.
+[no-cd]
+[positional-arguments]
 cli *args:
-    cargo run -q --release --locked -p speechworks-cli -- {{args}}
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/speechworks-cli/Cargo.toml" -- "$@"
 
 # Every model in models.lock.json is downloaded into the just-works store once and checked by size and SHA-256.
 # The playground in dist/: demo/, the serial WASM runtime, the pinned models and the public-domain JFK sample.
@@ -43,9 +45,11 @@ test-kernels:
     node tests/wasm-kernels.mjs --browser
     node tests/wasm-kernels.mjs --relaxed --browser
 
-# Verified models, audio and reference transcripts in DIR (an absolute path) for the ignored streaming tests (docs/moonshine-streaming.md).
+# Verified models, audio and reference transcripts in DIR for the ignored streaming tests (docs/moonshine-streaming.md).
+[no-cd]
+[positional-arguments]
 fixtures dir:
-    node scripts/prepare-streaming-fixtures.mjs {{dir}}
+    node "{{source_directory()}}/scripts/prepare-streaming-fixtures.mjs" "$1"
 
 # The threaded package for cross-origin-isolated pages (CI's threads job).
 threads:

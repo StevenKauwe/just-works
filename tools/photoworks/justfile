@@ -18,9 +18,11 @@ check: web
     cargo build -p photoworks-cli --release --locked
     node scripts/test-wasm.mjs
 
-# The command line, e.g. `just photoworks cli scrub photo.jpg --json`.
+# The command line, run where you are: `just photoworks cli scrub photo.jpg --json`.
+[no-cd]
+[positional-arguments]
 cli *args:
-    cargo run -q --release --locked -p photoworks-cli -- {{args}}
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/photoworks-cli/Cargo.toml" -- "$@"
 
 # The engine for the browser (pkg/web) and for Node (pkg/node): one build, no threads, no SIMD needed.
 wasm:

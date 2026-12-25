@@ -18,9 +18,11 @@ check: wasm
     cargo build -p searchworks-cli --release --locked
     node scripts/test-wasm.mjs
 
-# The command line, e.g. `just searchworks cli build pages.json --out search.idx`.
+# The command line, run where you are: `just searchworks cli build pages.json --out search.idx`.
+[no-cd]
+[positional-arguments]
 cli *args:
-    cargo run -q --release --locked -p searchworks-cli -- {{args}}
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/searchworks-cli/Cargo.toml" -- "$@"
 
 # The engine for the browser (pkg/web) and for Node (pkg/node): one build, no threads, no SIMD needed.
 wasm:

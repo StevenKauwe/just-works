@@ -38,12 +38,15 @@ may have up to 5,000 records and 64 columns.
 
 ## The command line
 
+From the root of this repository:
+
 ```sh
-just inversedesignworks cli plan examples/campaigns.csv > my-plan.json     # every column as an input, with its ranges
-# edit my-plan.json: roles, goals, collections, tournament (examples/plan.json is a finished one)
-just inversedesignworks cli sample examples/campaigns.csv --plan examples/plan.json --count 20 --seed 3
-just inversedesignworks cli run examples/campaigns.csv --plan examples/plan.json \
-    --regressor ../priorworks/models/regressor-v2-half.json --name campaigns --out result
+examples=tools/inversedesignworks/examples
+just inversedesignworks cli plan $examples/campaigns.csv > /tmp/my-plan.json     # every column as an input, with its ranges
+# edit my-plan.json: roles, goals, collections, tournament (the examples' plan.json is a finished one)
+just inversedesignworks cli sample $examples/campaigns.csv --plan $examples/plan.json --count 20 --seed 3
+just inversedesignworks cli run $examples/campaigns.csv --plan $examples/plan.json \
+    --regressor tools/priorworks/models/regressor-v2-half.json --name campaigns --out /tmp/campaigns
 ```
 
 Or build it once (`cargo build --release -p inversedesignworks-cli`) and call `target/release/inversedesignworks`. Every command

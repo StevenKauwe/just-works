@@ -22,9 +22,11 @@ check: web
     {{fast}} cargo build -p priorworks-cli --release --locked
     node scripts/test-site.mjs
 
-# The command line, e.g. `just priorworks cli predict @model new.csv --json`.
+# The command line, run where you are: `just priorworks cli predict @model new.csv --json`.
+[no-cd]
+[positional-arguments]
 cli *args:
-    {{fast}} cargo run -q --release --locked -p priorworks-cli -- {{args}}
+    {{fast}} cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/priorworks-cli/Cargo.toml" -- "$@"
 
 # The engine for the browser (pkg/web-*) and for Node (pkg/node-*), three builds of the same code, because a
 # browser refuses a whole engine file if it holds one instruction it does not know (site/worker.js asks which

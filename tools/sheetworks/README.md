@@ -49,11 +49,14 @@ Parsers and formatters come in pairs: `text`, `integer`, `number`, `bool`, `days
 
 ## On the command line
 
+From the root of this repository:
+
 ```sh
-just sheetworks cli check examples/events.plugin.json
-just sheetworks cli run --plugin examples/events.plugin.json --cells examples/events.cells.json --json
-just sheetworks cli overlay --plugin examples/events.plugin.json --cells examples/events.cells.json
-just sheetworks cli plan --plugin examples/events.plugin.json --cells examples/events.cells.json --updates updates.json
+examples=tools/sheetworks/examples
+just sheetworks cli check $examples/events.plugin.json
+just sheetworks cli run --plugin $examples/events.plugin.json --cells $examples/events.cells.json --json
+just sheetworks cli overlay --plugin $examples/events.plugin.json --cells $examples/events.cells.json
+just sheetworks cli plan --plugin $examples/events.plugin.json --cells $examples/events.cells.json --updates updates.json
 ```
 
 `run` saves the extract in the just-works store as `sheetworks.extract`, and `plan` and `overlay` save the writes as

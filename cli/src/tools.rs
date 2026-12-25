@@ -182,6 +182,8 @@ pub fn affected(
         } else if let Some((tool, _)) = path.strip_prefix("tools/").and_then(|p| p.split_once('/'))
         {
             hit.insert(tool.to_owned());
+            // cli/tests/recipes.rs checks the recipe every tool's justfile shares.
+            core |= path.ends_with("/justfile");
         } else if path == "Cargo.lock" {
             // Read package by package: `lock_changed`.
         } else if path == "deny.toml" {
@@ -364,7 +366,11 @@ checksum = "aa"
 
     #[test]
     fn a_tool_file_outside_its_crates_checks_that_tool_and_what_needs_it() {
-        assert_eq!(check(&["tools/b/justfile"], &[]), (false, vec!["b".into()]));
+        assert_eq!(check(&["tools/b/justfile"], &[]), (true, vec!["b".into()]));
+        assert_eq!(
+            check(&["tools/b/tool.toml"], &[]),
+            (false, vec!["b".into()])
+        );
         assert_eq!(
             check(&["tools/a/web/index.html"], &[]),
             (false, vec!["a".into(), "d".into()])

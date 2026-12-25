@@ -16,10 +16,11 @@ check: wasm
     cargo test {{crates}} --locked --release
     node --test tests/wasm.test.mjs
 
-# The cueworks command line, run where you are: `just cueworks cueworks analyze song.m4a --out timing.json`.
+# The command line, run where you are: `just cueworks cli analyze song.m4a --out timing.json`.
 [no-cd]
-cueworks *args:
-    cargo run --release --locked -q -p cueworks-cli -- {{args}}
+[positional-arguments]
+cli *args:
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/cueworks-cli/Cargo.toml" -- "$@"
 
 # The browser build into pkg/: cueworks_wasm.js (an ES module: `await init()`, then `analyze`, `align_lyrics`,
 # `render_frame`) and its engine, plain 128-bit SIMD, which every current browser runs (never relaxed SIMD: Safari
