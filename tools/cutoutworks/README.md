@@ -122,8 +122,9 @@ area either covers, 1 being the same mask:
 
 There is no true mask for these photos. The full network is the measure, so the first two rows say what 4 bits and the
 smaller picture cost, not how good it is. The worst photo is a cactus close up and half out of focus, where the full
-network itself is unsure; the next worst is 0.959. The first row was measured on the CPU. That the small network is
-worse shows in the photos: it finds nothing of the subject in three of the 20 (a parked bicycle, a chain-link fence, a
+network itself is unsure; the next worst is 0.959. The first row was measured on the CPU;
+the GPU's masks overlap the CPU's by 0.995 on average and 0.976 at worst. That the small network is worse shows in the
+photos: it finds nothing of the subject in three of the 20 (a parked bicycle, a chain-link fence, a
 row of palm trees), all of which the full one cuts out. By its authors' figures for DIS5K's validation set, the full
 network scores 0.932 and the small one 0.907 (maximum F-measure).
 
