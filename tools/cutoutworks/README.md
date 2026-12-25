@@ -79,9 +79,10 @@ std::fs::write("cutout.png", cutout.picture.encode(Format::Png, Quality::Fixed(9
 
 ## What it does
 
-1. Refuse a picture over 50 megapixels or damaged, decode it and turn it upright by its EXIF orientation, with
-   [ImageWorks](../imageworks). An RGB colour profile is kept in the result (a WebP or PNG in Display P3 stays in
-   Display P3). A profile that isn't RGB is dropped, and `profile` in the result says so.
+1. Refuse a picture over 50 megapixels or one that can't be read, decode it and turn it upright by its EXIF
+   orientation, with [ImageWorks](../imageworks). A JPEG that was cut short is not refused: like a browser, it is read
+   as far as it goes, and the missing part is blank. An RGB colour profile is kept in the result (a WebP or PNG in
+   Display P3 stays in Display P3). A profile that isn't RGB is dropped, and `profile` in the result says so.
 2. Ask the network, which sees the photo squeezed to 512 × 512, how much of each pixel is subject. If less than one
    part in 2,000 is, stop: "no clear subject found".
 3. Near the mask's edges, look at the full-size photo again. Where the subject's and the background's colours near by
