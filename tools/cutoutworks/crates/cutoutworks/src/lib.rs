@@ -1,22 +1,27 @@
 //! cutoutworks: the subject of a photo cut out of its background, natively and in WebAssembly.
 //!
-//! A neural network, [BiRefNet_lite](https://github.com/ZhengPeng7/BiRefNet) (MIT), says where the subject is; its
-//! mask is then sharpened against the photo's own pixels and the old background's colour is taken out of the edges.
-//! The network's weights are not part of the crate: fetch them pinned by URL, size and SHA-256 ([`WEIGHTS`]) and hand
-//! their bytes to [`Engine::new`], which checks them against the pin.
+//! A neural network, [BiRefNet-V2](https://github.com/ZhengPeng7/BiRefNet-V2) (MIT and the DINOv3 License), says where
+//! the subject is, on an engine of its own ([`birefnet`]): on the GPU, or on every core. Its mask is then sharpened
+//! against the photo's own pixels and the old background's colour is taken out of the edges.
+//!
+//! The network's weights are not part of the crate. Fetch its authors' file, pinned by URL, size and SHA-256
+//! ([`ORIGINAL`]), and [`pack`] it once into 4 bits a weight; the result ([`WEIGHTS`]) goes to [`Engine::load`], which
+//! checks it against its own pin.
 //!
 //! ```no_run
-//! use cutoutworks::{Engine, Format, Picture, Quality};
+//! # async fn cut() -> Result<(), Box<dyn std::error::Error>> {
+//! use cutoutworks::{Choice, Engine, Format, Picture, Quality};
 //!
-//! let engine = Engine::new(std::fs::read("birefnet-lite-512.onnx")?)?;
+//! let packed = cutoutworks::pack(&std::fs::read("model.safetensors")?)?;
+//! let engine = Engine::load(packed, Choice::Auto).await?;
 //! let photo = Picture::decode(&std::fs::read("photo.jpg")?)?;
-//! let cutout = engine.cut(&photo, None)?;
+//! let cutout = engine.cut(&photo, None).await?;
 //! std::fs::write("cutout.png", cutout.picture.encode(Format::Png, Quality::Fixed(80))?)?;
 //! std::fs::write("mask.png", cutout.mask_png()?)?;
-//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! # Ok(())
+//! # }
 //! ```
 
-mod network;
 mod refine;
 #[cfg(test)]
 mod tests;
@@ -24,51 +29,45 @@ mod tests;
 use fast_image_resize::images::{Image, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
 pub use imageworks::{Format, Picture, Profile, Quality};
+use jw_device::Pick;
 pub use jw_device::{Choice, Ran};
-use network::{Network, SIDE};
 use rayon::prelude::*;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::fmt;
+use std::sync::{Arc, Mutex, PoisonError};
 
-/// The network's weights, pinned: where to fetch them, their size in bytes and their SHA-256.
+/// A pinned file: its name, its size in bytes and its SHA-256.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct Weights {
-    /// The file name to keep them under.
+pub struct Pin {
     pub file: &'static str,
-    /// A fixed revision: the file there never changes.
-    pub url: &'static str,
     pub bytes: u64,
     pub sha256: &'static str,
 }
 
-/// BiRefNet_lite (MIT) as ONNX, for 512 × 512 pixels, its numbers halved to 16 bits. The export is a third party's:
-/// each of its weights was compared with the author's own file (see the README).
-pub const WEIGHTS: Weights = Weights {
-    file: "birefnet-lite-512.onnx",
-    url: "https://huggingface.co/studioludens/birefnet-lite-512/resolve/962e67969ec6acec9c19fab76acee4f5e22e990c/onnx/model_fp16.onnx",
-    bytes: 98_484_532,
-    sha256: "eff9216bb2f9d3f023d9c2b7196845a7485739ab1f231593633e4d2344ffc516",
+/// BiRefNet-V2 as its authors publish it: all 312 million weights, at 16 bits.
+pub const ORIGINAL: Pin = Pin {
+    file: "model.safetensors",
+    bytes: 624_812_566,
+    sha256: "abf71017d322046558ef1422880b6da4044a6f9d7cda4a623cd678df312e2c51",
 };
+
+/// Where to fetch [`ORIGINAL`]: a fixed revision, so the file there never changes.
+pub const URL: &str = "https://huggingface.co/ZhengPeng7/BiRefNet-V2-DIS5K/resolve/aac41a2f9b42a1a43b6b386f938c8dfbad41e91f/model.safetensors";
+
+/// What [`pack`] makes of [`ORIGINAL`], the same bytes on every machine.
+pub const WEIGHTS: Pin = Pin {
+    file: "birefnet-v2-fp4.safetensors",
+    bytes: 0,
+    sha256: "",
+};
+
+/// Side of the square picture the network sees.
+const SIDE: usize = 1024;
 
 /// The least of a picture that must be subject, by the network's mask: one part in 2,000. With less there is none.
 const LEAST: f64 = 1. / 2000.;
-
-/// Why the network runs on the CPU (see [`device`]).
-pub const CPU_WHY: &str = "rten, the network runtime, runs on the CPU only (SIMD, and every full-speed core natively); it has no GPU backend";
-
-/// What runs the network for a [`Choice`]: the CPU, on rten's own thread pool natively (a thread for each physical
-/// core, only the performance cores on a Mac). WebAssembly runs on one thread, or, built with threads, on as many as
-/// its pool was started with. `gpu` is refused with the reason.
-pub fn device(choice: Choice) -> Result<Ran, String> {
-    let threads = rten::thread_pool().run(rayon::current_num_threads);
-    match choice {
-        Choice::Gpu => Err(format!("cutoutworks has no GPU path: {CPU_WHY}")),
-        Choice::Cpu => Ok(Ran::cpu(threads, "asked for")),
-        Choice::Auto => Ok(Ran::cpu(threads, CPU_WHY)),
-    }
-}
 
 /// Why a picture can't be cut out.
 #[derive(Debug)]
@@ -101,28 +100,37 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Check `data` against the pinned [`WEIGHTS`]: its size and SHA-256.
-pub fn check(data: &[u8]) -> Result<(), String> {
-    let Weights {
-        file,
-        bytes,
-        sha256,
-        ..
-    } = WEIGHTS;
-    if data.len() as u64 != bytes {
-        return Err(format!(
-            "{file} is {} bytes, not the pinned {bytes}",
-            data.len()
-        ));
+impl Pin {
+    /// Check `data` against this pin: its size and SHA-256.
+    fn check(&self, data: &[u8]) -> Result<(), String> {
+        let Pin {
+            file,
+            bytes,
+            sha256,
+        } = self;
+        if data.len() as u64 != *bytes {
+            return Err(format!(
+                "{file} is {} bytes, not the pinned {bytes}",
+                data.len()
+            ));
+        }
+        let sha: String = Sha256::digest(data)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        if sha != *sha256 {
+            return Err(format!("{file} has SHA-256 {sha}, not the pinned {sha256}"));
+        }
+        Ok(())
     }
-    let sha: String = Sha256::digest(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if sha != sha256 {
-        return Err(format!("{file} has SHA-256 {sha}, not the pinned {sha256}"));
-    }
-    Ok(())
+}
+
+/// Turn [`ORIGINAL`]'s bytes into [`WEIGHTS`]'s, checking both.
+pub fn pack(original: &[u8]) -> Result<Vec<u8>, Error> {
+    ORIGINAL.check(original).map_err(Error::Weights)?;
+    let packed = birefnet::pack(original).map_err(Error::Weights)?;
+    WEIGHTS.check(&packed).map_err(Error::Weights)?;
+    Ok(packed)
 }
 
 /// A background colour from six hexadecimal digits (`ffffff`, or `#ffffff`).
@@ -157,18 +165,67 @@ impl Cutout {
 }
 
 /// The network, loaded once; cut out as many pictures as you like with it.
-pub struct Engine(Network);
+pub struct Engine {
+    runs: Mutex<Runs>,
+    choice: Choice,
+}
+
+/// Where the network is.
+#[derive(Clone)]
+enum Runs {
+    /// With the weights' file, to go on on the CPU should the GPU fail.
+    Gpu(Arc<birefnet::gpu::Network>, Arc<Vec<u8>>, Ran),
+    Cpu(Arc<birefnet::Network>, Ran),
+}
+
+impl Runs {
+    fn cpu(weights: &[u8], why: String) -> Result<Runs, Error> {
+        let network = birefnet::Network::load(weights).map_err(Error::Network)?;
+        Ok(Runs::Cpu(
+            Arc::new(network),
+            Ran::cpu(rayon::current_num_threads(), why),
+        ))
+    }
+}
 
 impl Engine {
-    /// Load the network from its bytes, checked against [`WEIGHTS`].
-    pub fn new(weights: Vec<u8>) -> Result<Engine, Error> {
-        check(&weights).map_err(Error::Weights)?;
-        Network::load(weights).map(Engine).map_err(Error::Network)
+    /// Load the network from [`WEIGHTS`]'s bytes, checked against that pin, onto what `choice` says: under `auto` the
+    /// GPU if there is a real one, else every core.
+    pub async fn load(weights: Vec<u8>, choice: Choice) -> Result<Engine, Error> {
+        WEIGHTS.check(&weights).map_err(Error::Weights)?;
+        let runs = match choice.pick().await.map_err(Error::Network)? {
+            Pick::Cpu(why) => Runs::cpu(&weights, why)?,
+            Pick::Gpu(adapter) => {
+                let ran = Ran::gpu(&adapter.get_info());
+                match birefnet::gpu::Network::load(adapter, &weights).await {
+                    Ok(network) => Runs::Gpu(Arc::new(network), Arc::new(weights), ran),
+                    Err(e) => Runs::cpu(&weights, choice.fall_back(e).map_err(Error::Network)?)?,
+                }
+            }
+        };
+        Ok(Engine {
+            runs: Mutex::new(runs),
+            choice,
+        })
+    }
+
+    fn runs(&self) -> Runs {
+        self.runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// What the network runs on. Under `auto` a GPU that fails gives way to the CPU.
+    pub fn ran(&self) -> Ran {
+        match self.runs() {
+            Runs::Gpu(_, _, ran) | Runs::Cpu(_, ran) => ran,
+        }
     }
 
     /// Cut out the subject of `photo`, onto `background` (a colour in the photo's own profile) or onto nothing. What
     /// was already transparent stays so.
-    pub fn cut(&self, photo: &Picture, background: Option<[u8; 3]>) -> Result<Cutout, Error> {
+    pub async fn cut(&self, photo: &Picture, background: Option<[u8; 3]>) -> Result<Cutout, Error> {
         // In 64 bits: a made-up size must not wrap round to match in WebAssembly's 32.
         let count = u64::from(photo.width) * u64::from(photo.height);
         let bytes = photo.pixels.len() as u64;
@@ -199,7 +256,7 @@ impl Engine {
             Cow::Borrowed(&photo.pixels)
         };
 
-        let mask = self.mask(&rgb, width, height)?;
+        let mask = self.mask(&rgb, width, height).await?;
         let found = mask.iter().filter(|&&a| a > 0.5).count();
         if (found as f64) < LEAST * mask.len() as f64 {
             return Err(Error::NoSubject);
@@ -257,25 +314,39 @@ impl Engine {
     }
 
     /// The network's own mask, a square of [`SIDE`] over the whole picture, 0 to 1.
-    fn mask(&self, rgb: &[u8], width: usize, height: usize) -> Result<Vec<f32>, Error> {
-        let logits = self
-            .0
-            .run(normalised(rgb, width, height))
-            .map_err(Error::Network)?;
+    async fn mask(&self, rgb: &[u8], width: usize, height: usize) -> Result<Vec<f32>, Error> {
+        let picture = normalised(rgb, width, height);
+        let logits = match self.runs() {
+            Runs::Cpu(network, _) => network.run(picture, SIDE, SIDE),
+            Runs::Gpu(network, weights, _) => match network.run(&picture, SIDE, SIDE).await {
+                Ok(logits) => logits,
+                Err(e) => {
+                    let why = self.choice.fall_back(e).map_err(Error::Network)?;
+                    let cpu = Runs::cpu(&weights, why)?;
+                    let Runs::Cpu(network, _) = &cpu else {
+                        unreachable!("the CPU was asked for")
+                    };
+                    let logits = network.run(picture, SIDE, SIDE);
+                    *self.runs.lock().unwrap_or_else(PoisonError::into_inner) = cpu;
+                    logits
+                }
+            },
+        };
         Ok(logits.iter().map(|v| 1. / (1. + (-v).exp())).collect())
     }
 }
 
 /// The picture as the network was trained to see it: squeezed into a square, each colour around its average in
-/// ImageNet, colours one after another.
+/// ImageNet, a pixel's colours side by side.
 fn normalised(rgb: &[u8], width: usize, height: usize) -> Vec<f32> {
     let small = resize(rgb, (width, height), (SIDE, SIDE));
     let scale = [(0.485, 0.229), (0.456, 0.224), (0.406, 0.225)];
-    let plane = |(c, (mean, spread)): (usize, (f32, f32))| {
-        let values = small.iter().skip(c).step_by(3);
-        values.map(move |&v| (f32::from(v) / 255. - mean) / spread)
-    };
-    scale.into_iter().enumerate().flat_map(plane).collect()
+    let scale = scale.iter().cycle();
+    small
+        .iter()
+        .zip(scale)
+        .map(|(&v, (mean, spread))| (f32::from(v) / 255. - mean) / spread)
+        .collect()
 }
 
 /// RGB pixels from one size to another, averaging when they shrink.

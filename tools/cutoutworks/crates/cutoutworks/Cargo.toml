@@ -9,16 +9,16 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+birefnet = { path = "../birefnet" }
 imageworks = { path = "../../../imageworks/crates/imageworks" }
 jw-device = { path = "../../../../shared/jw-device" }
 fast_image_resize = { version = "6.2.0", default-features = false, features = ["std", "rayon"] }
 rayon = "1.12"
-rten = { version = "0.28.0", default-features = false, features = ["onnx_format"] }
-rten-tensor = "0.28.0"
 serde = { version = "1", features = ["derive"] }
 sha2 = { workspace = true }
 
 [dev-dependencies]
+pollster = "1"
 jw-store = { path = "../../../../shared/jw-store" }
 
 [lints]

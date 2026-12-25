@@ -19,6 +19,7 @@ clap = { version = "4", features = ["derive"] }
 jw-store = { path = "../../../../shared/jw-store" }
 jw-device = { path = "../../../../shared/jw-device", features = ["cli"] }
 cutoutworks = { path = "../cutoutworks" }
+pollster = "1"
 serde_json = "1"
 
 [lints]

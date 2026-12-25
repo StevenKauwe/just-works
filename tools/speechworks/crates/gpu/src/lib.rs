@@ -38,7 +38,7 @@ pub trait Weight {
     fn to_f32(&self) -> Result<Vec<f32>>;
 }
 
-type Pipeline = wgpu::ComputePipeline;
+pub type Pipeline = wgpu::ComputePipeline;
 
 /// Bind groups cached per dispatch, each with the pipeline and buffers it was made for.
 pub type Groups = Vec<(Pipeline, Vec<Buffer>, BindGroup, Buffer, BindGroup)>;
@@ -505,6 +505,13 @@ impl Gpu {
             *halves = Some(self.buffer(len.div_ceil(2)));
         }
         halves.clone().unwrap()
+    }
+
+    /// A caller's own kernels for `Pass::run`: the `entries` of a WGSL module that binds its buffers in group 0 and
+    /// up to 8 words of parameters as the uniform buffer at group 1, binding 0.
+    pub fn kernels<const N: usize>(&self, source: &str, entries: [&str; N]) -> [Pipeline; N] {
+        let module = module(&self.device, source);
+        entries.map(|entry| pipeline(&self.device, &module, entry, &[]))
     }
 
     /// An uninitialized storage buffer of `len` f32s.
@@ -1159,8 +1166,9 @@ impl<'a> Pass<'a> {
         self.marked += 1;
     }
 
-    /// Dispatches `kernel` with `buffers` bound in order and `params` as immediates.
-    fn run(&mut self, kernel: &Pipeline, buffers: &[&Buffer], params: &[u32], size: [usize; 3]) {
+    /// Dispatches `kernel` with `buffers` bound in order and `params` as immediates: one of these kernels, or a
+    /// caller's own (`Gpu::kernels`).
+    pub fn run(&mut self, kernel: &Pipeline, buffers: &[&Buffer], params: &[u32], size: [usize; 3]) {
         let cached = |(k, b, _, _, _): &(Pipeline, Vec<Buffer>, BindGroup, Buffer, BindGroup)| {
             k == kernel && b.iter().eq(buffers.iter().copied())
         };

@@ -1,10 +1,11 @@
 //! cutoutworks on the command line: a photo's subject on a transparent or plain background, or its mask.
 use clap::{Parser, Subcommand};
-use cutoutworks::{Engine, Format, Picture, Quality, WEIGHTS};
+use cutoutworks::{Engine, Format, ORIGINAL, Picture, Quality, URL, WEIGHTS};
 use jw_store::cli::Save;
 use jw_store::{Spec, Store};
 use serde_json::json;
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 const TOOL: &str = "cutoutworks";
@@ -42,7 +43,7 @@ enum Command {
         #[command(flatten)]
         save: Save,
     },
-    /// Fetch the pinned network weights into the store's cache (once) and print where they are.
+    /// Fetch the network (625 MB, pinned), pack it into the store's cache (once) and print where it is.
     Weights,
     #[command(flatten)]
     Store(jw_store::cli::Verb),
@@ -55,8 +56,31 @@ fn main() {
     }
 }
 
-fn weights() -> Result<std::path::PathBuf, String> {
-    jw_store::fetch_pinned(WEIGHTS.url, WEIGHTS.bytes, WEIGHTS.sha256)
+/// Where the packed network is: made on the first call, from its authors' file, which is not kept.
+fn weights() -> Result<PathBuf, String> {
+    let store = Store::open();
+    let path = store.cache_path(WEIGHTS.sha256);
+    if fs::metadata(&path).is_ok_and(|m| m.len() == WEIGHTS.bytes) {
+        return Ok(path);
+    }
+    let failed = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+    let original = store.fetch_pinned(URL, ORIGINAL.bytes, ORIGINAL.sha256)?;
+    eprintln!("cutoutworks: packing the network to 4 bits a weight");
+    let packed = cutoutworks::pack(&fs::read(&original).map_err(|e| failed(&original, e))?)
+        .map_err(|e| e.to_string())?;
+    // Beside the original, then into its place as the store takes any pinned file.
+    let made = original.with_extension(format!("packed-{}", std::process::id()));
+    fs::write(&made, packed).map_err(|e| failed(&made, e))?;
+    let kept = store.fetch_pinned(
+        &format!("file://{}", made.display()),
+        WEIGHTS.bytes,
+        WEIGHTS.sha256,
+    );
+    for done in [made, original] {
+        // Another process may have been first.
+        let _ = fs::remove_file(done);
+    }
+    kept
 }
 
 fn run(cli: Cli) -> Result<(), String> {
@@ -84,7 +108,6 @@ fn run(cli: Cli) -> Result<(), String> {
                 );
             }
             let quality = quality.unwrap_or(90);
-            let ran = cutoutworks::device(cli.device.device)?;
             let (path, recorded) = Store::open().input(TOOL, "image", &input)?;
             let read =
                 |p: &std::path::Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
@@ -102,15 +125,20 @@ fn run(cli: Cli) -> Result<(), String> {
                 ("cutoutworks.cutout", file, params)
             };
             let mut report = json!({});
+            let mut ran = None;
             let saved = save.file(
                 Spec::new(kind, env!("CARGO_PKG_VERSION"), params).input(recorded),
                 &file,
                 |to| {
                     let photo = Picture::decode(&read(&path)?).map_err(|e| e.to_string())?;
+                    let weights = weights()?;
                     let started = Instant::now();
-                    let engine = Engine::new(read(&weights()?)?).map_err(|e| e.to_string())?;
+                    let network = read(&weights)?;
+                    let engine = Engine::load(network, cli.device.device);
+                    let engine = pollster::block_on(engine).map_err(|e| e.to_string())?;
                     let loaded = started.elapsed();
-                    let cutout = engine.cut(&photo, background).map_err(|e| e.to_string())?;
+                    let cutout = pollster::block_on(engine.cut(&photo, background));
+                    let cutout = cutout.map_err(|e| e.to_string())?;
                     let cut = started.elapsed() - loaded;
                     let bytes = if mask {
                         cutout.mask_png()
@@ -119,6 +147,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     }
                     .map_err(|e| e.to_string())?;
                     let ms = |d: std::time::Duration| (d.as_secs_f64() * 1e4).round() / 10.;
+                    ran = Some(engine.ran());
                     report = json!({
                         "mime": if mask { "image/png" } else { format.mime() },
                         "width": photo.width,
@@ -142,7 +171,9 @@ fn run(cli: Cli) -> Result<(), String> {
                     report["load_ms"],
                     report["cut_ms"]
                 );
-                eprintln!("device: {ran}");
+                if let Some(ran) = ran {
+                    eprintln!("device: {ran}");
+                }
             }
             saved.print(json, report);
             Ok(())

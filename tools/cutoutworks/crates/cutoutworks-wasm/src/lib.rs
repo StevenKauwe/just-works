@@ -1,4 +1,5 @@
-//! cutoutworks for JavaScript: `new Engine(weights)` with the network's bytes, then `cut(bytes)` for each photo.
+//! cutoutworks for JavaScript: `await Engine.load(weights)` with the network's bytes, then `await engine.cut(bytes)` for each
+//! photo.
 use cutoutworks::{Choice, Format, Picture, Quality, Ran};
 use serde::Serialize;
 use std::str::FromStr;
@@ -6,34 +7,36 @@ use wasm_bindgen::prelude::*;
 #[cfg(feature = "wasm-threads")]
 pub use wasm_bindgen_rayon::init_thread_pool;
 
-/// The pinned weights file to fetch: `{file, url, bytes, sha256}`.
+/// The pinned weights file to serve beside the page: `{file, bytes, sha256}`.
 #[wasm_bindgen]
 pub fn weights() -> Result<JsValue, JsError> {
     to_js(&cutoutworks::WEIGHTS)
 }
 
-/// The network, loaded once. Throws an Error when the bytes are not the pinned weights.
+/// The network, loaded once.
 #[wasm_bindgen]
 pub struct Engine(cutoutworks::Engine);
 
 #[wasm_bindgen]
 impl Engine {
-    #[wasm_bindgen(constructor)]
-    pub fn new(weights: Vec<u8>) -> Result<Engine, JsError> {
-        Ok(Engine(cutoutworks::Engine::new(weights)?))
+    /// `device` is "auto" (the default: the GPU where the browser has WebGPU, else the CPU), "cpu" or "gpu". Throws an
+    /// Error when the bytes are not the pinned weights or the device can't be had.
+    pub async fn load(weights: Vec<u8>, device: Option<String>) -> Result<Engine, JsError> {
+        let choice = Choice::from_str(device.as_deref().unwrap_or("auto"));
+        let choice = choice.map_err(|e| JsError::new(&e))?;
+        Ok(Engine(cutoutworks::Engine::load(weights, choice).await?))
     }
 
     /// Cut the subject out of a JPEG, PNG or WebP file's bytes. `format` is "png" (the default), "webp-lossless",
     /// "webp" or, with a background, "jpeg"; `quality` (90 if left out) is for the last two. `background` is a colour
-    /// such as "ffffff" to put the subject on instead of on nothing. `device` is "auto" (the default), "cpu" or
-    /// "gpu". Throws an Error saying why a photo can't be cut out, which may be that it has no clear subject.
-    pub fn cut(
+    /// such as "ffffff" to put the subject on instead of on nothing. Throws an Error saying why a photo can't be
+    /// cut out, which may be that it has no clear subject.
+    pub async fn cut(
         &self,
-        bytes: &[u8],
+        bytes: Vec<u8>,
         format: Option<String>,
         quality: Option<u8>,
         background: Option<String>,
-        device: Option<String>,
     ) -> Result<Cutout, JsError> {
         let wrong = |e: String| JsError::new(&e);
         let format = Format::from_str(format.as_deref().unwrap_or("png")).map_err(wrong)?;
@@ -46,9 +49,8 @@ impl Engine {
                 "a JPEG can't be transparent: choose png or webp, or a background",
             ));
         }
-        let choice = Choice::from_str(device.as_deref().unwrap_or("auto")).map_err(wrong)?;
-        let ran = cutoutworks::device(choice).map_err(wrong)?;
-        let cutout = self.0.cut(&Picture::decode(bytes)?, background)?;
+        let photo = Picture::decode(&bytes)?;
+        let cutout = self.0.cut(&photo, background).await?;
         Ok(Cutout {
             image: cutout
                 .picture
@@ -59,7 +61,7 @@ impl Engine {
             height: cutout.picture.height,
             coverage: cutout.coverage,
             profile: cutout.picture.profile.as_str(),
-            ran,
+            ran: self.0.ran(),
         })
     }
 }
@@ -103,7 +105,7 @@ impl Cutout {
     pub fn profile(&self) -> String {
         self.profile.into()
     }
-    /// What ran: `{kind, threads, why}`.
+    /// What ran the network: `{kind: "gpu", name, api}` or `{kind: "cpu", threads, why}`.
     #[wasm_bindgen(getter)]
     pub fn device(&self) -> Result<JsValue, JsError> {
         to_js(&self.ran)

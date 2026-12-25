@@ -266,6 +266,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a8241f3ebb85c056b509d4327ad0358fbbba6ffb340bf388f26350aeda225b1"
 
 [[package]]
+name = "birefnet"
+version = "0.1.0"
+dependencies = [
+ "half",
+ "jw-device",
+ "pollster 1.0.3",
+ "rayon",
+ "serde",
+ "serde_json",
+ "speechworks-gpu",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -952,13 +965,13 @@ dependencies = [
 name = "cutoutworks"
 version = "0.1.0"
 dependencies = [
+ "birefnet",
  "fast_image_resize",
  "imageworks",
  "jw-device",
  "jw-store",
+ "pollster 1.0.3",
  "rayon",
- "rten",
- "rten-tensor",
  "serde",
  "sha2",
 ]
@@ -971,6 +984,7 @@ dependencies = [
  "cutoutworks",
  "jw-device",
  "jw-store",
+ "pollster 1.0.3",
  "serde_json",
 ]
 
@@ -982,6 +996,7 @@ dependencies = [
  "serde",
  "serde-wasm-bindgen",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "wasm-bindgen-rayon",
 ]
 
