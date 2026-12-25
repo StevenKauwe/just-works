@@ -3,7 +3,7 @@
 Use `brushworks studio` to develop a painting a pass at a time. It uses the existing
 CPU painter and the same JSON as `brushworks render`. No server or Python runtime.
 
-With the repository checkout, invoke the same CLI as `just brushworks brushworks studio`.
+With the repository checkout, invoke the same CLI as `just brushworks cli studio`.
 An installed `brushworks` works the same way.
 
 ## Start, paint, look

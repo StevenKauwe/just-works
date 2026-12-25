@@ -19,9 +19,11 @@ check: web threads
     node scripts/test-wasm.mjs
     node scripts/test-threads.mjs
 
-# The command line, e.g. `just ocrworks cli read notice.jpg`.
+# The command line, run where you are: `just ocrworks cli read notice.jpg`.
+[no-cd]
+[positional-arguments]
 cli *args:
-    cargo run -q --release --locked -p ocrworks-cli -- {{args}}
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/ocrworks-cli/Cargo.toml" -- "$@"
 
 # The engine for the browser (pkg/web) and for Node (pkg/node): one build, no threads, with 128-bit SIMD (every
 # browser since 2023). It has a target folder of its own, so its flags don't rebuild the other tools' crates.

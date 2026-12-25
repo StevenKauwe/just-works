@@ -13,7 +13,11 @@ just setup                  # once per clone: Rust targets, the matching wasm-bi
 just                        # every recipe, tool by tool
 just <tool> check           # every check for that tool
 just ci                     # every check a change since origin/main needs
+just <tool> cli ...         # the tool's own command line, on files in the folder you are in
 ```
+
+From a folder outside this repository, say where it is: `just -f path/to/just-works/justfile photoworks cli scrub
+"my photo.jpg"`.
 
 The hooks (`.githooks/`, needs [uv](https://docs.astral.sh/uv/)) run `scripts/privacy-check.py` on every commit's added
 lines and message: path and email rules, private names you list in `.git/info/privacy-terms` (untracked), and OpenAI's

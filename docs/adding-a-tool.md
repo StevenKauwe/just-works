@@ -32,6 +32,18 @@ A tool is a folder `tools/<tool>/` (lower-case, hyphens) with:
   kept sorted). Recipes run in the tool's folder. Every tool has:
   - `check`: exactly what CI runs: `cargo fmt --check`, `cargo clippy ... -D warnings` and `cargo test` for its own
     crates (`-p`), plus a `wasm32-unknown-unknown` check of its web crate, plus any node or browser tests.
+  - `cli`: the tool's command line, run in the folder the user is in, with the arguments exactly as typed:
+
+    ```just
+    # The command line, run where you are: `just <tool> cli read notice.jpg`.
+    [no-cd]
+    [positional-arguments]
+    cli *args:
+        cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/<tool>-cli/Cargo.toml" -- "$@"
+    ```
+
+    Any other recipe that takes the user's files or free arguments passes them on the same way: `{{args}}` would be
+    split and expanded again by the shell. `cli/tests/recipes.rs` runs every tool's `cli` to check it.
   - `web`, when `tool.toml` has `web`: builds the static page into that folder. Pages serve it under `/<tool>/`,
     so every URL in it is relative.
   - A tool with a threaded WebAssembly build adds a `threads` recipe. CI builds it.

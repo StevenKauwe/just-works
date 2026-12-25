@@ -18,10 +18,11 @@ check: wasm
 studio-check:
     cargo test --locked --release -p brushworks-cli --test studio
 
-# The command line, run where you are: `just brushworks brushworks render program.json --out out.png`.
+# The command line, run where you are: `just brushworks cli render program.json --out out.png`.
 [no-cd]
-brushworks *args:
-    cargo run --release --locked -q -p brushworks-cli -- {{args}}
+[positional-arguments]
+cli *args:
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/brushworks-cli/Cargo.toml" -- "$@"
 
 # The binding into pkg/: brushworks_wasm.js (an ES module: `await init()`, then `paint_shapes`, `paint_program`,
 # `paint_photo`, `use_device`, `set_progress`; call them in a Web Worker) and its engine, plain 128-bit SIMD (never

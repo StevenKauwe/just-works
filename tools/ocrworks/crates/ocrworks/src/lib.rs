@@ -28,6 +28,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::fmt;
+use std::ops::Range;
 
 pub use jw_device::{Choice, Ran};
 
@@ -323,6 +324,34 @@ impl Page {
 /// about as well, less clips letters and more takes in the lines next to it.
 const LINE_MARGIN: f32 = 2.0;
 
+/// The most line width handed to ocrs at once, in pixels of the recognition network's input. ocrs reads the lines it
+/// is given in batches that run side by side, so its memory grows with them: given a whole page of 1,500 words at
+/// once it takes 1.8 GB. A page of up to about 500 words is still read in one go.
+const WIDTH_AT_ONCE: u32 = 64_000;
+
+/// How wide ocrs draws a line for the recognition network, given its box on the page: scaled to the network's height
+/// of 64 px, 10 to 2400 px wide, padded to the next 50.
+fn drawn_width(width: f32, height: f32) -> u32 {
+    ((64.0 * width / height).clamp(10.0, 2400.0) as u32).next_multiple_of(50)
+}
+
+/// Split lines of these drawn widths, in order, into runs of at most [`WIDTH_AT_ONCE`].
+fn runs(widths: impl IntoIterator<Item = u32>) -> Vec<Range<usize>> {
+    let mut runs: Vec<Range<usize>> = Vec::new();
+    let mut total = 0;
+    for (i, width) in widths.into_iter().enumerate() {
+        total += width;
+        match runs.last_mut() {
+            Some(run) if total <= WIDTH_AT_ONCE => run.end = i + 1,
+            _ => {
+                runs.push(i..i + 1);
+                total = width;
+            }
+        }
+    }
+    runs
+}
+
 /// The two networks, loaded once; read as many images as you like with it.
 pub struct Engine {
     ocr: OcrEngine,
@@ -384,10 +413,21 @@ impl Engine {
         for rect in rects.iter_mut().flatten() {
             rect.resize(rect.width() + margin, rect.height() + margin);
         }
-        let lines = self
-            .ocr
-            .recognize_text(&input, &rects)
-            .map_err(ocr)?
+        let widths = rects.iter().map(|line| {
+            let corners = line.iter().flat_map(|word| word.corners());
+            let (mut left, mut top) = (f32::MAX, f32::MAX);
+            let (mut right, mut bottom) = (f32::MIN, f32::MIN);
+            for c in corners {
+                (left, right) = (left.min(c.x), right.max(c.x));
+                (top, bottom) = (top.min(c.y), bottom.max(c.y));
+            }
+            drawn_width(right - left, bottom - top)
+        });
+        let mut recognised = Vec::with_capacity(rects.len());
+        for run in runs(widths) {
+            recognised.extend(self.ocr.recognize_text(&input, &rects[run]).map_err(ocr)?);
+        }
+        let lines = recognised
             .into_iter()
             .flatten()
             .filter_map(|line| {

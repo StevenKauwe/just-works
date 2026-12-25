@@ -34,8 +34,8 @@ enum Cmd {
     /// hooks, and say what is still missing.
     Setup,
     /// Print the checks a change since BASE needs: `just privacy` when it touches the privacy check itself, `just deps`
-    /// when it touches what the crates in Cargo.lock may be, `just check-cli` when it touches the CLI or a shared
-    /// crate, and `just <tool> check` for every tool it touches, following the crates' dependencies.
+    /// when it touches what the crates in Cargo.lock may be, `just check-cli` when it touches the CLI, a shared
+    /// crate or .github/, and `just <tool> check` for every tool it touches, following the crates' dependencies.
     Affected {
         #[arg(long, default_value = "origin/main")]
         base: String,

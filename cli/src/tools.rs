@@ -156,9 +156,9 @@ fn is_privacy_file(path: &str) -> bool {
 /// `lock_changed` the packages whose Cargo.lock entries changed. A changed file inside a crate changes that crate,
 /// and a changed crate or locked package checks every workspace crate that uses it, directly or not, and so the
 /// tools (or the CLI and shared crates) those live in. Any other file in tools/<tool>/ checks that tool. Docs check
-/// nothing, the root justfile checks the CLI, deny.toml checks only the dependencies, the privacy check's own files
-/// only run `just privacy`, and every other file (the root Cargo.toml, the toolchain, CI, .gitignore, the scripts tools
-/// share) checks everything. Cargo.lock, any Cargo.toml and deny.toml also run `just deps`.
+/// nothing, the root justfile and .github/ check the CLI, deny.toml checks only the dependencies, the privacy check's
+/// own files only run `just privacy`, and every other file (the root Cargo.toml, the toolchain, .gitignore, the
+/// scripts tools share) checks everything. Cargo.lock, any Cargo.toml and deny.toml also run `just deps`.
 pub fn affected(
     tools: &[Tool],
     crates: &Crates,
@@ -182,12 +182,18 @@ pub fn affected(
         } else if let Some((tool, _)) = path.strip_prefix("tools/").and_then(|p| p.split_once('/'))
         {
             hit.insert(tool.to_owned());
+            // cli/tests/recipes.rs checks the recipe every tool's justfile shares.
+            core |= path.ends_with("/justfile");
         } else if path == "Cargo.lock" {
             // Read package by package: `lock_changed`.
         } else if path == "deny.toml" {
             // Only `just deps` reads it.
         } else if is_privacy_file(path) {
             // Only `just privacy` and the hooks read them.
+        } else if path.starts_with(".github/") {
+            // No tool builds from them; cli/tests/workflows.rs checks them. On GitHub, ci.yml itself runs everything
+            // when a workflow changes.
+            core = true;
         } else if path == "justfile" {
             // Every tool's recipes live in its own justfile; this one holds check-cli and the jw recipes.
             core = true;
@@ -364,7 +370,11 @@ checksum = "aa"
 
     #[test]
     fn a_tool_file_outside_its_crates_checks_that_tool_and_what_needs_it() {
-        assert_eq!(check(&["tools/b/justfile"], &[]), (false, vec!["b".into()]));
+        assert_eq!(check(&["tools/b/justfile"], &[]), (true, vec!["b".into()]));
+        assert_eq!(
+            check(&["tools/b/tool.toml"], &[]),
+            (false, vec!["b".into()])
+        );
         assert_eq!(
             check(&["tools/a/web/index.html"], &[]),
             (false, vec!["a".into(), "d".into()])
@@ -433,11 +443,16 @@ checksum = "aa"
             (false, vec![])
         );
         let all = (true, vec!["a".into(), "b".into(), "c".into(), "d".into()]);
-        assert_eq!(check(&["justfile"], &[]), (true, vec![]));
+        for f in [
+            "justfile",
+            ".github/workflows/ci.yml",
+            ".github/dependabot.yml",
+        ] {
+            assert_eq!(check(&[f], &[]), (true, vec![]), "{f}");
+        }
         for f in [
             "Cargo.toml",
             "rust-toolchain.toml",
-            ".github/workflows/ci.yml",
             ".gitignore",
             "scripts/wasm-threaded.sh",
             "scripts/privacy-check.py.new",
