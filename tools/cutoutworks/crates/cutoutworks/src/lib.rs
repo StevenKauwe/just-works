@@ -14,15 +14,16 @@
 //!
 //! let mut packer = Packer::default();
 //! packer.push(&std::fs::read("model.safetensors")?)?;
-//! let engine = Engine::load(packer.finish()?, Choice::Auto, None).await?;
+//! let engine = Engine::load(packer.finish()?, Choice::Auto).await?;
 //! let photo = Picture::decode(&std::fs::read("photo.jpg")?)?;
-//! let cutout = engine.cut(&photo, None).await?;
+//! let cutout = engine.cut(&photo, None, None).await?;
 //! std::fs::write("cutout.png", cutout.picture.encode(Format::Png, Quality::Fixed(80))?)?;
 //! std::fs::write("mask.png", cutout.mask_png()?)?;
 //! # Ok(())
 //! # }
 //! ```
 
+mod pieces;
 mod refine;
 #[cfg(test)]
 mod tests;
@@ -65,20 +66,25 @@ pub const WEIGHTS: Pin = Pin {
     sha256: "baa3f081498343e9b646a1851a285c1669eaeef571841cd7c282dbe5319ee839",
 };
 
-/// Side of the square picture the network is shown.
+/// How closely the network looks at a photo: the side of the square the photo is squeezed to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
     /// 512: about five times as fast, and it misses more of what is thin or small.
     Small,
     /// 1024, the one it was trained at.
     Full,
+    /// 2048, for what is thin or small in a large photo: a look at 1024, then one at each piece of 1024 × 1024 that has
+    /// an edge of the subject in it, up to nine. A photo whose longer side is under 2048 has no more to show: there only
+    /// the edges are sharpened more finely.
+    Fine,
 }
 
 impl Size {
-    pub fn side(self) -> usize {
+    pub const fn side(self) -> usize {
         match self {
             Size::Small => 512,
             Size::Full => 1024,
+            Size::Fine => 2048,
         }
     }
 }
@@ -89,7 +95,8 @@ impl FromStr for Size {
         match side {
             "512" => Ok(Size::Small),
             "1024" => Ok(Size::Full),
-            _ => Err(format!("{side} is not a size: 512 or 1024")),
+            "2048" => Ok(Size::Fine),
+            _ => Err(format!("{side} is not a size: 512, 1024 or 2048")),
         }
     }
 }
@@ -202,7 +209,7 @@ pub struct Cutout {
     pub mask: Vec<u8>,
     /// How much of the picture is subject, 0 to 1.
     pub coverage: f64,
-    /// Side of the square picture the network saw ([`Size`]). Where it saw the photo smaller than it is, the edges were
+    /// Side of the square the photo was squeezed to for the network ([`Size`]). Where it saw the photo smaller than it is, the edges were
     /// sharpened on the photo itself.
     pub seen: usize,
 }
@@ -218,7 +225,6 @@ impl Cutout {
 pub struct Engine {
     runs: Mutex<Runs>,
     choice: Choice,
-    size: Option<Size>,
 }
 
 /// Where the network is.
@@ -238,7 +244,7 @@ impl Runs {
         ))
     }
 
-    /// What the network is shown there unless told: in a browser without a GPU, [`Size::Full`] would take most of a
+    /// How closely the network looks there unless told: in a browser without a GPU, [`Size::Full`] would take most of a
     /// minute on one thread.
     fn size(&self) -> Size {
         match self {
@@ -250,13 +256,8 @@ impl Runs {
 
 impl Engine {
     /// Load the network from [`WEIGHTS`]'s bytes, checked against that pin, onto what `choice` says: under `auto` the
-    /// GPU if there is a real one, else every core. Without a `size` it is [`Size::Full`], or [`Size::Small`] on the
-    /// CPU in a browser.
-    pub async fn load(
-        weights: Vec<u8>,
-        choice: Choice,
-        size: Option<Size>,
-    ) -> Result<Engine, Error> {
+    /// GPU if there is a real one, else every core.
+    pub async fn load(weights: Vec<u8>, choice: Choice) -> Result<Engine, Error> {
         WEIGHTS.check_all(&weights)?;
         let runs = match choice.pick().await.map_err(Error::Network)? {
             Pick::Cpu(why) => Runs::cpu(&weights, why)?,
@@ -271,7 +272,6 @@ impl Engine {
         Ok(Engine {
             runs: Mutex::new(runs),
             choice,
-            size,
         })
     }
 
@@ -290,8 +290,14 @@ impl Engine {
     }
 
     /// Cut out the subject of `photo`, onto `background` (a colour in the photo's own profile) or onto nothing. What
-    /// was already transparent stays so.
-    pub async fn cut(&self, photo: &Picture, background: Option<[u8; 3]>) -> Result<Cutout, Error> {
+    /// was already transparent stays so. Without a `size` it is [`Size::Full`], or [`Size::Small`] on the CPU in a
+    /// browser.
+    pub async fn cut(
+        &self,
+        photo: &Picture,
+        background: Option<[u8; 3]>,
+        size: Option<Size>,
+    ) -> Result<Cutout, Error> {
         // In 64 bits: a made-up size must not wrap round to match in WebAssembly's 32.
         let count = u64::from(photo.width) * u64::from(photo.height);
         let bytes = photo.pixels.len() as u64;
@@ -322,7 +328,7 @@ impl Engine {
             Cow::Borrowed(&photo.pixels)
         };
 
-        let (mask, seen) = self.mask(&rgb, width, height).await?;
+        let (mask, seen) = self.mask(&rgb, (width, height), size).await?;
         let found = mask.iter().filter(|&&a| a > 0.5).count();
         if (found as f64) < LEAST * mask.len() as f64 {
             return Err(Error::NoSubject);
@@ -384,11 +390,47 @@ impl Engine {
     async fn mask(
         &self,
         rgb: &[u8],
-        width: usize,
-        height: usize,
+        picture: (usize, usize),
+        size: Option<Size>,
     ) -> Result<(Vec<f32>, usize), Error> {
-        let side = |runs: &Runs| self.size.unwrap_or(runs.size()).side();
-        let see = |side| normalised(rgb, (width, height), side);
+        let squeezed = |side| resize(rgb, picture, (side, side));
+        if size != Some(Size::Fine) {
+            return self.look(size, squeezed).await;
+        }
+        let (whole, _) = self.look(Some(Size::Full), squeezed).await?;
+        if picture.0.max(picture.1) < pieces::SIDE {
+            // Pieces of it would be stretched, not closer: only its edges are sharpened on a finer grid.
+            let mask = refine::stretch(&whole, pieces::PIECE, pieces::SIDE, pieces::SIDE);
+            return Ok((mask, pieces::SIDE));
+        }
+        let mut pieces = pieces::Pieces::new(&whole);
+        let close = squeezed(pieces::SIDE);
+        for (x, y) in pieces.places() {
+            let piece = |side: usize| {
+                let rows = close
+                    .as_chunks::<{ pieces::SIDE * 3 }>()
+                    .0
+                    .iter()
+                    .skip(y)
+                    .take(side);
+                rows.flat_map(|row| &row[x * 3..][..side * 3])
+                    .copied()
+                    .collect()
+            };
+            let (mask, _) = self.look(Some(Size::Full), piece).await?;
+            pieces.add((x, y), &mask);
+        }
+        Ok((pieces.finish(), pieces::SIDE))
+    }
+
+    /// Run the network once, on what `see` gives it: an RGB square of the side it is told. The mask, 0 to 1, and its side.
+    async fn look(
+        &self,
+        size: Option<Size>,
+        see: impl Fn(usize) -> Vec<u8>,
+    ) -> Result<(Vec<f32>, usize), Error> {
+        let side = |runs: &Runs| size.unwrap_or(runs.size()).side();
+        let see = |side| normalised(&see(side));
         let mut runs = self.runs();
         if let Runs::Gpu(network, weights, _) = &runs {
             let side = side(&runs);
@@ -413,15 +455,11 @@ fn sigmoid(logits: &[f32]) -> Vec<f32> {
     logits.iter().map(|v| 1. / (1. + (-v).exp())).collect()
 }
 
-/// The picture as the network was trained to see it: squeezed into a square, each colour around its average in
-/// ImageNet, a pixel's colours side by side.
-fn normalised(rgb: &[u8], size: (usize, usize), side: usize) -> Vec<f32> {
-    let small = resize(rgb, size, (side, side));
+/// The pixels as the network was trained to see them: each colour around its average in ImageNet.
+fn normalised(rgb: &[u8]) -> Vec<f32> {
     let scale = [(0.485, 0.229), (0.456, 0.224), (0.406, 0.225)];
-    let scale = scale.iter().cycle();
-    small
-        .iter()
-        .zip(scale)
+    rgb.iter()
+        .zip(scale.iter().cycle())
         .map(|(&v, (mean, spread))| (f32::from(v) / 255. - mean) / spread)
         .collect()
 }

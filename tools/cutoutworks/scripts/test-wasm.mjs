@@ -29,7 +29,6 @@ async function check({ Engine, Packer, weights }, threads, memory) {
   await assert.rejects(Engine.load(new Uint8Array(3)), /3 bytes, not the pinned/);
   await assert.rejects(Engine.load(network, "gpu"), /no GPU adapter/);
   await assert.rejects(Engine.load(network, "tpu"), /is not a device/);
-  await assert.rejects(Engine.load(network, "cpu", 640), /512 or 1024/);
   const engine = await Engine.load(network);
   const started = performance.now();
   const cutout = await engine.cut(photo);
@@ -58,6 +57,7 @@ async function check({ Engine, Packer, weights }, threads, memory) {
   await assert.rejects(engine.cut(photo, "gif"), Error);
   await assert.rejects(engine.cut(photo, "webp", 0), /between 1 and 100/);
   await assert.rejects(engine.cut(photo, "png", undefined, "white"), /six hexadecimal digits/);
+  await assert.rejects(engine.cut(photo, "png", undefined, undefined, 640), /512, 1024 or 2048/);
   // And it still works after all those.
   const jpeg = await engine.cut(photo, "jpeg", 85, "ffffff");
   assert.equal(jpeg.mime, "image/jpeg");
@@ -77,6 +77,10 @@ try {
   const { memory } = await threaded.default();
   await threaded.initThreadPool(THREADS);
   const engine = await check(threaded, THREADS, memory);
+  const close = await engine.cut(photo, "png", undefined, undefined, 2048);
+  assert.equal(close.seen, 2048);
+  assert.ok(Math.abs(close.coverage - 0.188) < 0.005, `${close.coverage}`);
+  close.free();
   const started = performance.now();
   const large = await engine.cut(ball(8000, 6000));
   assert.deepEqual([large.width, large.height], [8000, 6000]);

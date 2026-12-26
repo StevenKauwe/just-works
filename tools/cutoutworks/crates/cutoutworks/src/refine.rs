@@ -1,6 +1,6 @@
 //! From the network's small mask to a mask and clean colours at the picture's own size.
 //!
-//! The network sees 1024 × 1024 pixels at most, so its mask knows where the subject is but not where each hair runs.
+//! The network sees 1024 × 1024 pixels at a time, so its mask knows where the subject is but not where each hair runs.
 //! Around an edge the full picture's own pixels say more: with the subject's colour near by and the background's, how
 //! far a pixel lies from one to the other is how much of it is subject. That holds only where the two are plain and
 //! clearly apart, so it is trusted as far as they are, and elsewhere the network's mask stands.
@@ -11,12 +11,13 @@
 use crate::resize;
 use rayon::prelude::*;
 
-/// The longest side the filters work at; their results are read between cells for a larger picture.
+/// The longest side the filters work at, or the network's mask's side where that is longer; their results are read
+/// between cells for a larger picture.
 const GRID: usize = 1024;
-/// How wide a band around the mask's edges is looked at again, as a part of the grid's longest side: eight of the
-/// network's pixels at 1024, four at 512.
-const BAND: f32 = 1. / 128.;
-/// How far around a pixel to look for what is surely subject and surely background, as a part of the same.
+/// How wide a band around the mask's edges is looked at again, in cells of a full grid: eight of the network's pixels
+/// at 1024 or 2048, four at 512.
+const BAND: f32 = 8.;
+/// How far around a pixel to look for what is surely subject and surely background, as a part of the longest side.
 const NEAR: f32 = 24. / 1024.;
 /// And how far to look, at a fiftieth of the weight, for a strand with nothing sure beside it: a hair is the colour of
 /// the head it grows from.
@@ -44,11 +45,12 @@ impl Grid {
     /// Fit the filters to `rgb` and the network's `mask` (a square of `side`, 0 to 1).
     pub fn new(rgb: &[u8], width: usize, height: usize, mask: &[f32], side: usize) -> Self {
         let longest = width.max(height);
+        let grid = GRID.max(side);
         let fit = |n: usize| {
-            if longest <= GRID {
+            if longest <= grid {
                 n
             } else {
-                (n * GRID).div_ceil(longest)
+                (n * grid).div_ceil(longest)
             }
         };
         let (w, h) = (fit(width), fit(height));
@@ -64,7 +66,7 @@ impl Grid {
         let reach = |part: f32| ((w.max(h) as f32 * part).round() as usize).max(1);
 
         let mut around = mask.clone();
-        blur(&mut around, w, h, reach(BAND));
+        blur(&mut around, w, h, reach(BAND / grid as f32));
         let mut cells = vec![[0.; 15]; w * h];
         for (cell, (mask, u)) in cells.iter_mut().zip(mask.iter().zip(&around)) {
             cell[MASK] = *mask;
@@ -249,7 +251,7 @@ fn plainness(
 }
 
 /// A square mask stretched to `w` × `h`, read between its pixels.
-fn stretch(mask: &[f32], side: usize, w: usize, h: usize) -> Vec<f32> {
+pub fn stretch(mask: &[f32], side: usize, w: usize, h: usize) -> Vec<f32> {
     let mut out = Vec::with_capacity(w * h);
     for y in 0..h {
         let (top, bottom, down) = between(y, h, side);
@@ -267,7 +269,7 @@ fn stretch(mask: &[f32], side: usize, w: usize, h: usize) -> Vec<f32> {
 
 /// Replace each value with the average of those within `reach` cells of it each way, leaving out what is past the
 /// edges.
-fn blur(plane: &mut Vec<f32>, w: usize, h: usize, reach: usize) {
+pub fn blur(plane: &mut Vec<f32>, w: usize, h: usize, reach: usize) {
     for (w, h) in [(w, h), (h, w)] {
         plane.par_chunks_exact_mut(w).for_each(|row| {
             let source = row.to_vec();

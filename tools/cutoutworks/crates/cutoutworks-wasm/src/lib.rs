@@ -50,38 +50,36 @@ pub struct Engine(cutoutworks::Engine);
 
 #[wasm_bindgen]
 impl Engine {
-    /// `device` is "auto" (the default: the GPU where the browser has WebGPU, else the CPU), "cpu" or "gpu". `size` is
-    /// the side of the square picture the network is shown, 512 or 1024: left out, 1024 on the GPU and 512 on the CPU.
+    /// `device` is "auto" (the default: the GPU where the browser has WebGPU, else the CPU), "cpu" or "gpu".
     /// Throws an Error when the bytes are not the packed weights or the device can't be had.
-    pub async fn load(
-        weights: Vec<u8>,
-        device: Option<String>,
-        size: Option<u32>,
-    ) -> Result<Engine, JsError> {
+    pub async fn load(weights: Vec<u8>, device: Option<String>) -> Result<Engine, JsError> {
         let choice = Choice::from_str(device.as_deref().unwrap_or("auto"));
         let choice = choice.map_err(|e| JsError::new(&e))?;
-        let size = size.map(|side| Size::from_str(&side.to_string()));
-        let size = size.transpose().map_err(|e| JsError::new(&e))?;
-        Ok(Engine(
-            cutoutworks::Engine::load(weights, choice, size).await?,
-        ))
+        Ok(Engine(cutoutworks::Engine::load(weights, choice).await?))
     }
 
     /// Cut the subject out of a JPEG, PNG or WebP file's bytes. `format` is "png" (the default), "webp-lossless",
     /// "webp" or, with a background, "jpeg"; `quality` (90 if left out) is for the last two. `background` is a colour
-    /// such as "ffffff" to put the subject on instead of on nothing. Throws an Error saying why a photo can't be
-    /// cut out, which may be that it has no clear subject.
+    /// such as "ffffff" to put the subject on instead of on nothing. `size` is how closely the network looks, the side
+    /// of the square the photo is squeezed to: 512, 1024, or 2048 for thin things in a large photo, up to ten times as
+    /// slow; left out, 1024 on the GPU and 512 on the CPU. Throws an Error saying why a photo can't be cut out, which
+    /// may be that it has no clear subject.
     pub async fn cut(
         &self,
         bytes: Vec<u8>,
         format: Option<String>,
         quality: Option<u8>,
         background: Option<String>,
+        size: Option<u32>,
     ) -> Result<Cutout, JsError> {
         let wrong = |e: String| JsError::new(&e);
         let format = Format::from_str(format.as_deref().unwrap_or("png")).map_err(wrong)?;
         let background = background
             .map(|b| cutoutworks::colour(&b))
+            .transpose()
+            .map_err(wrong)?;
+        let size = size
+            .map(|side| Size::from_str(&side.to_string()))
             .transpose()
             .map_err(wrong)?;
         if format == Format::Jpeg && background.is_none() {
@@ -90,7 +88,7 @@ impl Engine {
             ));
         }
         let photo = Picture::decode(&bytes)?;
-        let cutout = self.0.cut(&photo, background).await?;
+        let cutout = self.0.cut(&photo, background, size).await?;
         Ok(Cutout {
             image: cutout
                 .picture
@@ -121,7 +119,7 @@ pub struct Cutout {
     /// How much of the photo is subject, 0 to 1.
     #[wasm_bindgen(readonly)]
     pub coverage: f64,
-    /// Side of the square picture the network saw.
+    /// Side of the square the photo was squeezed to for the network.
     #[wasm_bindgen(readonly)]
     pub seen: u32,
     profile: &'static str,

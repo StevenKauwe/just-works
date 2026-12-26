@@ -38,8 +38,9 @@ enum Command {
         /// Write the mask instead: a grey PNG, white where the subject is.
         #[arg(long, conflicts_with_all = ["format", "quality", "background"])]
         mask: bool,
-        /// Side of the square picture the network is shown: 1024, or 512, which is about five times as fast and misses
-        /// more of what is thin or small.
+        /// How closely the network looks, the side of the square the photo is squeezed to: 1024; 512, about five times
+        /// as fast, which misses more of what is thin or small; or 2048, up to ten times as slow, for hair, wires and
+        /// spokes in a large photo.
         #[arg(long, default_value = "1024")]
         size: Size,
         /// Print the report as JSON.
@@ -163,10 +164,10 @@ fn run(cli: Cli) -> Result<(), String> {
                     let weights = weights()?;
                     let started = Instant::now();
                     let network = read(&weights)?;
-                    let engine = Engine::load(network, cli.device.device, Some(size));
+                    let engine = Engine::load(network, cli.device.device);
                     let engine = pollster::block_on(engine).map_err(|e| e.to_string())?;
                     let loaded = started.elapsed();
-                    let cutout = pollster::block_on(engine.cut(&photo, background));
+                    let cutout = pollster::block_on(engine.cut(&photo, background, Some(size)));
                     let cutout = cutout.map_err(|e| e.to_string())?;
                     let cut = started.elapsed() - loaded;
                     let bytes = if mask {

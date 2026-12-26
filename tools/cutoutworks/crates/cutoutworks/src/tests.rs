@@ -5,7 +5,7 @@ use pollster::block_on;
 use std::sync::LazyLock;
 
 static ENGINE: LazyLock<Engine> =
-    LazyLock::new(|| block_on(Engine::load(weights(), Choice::Cpu, None)).unwrap());
+    LazyLock::new(|| block_on(Engine::load(weights(), Choice::Cpu)).unwrap());
 
 fn weights() -> Vec<u8> {
     let path = jw_store::Store::open().cache_path(WEIGHTS.sha256);
@@ -14,7 +14,7 @@ fn weights() -> Vec<u8> {
 }
 
 fn cut(photo: &Picture, background: Option<[u8; 3]>) -> Result<Cutout, Error> {
-    block_on(ENGINE.cut(photo, background))
+    block_on(ENGINE.cut(photo, background, None))
 }
 
 fn picture(width: usize, height: usize, pixels: Vec<u8>) -> Picture {
@@ -71,12 +71,12 @@ fn off(mask: &[u8], truth: &[f32]) -> f32 {
 /// they are the same cutout.
 #[test]
 fn the_gpu_agrees() {
-    let engine = match block_on(Engine::load(weights(), Choice::Gpu, None)) {
+    let engine = match block_on(Engine::load(weights(), Choice::Gpu)) {
         Ok(engine) => engine,
         Err(why) => return eprintln!("skipped: {why}"),
     };
     let (photo, truth) = ball(900, 600, PLAIN);
-    let gpu = block_on(engine.cut(&photo, None)).unwrap();
+    let gpu = block_on(engine.cut(&photo, None, None)).unwrap();
     assert!(matches!(engine.ran(), Ran::Gpu { .. }));
     let cpu = cut(&photo, None).unwrap();
     let wide: Vec<f32> = cpu.mask.iter().map(|&m| f32::from(m) / 255.).collect();
@@ -243,7 +243,7 @@ fn refuses_pixels_that_do_not_fit() {
 
 #[test]
 fn refuses_other_weights() {
-    let refused = |data| match block_on(Engine::load(data, Choice::Cpu, None)) {
+    let refused = |data| match block_on(Engine::load(data, Choice::Cpu)) {
         Err(Error::Weights(why)) => why,
         Err(e) => panic!("{e}"),
         Ok(_) => panic!("loaded"),
@@ -269,14 +269,64 @@ fn colours() {
 
 #[test]
 fn a_smaller_picture_for_the_network() {
-    let engine = block_on(Engine::load(weights(), Choice::Cpu, Some(Size::Small))).unwrap();
     let (photo, truth) = ball(900, 600, PLAIN);
-    let small = block_on(engine.cut(&photo, None)).unwrap();
+    let small = block_on(ENGINE.cut(&photo, None, Some(Size::Small))).unwrap();
     assert_eq!((small.seen, cut(&photo, None).unwrap().seen), (512, 1024));
     let wrong = off(&small.mask, &truth);
     println!("mask off by {wrong}");
     assert!(wrong < 0.004, "{wrong}");
     assert!("640".parse::<Size>().is_err());
+}
+
+/// A small wheel in a corner of a large photo: at 1024 its spokes are three quarters of a pixel, at 2048 twice that.
+#[test]
+fn a_closer_look_finds_thin_things() {
+    const SIDE: usize = 4096;
+    let (tyre, wall) = ([0.12f32, 0.12, 0.14], [0.62f32, 0.68, 0.7]);
+    let truth: Vec<f32> = (0..SIDE * SIDE)
+        .map(|i| {
+            let (x, y) = ((i % SIDE) as f32 - 500., (i / SIDE) as f32 - 500.);
+            let far = x.hypot(y);
+            let rim = (30. - (far - 350.).abs()).clamp(0., 1.);
+            let hub = (50. - far).clamp(0., 1.);
+            // Eight lines through the hub, three pixels wide.
+            let spoke = (0..8)
+                .map(|i| (i as f32 * std::f32::consts::PI / 8. + 0.1).sin_cos())
+                .map(|(sin, cos)| (2. - (x * sin - y * cos).abs()).clamp(0., 1.))
+                .fold(0., f32::max);
+            rim.max(hub).max(if far < 350. { spoke } else { 0. })
+        })
+        .collect();
+    let pixels = truth
+        .iter()
+        .flat_map(|a| [0, 1, 2].map(|c| ((tyre[c] * a + wall[c] * (1. - a)) * 255.).round() as u8));
+    let photo = picture(SIDE, SIDE, pixels.collect());
+    let look = |size| block_on(ENGINE.cut(&photo, None, Some(size))).unwrap();
+    let (whole, close) = (look(Size::Full), look(Size::Fine));
+    assert_eq!((whole.seen, close.seen), (1024, 2048));
+    let (whole, close) = (off(&whole.mask, &truth), off(&close.mask, &truth));
+    println!("mask off by {whole} at 1024, {close} at 2048");
+    assert!(close < whole * 0.8, "{close} {whole}");
+}
+
+#[test]
+fn pieces_only_speak_near_edges() {
+    use pieces::{PIECE, Pieces, SIDE};
+    // Subject in the first look's left upper corner, 100 pixels wide.
+    let whole: Vec<f32> = (0..PIECE * PIECE)
+        .map(|i| f32::from(i % PIECE < 100 && i / PIECE < 100))
+        .collect();
+    let mut pieces = Pieces::new(&whole);
+    assert_eq!(pieces.places(), [(0, 0)]);
+    pieces.add((0, 0), &vec![0.5; PIECE * PIECE]);
+    let mask = pieces.finish();
+    let at = |x: usize, y: usize| mask[y * SIDE + x];
+    assert_eq!([at(100, 100), at(300, 100), at(1500, 1500)], [1., 0., 0.]);
+    assert_eq!([at(199, 100), at(200, 100)], [0.5, 0.5]);
+    // Nothing in the picture, or nothing but subject: no edge to look at.
+    for all in [0., 1.] {
+        assert!(Pieces::new(&vec![all; PIECE * PIECE]).places().is_empty());
+    }
 }
 
 /// Strands three pixels wide, which the network's mask can only blur: the photo's own pixels must sharpen the mask,

@@ -154,6 +154,19 @@ try {
       writeFileSync(process.env.SHOT, Buffer.from(data, "base64"));
     }
 
+    if (isolated) {
+      // Another choice of detail cuts the same photo again.
+      const look = (size) => run(`{
+        const detail = document.getElementById('detail');
+        detail.value = '${size}';
+        detail.dispatchEvent(new Event('change'));
+      }`);
+      await look("2048");
+      await until(/^Done/);
+      assert.equal(await run("document.getElementById('bar').hidden"), false);
+      await look("");
+      await until(/^Done/);
+    }
     await choose(wall);
     assert.match(await until(/^Could not cut/), /no clear subject/);
     await choose(photo);

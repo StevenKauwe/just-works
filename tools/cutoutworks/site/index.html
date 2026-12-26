@@ -98,8 +98,8 @@
   #cutout.white { background: #ffffff; }
   #cutout.black { background: #000000; }
   #cutout.green { background: #2f9e5b; }
-  label.behind { font-size: .9rem; }
-  select { font: inherit; padding: .2rem .4rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--surface); color: var(--text); }
+  label.choice { font-size: .9rem; }
+  select { max-width: 100%; font: inherit; padding: .2rem .4rem; border: 1px solid var(--line); border-radius: .4rem; background: var(--surface); color: var(--text); }
   select:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
   .links { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
   a.button { text-decoration: none; }
@@ -141,6 +141,13 @@
       <span>or drop or paste one: JPEG, PNG or WebP.</span>
     </label>
 
+    <label class="choice">Detail
+      <select id="detail">
+        <option value="">standard</option>
+        <option value="2048">high: hair, wires, spokes (up to ten times as slow)</option>
+      </select>
+    </label>
+
     <p id="status" role="status" aria-live="polite"></p>
 
     <section id="first" hidden>
@@ -150,7 +157,7 @@
 
     <div class="bar" id="bar" hidden>
       <p id="summary"></p>
-      <label class="behind">Show it on
+      <label class="choice">Show it on
         <select id="behind">
           <option value="checks">nothing</option>
           <option value="white">white</option>

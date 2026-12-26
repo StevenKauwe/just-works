@@ -2,7 +2,7 @@
 
 const at = (id) => document.getElementById(id);
 const [drop, picker, status, summary, bar, result] = ['drop', 'picker', 'status', 'summary', 'bar', 'result'].map(at);
-const [first, agree] = ['first', 'fetch'].map(at);
+const [first, agree, detail] = ['first', 'fetch', 'detail'].map(at);
 const [photo, cutout, behind, save, saveMask] = ['photo', 'cutout', 'behind', 'save', 'save-mask'].map(at);
 
 let run = 0; // Raised on every new file. Answers for an older file are dropped.
@@ -73,7 +73,7 @@ async function load(next) {
   else say(waiting);
   try {
     const bytes = await next.arrayBuffer();
-    if (id === run) worker.postMessage({ id, bytes }, [bytes]);
+    if (id === run) worker.postMessage({ id, bytes, size: Number(detail.value) || undefined }, [bytes]);
   } catch (error) {
     if (id === run) say(`Could not open this file: ${error.message}`, true);
   }
@@ -83,6 +83,8 @@ agree.addEventListener('click', () => {
   first.hidden = true;
   worker.postMessage({ fetch: true });
 });
+
+detail.addEventListener('change', () => load(file));
 
 behind.addEventListener('change', () => {
   cutout.className = behind.value;
