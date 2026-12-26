@@ -25,9 +25,8 @@ async function load() {
       if (percent !== said) self.postMessage({ percent: (said = percent) });
     });
   }
-  // `?device=cpu` in the page's address keeps it off the GPU, `?size=512` shows the network a smaller picture.
-  const size = asked.get('size');
-  return module.Engine.load(weights, asked.get('device') ?? 'auto', size ? Number(size) : undefined);
+  // `?device=cpu` in the page's address keeps it off the GPU.
+  return module.Engine.load(weights, asked.get('device') ?? 'auto');
 }
 
 const ready = load().then((engine) => ({ engine }), (error) => ({ fatal: words(error) }));
@@ -40,12 +39,12 @@ self.addEventListener('message', ({ data }) => {
   else last = last.then(() => cut(data));
 });
 
-async function cut({ id, bytes }) {
+async function cut({ id, bytes, size }) {
   const { engine } = await ready;
   if (!engine) return; // Already said so.
   const started = performance.now();
   try {
-    const cutout = await engine.cut(new Uint8Array(bytes));
+    const cutout = await engine.cut(new Uint8Array(bytes), 'png', undefined, undefined, size);
     const { image, mask, width, height, device } = cutout;
     cutout.free();
     const ms = performance.now() - started;

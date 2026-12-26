@@ -1,6 +1,6 @@
 //! From the network's small mask to a mask and clean colours at the picture's own size.
 //!
-//! The network sees 1024 × 1024 pixels at most, so its mask knows where the subject is but not where each hair runs.
+//! The network sees 1024 × 1024 pixels at a time, so its mask knows where the subject is but not where each hair runs.
 //! Around an edge the full picture's own pixels say more: with the subject's colour near by and the background's, how
 //! far a pixel lies from one to the other is how much of it is subject. That holds only where the two are plain and
 //! clearly apart, so it is trusted as far as they are, and elsewhere the network's mask stands.
@@ -9,6 +9,7 @@
 //! subject's own colour there is estimated from the subject's and the background's colours around it (the blur-fusion
 //! estimate of Forte and Pitié, "Approximate Fast Foreground Colour Estimation", 2021).
 use crate::resize;
+use fast_image_resize::PixelType;
 use rayon::prelude::*;
 
 /// The longest side the filters work at; their results are read between cells for a larger picture.
@@ -52,7 +53,7 @@ impl Grid {
             }
         };
         let (w, h) = (fit(width), fit(height));
-        let small = resize(rgb, (width, height), (w, h));
+        let small = resize(rgb, PixelType::U8x3, (width, height), (w, h));
         let colour: [Vec<f32>; 3] = std::array::from_fn(|c| {
             small[c..]
                 .iter()
@@ -60,7 +61,9 @@ impl Grid {
                 .map(|&v| v as f32 / 255.)
                 .collect()
         });
-        let mask = stretch(mask, side, w, h);
+        let mask: Vec<f32> = (0..h)
+            .flat_map(|y| line(mask, (side, side), y, (w, h)))
+            .collect();
         let reach = |part: f32| ((w.max(h) as f32 * part).round() as usize).max(1);
 
         let mut around = mask.clone();
@@ -113,12 +116,14 @@ impl Grid {
     }
 
     /// The mask and the subject's own colour for row `y` of the full picture (`rgb` is that row): `each` is given a
-    /// pixel's column, its mask from 0 to 1 and its colour.
+    /// pixel's column, its mask from 0 to 1 and its colour. With a `closer` look the mask is that one's, and the grid's
+    /// as far as that is unsure.
     pub fn row(
         &self,
         rgb: &[u8],
         y: usize,
         height: usize,
+        closer: Option<&[(f32, f32)]>,
         mut each: impl FnMut(usize, f32, [f32; 3]),
     ) {
         let width = rgb.len() / 3;
@@ -133,7 +138,11 @@ impl Grid {
             let (left, right, along) = between(x, width, self.width);
             let cell = mix(&row[left], &row[right], along);
             let pixel = pixel.map(|v| v as f32 / 255.);
-            let a = alpha(&cell, pixel);
+            let mut a = alpha(&cell, pixel);
+            if let Some(closer) = closer {
+                let (mask, unsure) = closer[x];
+                a = mask + (a - mask) * unsure;
+            }
             let colour = std::array::from_fn(|c| {
                 if a >= 1. {
                     pixel[c]
@@ -248,26 +257,23 @@ fn plainness(
     (means, spread)
 }
 
-/// A square mask stretched to `w` × `h`, read between its pixels.
-fn stretch(mask: &[f32], side: usize, w: usize, h: usize) -> Vec<f32> {
-    let mut out = Vec::with_capacity(w * h);
-    for y in 0..h {
-        let (top, bottom, down) = between(y, h, side);
-        for x in 0..w {
-            let (left, right, along) = between(x, w, side);
-            let read = |row: usize| {
-                let (a, b) = (mask[row * side + left], mask[row * side + right]);
-                a + (b - a) * along
-            };
-            out.push(read(top) + (read(bottom) - read(top)) * down);
-        }
-    }
-    out
+/// Row `y` of a plane stretched `from` one size `to` another, read between its values.
+pub fn line(plane: &[f32], from: (usize, usize), y: usize, to: (usize, usize)) -> Vec<f32> {
+    let (top, bottom, down) = between(y, to.1, from.1);
+    let read = |x: usize| {
+        let (left, right, along) = between(x, to.0, from.0);
+        let across = |row: usize| {
+            let (a, b) = (plane[row * from.0 + left], plane[row * from.0 + right]);
+            a + (b - a) * along
+        };
+        across(top) + (across(bottom) - across(top)) * down
+    };
+    (0..to.0).map(read).collect()
 }
 
 /// Replace each value with the average of those within `reach` cells of it each way, leaving out what is past the
 /// edges.
-fn blur(plane: &mut Vec<f32>, w: usize, h: usize, reach: usize) {
+pub fn blur(plane: &mut Vec<f32>, w: usize, h: usize, reach: usize) {
     for (w, h) in [(w, h), (h, w)] {
         plane.par_chunks_exact_mut(w).for_each(|row| {
             let source = row.to_vec();
