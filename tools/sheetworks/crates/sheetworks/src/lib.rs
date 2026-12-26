@@ -47,8 +47,7 @@ pub fn plan_json(plugin: &str, cells: &str, updates: &str) -> Result<String, Str
 /// The plan that shows every assumed knob in its column, on JSON text.
 pub fn overlay_json(plugin: &str, cells: &str) -> Result<String, String> {
     let wb = Workbook::from_json(cells)?;
-    let updates = write::assumed_knobs(plugin, &wb)?;
-    serde_json::to_string(&plan(plugin, &wb, &updates)?).map_err(|e| e.to_string())
+    serde_json::to_string(&write::overlay(plugin, &wb)?).map_err(|e| e.to_string())
 }
 
 /// Check a plugin: an empty list when it is fine.

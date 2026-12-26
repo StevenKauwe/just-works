@@ -6,7 +6,7 @@
 use crate::cells::{Cell, RECORD_SHEET, Workbook, a1, address};
 use crate::parse;
 use crate::plugin::Plugin;
-use crate::run::{KnobState, Problem, kind_of, locate, run};
+use crate::run::{Extract, KnobState, Problem, kind_of, locate, run};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,6 +55,11 @@ pub struct CellWrite {
 pub fn plan(plugin_json: &str, wb: &Workbook, updates: &[Update]) -> Result<Plan, String> {
     let plugin = Plugin::from_json(plugin_json)?;
     let extract = run(plugin_json, wb)?;
+    Ok(plan_extract(&plugin, &extract, wb, updates))
+}
+
+/// [`plan`], for a workbook already read: `extract` is what `plugin` read from `wb`.
+fn plan_extract(plugin: &Plugin, extract: &Extract, wb: &Workbook, updates: &[Update]) -> Plan {
     let mut problems = Vec::new();
     // (sheet, row, col) -> value; a BTreeMap keeps the plan in sheet, row, column order.
     let mut cells: BTreeMap<(String, usize, usize), Option<Cell>> = BTreeMap::new();
@@ -185,7 +190,7 @@ pub fn plan(plugin_json: &str, wb: &Workbook, updates: &[Update]) -> Result<Plan
     let hide = record(wb, &mut cells);
     problems.sort();
     problems.dedup();
-    Ok(Plan {
+    Plan {
         format: PLAN_FORMAT.into(),
         writes: cells
             .into_iter()
@@ -198,7 +203,7 @@ pub fn plan(plugin_json: &str, wb: &Workbook, updates: &[Update]) -> Result<Plan
             .collect(),
         hide,
         problems,
-    })
+    }
 }
 
 /// Add the record sheet's rows for every cell the plan writes, so the workbook remembers them. Returns the sheets
@@ -242,11 +247,12 @@ fn record(
     vec![RECORD_SHEET.into()]
 }
 
-/// The updates that show every assumed knob in its column: what a first import writes so a person can see and
+/// Plan the cells that show every assumed knob in its column: what a first import writes so a person can see and
 /// overrule each guess.
-pub fn assumed_knobs(plugin_json: &str, wb: &Workbook) -> Result<Vec<Update>, String> {
+pub fn overlay(plugin_json: &str, wb: &Workbook) -> Result<Plan, String> {
+    let plugin = Plugin::from_json(plugin_json)?;
     let extract = run(plugin_json, wb)?;
-    Ok(extract
+    let updates: Vec<Update> = extract
         .tables
         .iter()
         .flat_map(|t| {
@@ -262,5 +268,6 @@ pub fn assumed_knobs(plugin_json: &str, wb: &Workbook) -> Result<Vec<Update>, St
                     })
             })
         })
-        .collect())
+        .collect();
+    Ok(plan_extract(&plugin, &extract, wb, &updates))
 }
