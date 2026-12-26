@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 
 const require = createRequire(import.meta.url);
-const { Engine, weights } = require("../pkg/node/ocrworks_wasm.js");
+const { Engine, limits, weights } = require("../pkg/node/ocrworks_wasm.js");
 const target = process.env.CARGO_TARGET_DIR || resolve(import.meta.dirname, "../../../target");
 const cli = join(target, "release/ocrworks");
 const run = (...args) => JSON.parse(execFileSync(cli, args, { encoding: "utf8" }));
@@ -47,6 +47,11 @@ for (const [width, height] of [[64, 32], [500, 700], [1000, 900]]) {
   assert.deepEqual([white.lines, white.text], [[], ""], `a blank ${width}×${height} image`);
 }
 assert.throws(() => engine.readRgba(64, 32, new Uint8Array(3)), /3 bytes of pixels/);
-assert.throws(() => engine.read(new Uint8Array([1, 2, 3])), /not a PNG, JPEG or WebP image/);
+assert.throws(() => engine.read(new Uint8Array([1, 2, 3])), { kind: "not-image", message: /not a PNG, JPEG or WebP image/ });
+const cut = readFileSync(resolve(import.meta.dirname, "../crates/ocrworks/tests/data/straight.png")).subarray(0, 200);
+assert.throws(() => engine.read(cut), { kind: "damaged" });
+const { bytes, side } = limits();
+assert.throws(() => engine.read(new Uint8Array(bytes + 1)), { kind: "bytes" });
+assert.throws(() => engine.readRgba(side + 1, 1, new Uint8Array(0)), { kind: "size" });
 assert.throws(() => engine.read(new Uint8Array(3), "gpu"), /no GPU path/);
 engine.free();

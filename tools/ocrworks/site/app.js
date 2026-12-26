@@ -9,23 +9,33 @@ const result = document.getElementById('result');
 const picture = document.getElementById('picture');
 const text = document.getElementById('text');
 
+// Why a picture can't be read and what to do, by the kind the worker names. `most` is the engine's limits.
+const PROBLEMS = {
+  'not-image': () => 'it is not a JPEG, PNG or WebP picture. Save it as one of those, or take a screenshot of it, and choose that.',
+  damaged: () => 'the picture is damaged, incomplete or of a rare kind. Open it in another app, save it as a new JPEG or PNG, and choose that.',
+  bytes: (most) => `the file is too large. The most is ${Math.floor(most.bytes / 1e6)} MB. Save a smaller copy and choose that.`,
+  size: (most) => `the picture has too many pixels. The most is ${most.pixels / 1e6} million, and ${most.side.toLocaleString('en')} on a side. Crop it or save a smaller copy, and choose that.`,
+  empty: () => 'the file is empty. Choose another copy of it.',
+  unopened: () => 'the file could not be opened. It may be a folder, or have been moved or changed. Choose it again.',
+};
+
 let run = 0; // Raised on every new file. Answers for an older file are dropped.
 let file = null;
-let loaded = false;
+let leftOut = ''; // Says that files given together with `file` were not read.
+let most = null; // The engine's limits, once it has loaded.
 let down = '';
+
+const name = () => file?.name || 'this picture';
 
 function say(message, problem = false) {
   status.textContent = message;
   status.classList.toggle('problem', problem);
 }
 
-const reading = () => say(`Reading ${file.name || 'the picture'}…`);
+const reading = () => say(`Reading ${name()}…`);
 
-// The picture as shown (browsers turn a photo upright by its EXIF orientation, as the engine does), with each line's
-// box on it.
-async function draw(page, id) {
-  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-  if (id !== run) return;
+// The picture as shown, with each line's box on it.
+function draw(bitmap, page) {
   const scale = Math.min(1, 1600 / Math.max(page.width, page.height));
   picture.width = Math.max(1, Math.round(page.width * scale));
   picture.height = Math.max(1, Math.round(page.height * scale));
@@ -39,9 +49,11 @@ async function draw(page, id) {
   }
 }
 
-function fail(message) {
-  console.error(message);
-  down = `The text reader stopped: ${message}. Reload the page to try again.`;
+function fail(detail) {
+  console.error(detail);
+  down = most
+    ? `The text reader stopped while reading ${name()}. Reload the page and try a smaller picture.`
+    : 'The text reader could not load. Check your connection and reload the page to try again.';
   say(down, true);
 }
 
@@ -50,46 +62,58 @@ worker.addEventListener('error', (event) => fail(event.message || 'the worker fa
 worker.addEventListener('message', async ({ data }) => {
   if (data.fatal) return fail(data.fatal);
   if (data.ready) {
-    loaded = true;
+    most = data.ready;
     if (file) reading();
     return;
   }
   if (data.id !== run) return;
-  if (data.error) return say(`Could not read this picture: ${data.error}`, true);
+  if (data.problem) {
+    console.error(data.detail);
+    const why = PROBLEMS[data.problem]?.(most) ?? 'the text reader could not make sense of it. Try another picture.';
+    return say(`Could not read ${name()}: ${why}${leftOut}`, true);
+  }
+  // Browsers turn a photo upright by its EXIF orientation, as the engine does. Nothing is shown before the picture is
+  // ready, so the one on the page is always the one the text is from.
+  const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' }).catch((error) => {
+    console.error(error);
+    return null;
+  });
+  if (data.id !== run) return bitmap?.close();
   const { page, ms } = data;
+  if (bitmap) draw(bitmap, page);
+  picture.hidden = !bitmap;
+  text.textContent = page.text;
+  text.hidden = copy.hidden = page.text === '';
+  result.hidden = picture.hidden && text.hidden;
   const count = `${page.lines.length} ${page.lines.length === 1 ? 'line' : 'lines'}`;
-  text.textContent = page.text || 'No text found.';
-  copy.hidden = page.text === '';
   const threads = `${page.device.threads} ${page.device.threads === 1 ? 'thread' : 'threads'}`;
   summary.textContent = `${count} · ${page.width} × ${page.height} · ${(ms / 1000).toFixed(2)} s · CPU, ${threads}`;
-  result.hidden = false;
-  say(page.text ? `Done: ${count}.` : 'No text found.');
-  try {
-    await draw(page, data.id);
-  } catch (error) {
-    if (data.id === run) say(`Read the text, but this browser could not draw the picture: ${error.message}`, true);
-  }
+  const found = page.text
+    ? `Done: ${count} in ${name()}.`
+    : `No text found in ${name()}. If its text is small, crop the picture closer to it and try again.`;
+  say(`${found}${bitmap ? '' : ' This browser could not show the picture.'}${leftOut}`, !bitmap);
 });
 
-async function load(next) {
-  if (!next) return;
+// Reads one of the files given: the first of a kind it can read, else the first, to say what is wrong with it.
+function load(files) {
+  if (files.length === 0) return;
   if (down) return say(down, true);
-  const id = ++run;
-  file = next;
+  const kinds = picker.accept.split(',');
+  file = files.find(({ type }) => kinds.includes(type)) ?? files[0];
+  const others = files.length - 1;
+  leftOut = others === 0 ? '' : ` ${others} other ${others === 1 ? 'file was' : 'files were'} left out: OCRWorks reads one picture at a time.`;
+  // What is about to be hidden can't keep the focus.
+  if ([copy, text].includes(document.activeElement)) picker.focus();
   result.hidden = true;
   copy.hidden = true;
   summary.textContent = '';
-  if (loaded) reading();
+  if (most) reading();
   else say('Loading the text reader (about 14 MB, once)…');
-  try {
-    const bytes = await next.arrayBuffer();
-    if (id === run) worker.postMessage({ id, bytes }, [bytes]);
-  } catch (error) {
-    if (id === run) say(`Could not open this file: ${error.message}`, true);
-  }
+  worker.postMessage({ id: ++run, file });
 }
 
 copy.addEventListener('click', async () => {
+  say(''); // So that copying again is a change, and is announced again.
   try {
     await navigator.clipboard.writeText(text.textContent); // No clipboard at all on a page served over plain HTTP.
     say('Copied the text.');
@@ -99,7 +123,7 @@ copy.addEventListener('click', async () => {
 });
 
 picker.addEventListener('change', () => {
-  load(picker.files[0]);
+  load(Array.from(picker.files));
   picker.value = '';
 });
 
@@ -112,7 +136,7 @@ for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) {
     if (type === 'dragover') event.dataTransfer.dropEffect = 'copy';
     else depth = type === 'dragenter' ? depth + 1 : type === 'dragleave' ? Math.max(0, depth - 1) : 0;
     drop.classList.toggle('over', depth > 0);
-    if (type === 'drop') load(event.dataTransfer.files[0]);
+    if (type === 'drop') load(Array.from(event.dataTransfer.files));
   });
 }
 
@@ -120,7 +144,5 @@ window.addEventListener('paste', (event) => {
   const files = Array.from(event.clipboardData?.files ?? []);
   if (files.length === 0) return;
   event.preventDefault();
-  const pasted = files.find(({ type }) => type.startsWith('image/'));
-  if (pasted) load(pasted);
-  else say('The pasted file is not a picture.', true);
+  load(files);
 });
