@@ -1,10 +1,11 @@
 // The threaded WebAssembly build on four real threads against the one-thread build (which scripts/test-wasm.mjs holds
 // to the native command line): the same boxes, words and text in the redacted PDF. The pixels may round differently, as
-// this build has SIMD.
+// this build has SIMD. Then the same smaller PDF, give or take a step of a picture's quality.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
+import { photoPdf } from "./photo-pdf.mjs";
 import { browserGlobals } from "../../../scripts/wasm-threads-node.mjs";
 
 const THREADS = 4;
@@ -36,6 +37,18 @@ try {
     assert.deepEqual(many.text, one.text);
     console.log(`${name}: the same on ${THREADS} threads as on one`);
   }
+  const [one, many] = [single, threaded].map(({ Pdf }) => {
+    const pdf = new Pdf(photoPdf());
+    const made = pdf.shrink();
+    const out = { report: made.report, threads: made.device.threads };
+    made.free();
+    pdf.free();
+    return out;
+  });
+  assert.equal(many.threads, THREADS);
+  assert.equal(many.report.recoded, 2);
+  assert.ok(Math.abs(many.report.bytes_out / one.report.bytes_out - 1) < 0.05);
+  console.log(`photos: ${one.report.bytes_in} to ${one.report.bytes_out} bytes on one thread, ${many.report.bytes_out} on ${THREADS}`);
 } finally {
   await stop();
 }

@@ -661,3 +661,92 @@ fn lossy_webp_metadata() {
         Err(Error::Animated)
     ));
 }
+
+/// What another decoder makes of a JPEG, as RGB.
+fn seen(jpeg: &[u8]) -> RgbImage {
+    load_from_memory(jpeg).unwrap().to_rgb8()
+}
+fn furthest(a: &[u8], b: &[u8]) -> u8 {
+    a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap()
+}
+
+#[test]
+fn a_grey_jpeg_has_one_component_and_the_same_pixels() {
+    // Sides that fill their blocks and sides that don't, and enough rows for several bands.
+    for (w, h) in [(1, 1), (7, 9), (16, 16), (17, 33), (40, 300)] {
+        let mut seed = 7;
+        let grey: Vec<u8> = (0..w * h)
+            .map(|i| (i % w * 5 + random(&mut seed) % 20) as u8)
+            .collect();
+        let rgb: Vec<u8> = grey.iter().flat_map(|&v| [v; 3]).collect();
+        let one = Pixels::new(w, h, grey).unwrap();
+        let coded = one.jpeg(Quality::Fixed(85)).unwrap();
+        let sof = coded.bytes.windows(2).position(|b| b == [0xff, 0xc2]);
+        assert_eq!(coded.bytes[sof.unwrap() + 9], 1, "{w}×{h}: components");
+        assert_eq!(
+            load_from_memory(&coded.bytes).unwrap().color(),
+            image::ColorType::L8
+        );
+        let three = Pixels::new(w, h, rgb)
+            .unwrap()
+            .jpeg(Quality::Fixed(85))
+            .unwrap();
+        assert_eq!(seen(&coded.bytes), seen(&three.bytes), "{w}×{h}");
+        assert!(coded.bytes.len() < three.bytes.len());
+    }
+}
+
+#[test]
+fn alpha_decides_what_a_jpeg_has_to_get_right() {
+    // Noise that nobody sees takes a far lower quality than noise in the open.
+    let (w, h) = (160, 120);
+    let noise = gradient(w, h, 120);
+    let with = |clear: bool| {
+        let rgba = RgbaImage::from_fn(w, h, |x, y| {
+            let p = noise.get_pixel(x, y);
+            Rgba([p[0], p[1], p[2], if clear && x > 20 { 0 } else { 255 }])
+        });
+        let coded = Pixels::new(w, h, rgba.into_raw()).unwrap();
+        coded.jpeg(Quality::Target(80.)).unwrap()
+    };
+    let (open, hidden) = (with(false), with(true));
+    assert!(hidden.judged.unwrap().met());
+    assert!(
+        hidden.quality < open.quality,
+        "{} {}",
+        hidden.quality,
+        open.quality
+    );
+    let plain = Pixels::new(w, h, noise.into_raw()).unwrap();
+    let plain = plain.jpeg(Quality::Target(80.)).unwrap();
+    assert_eq!(plain.bytes, open.bytes, "opaque alpha changes nothing");
+}
+
+#[test]
+fn image_data_is_what_a_png_holds() {
+    for channels in [1u32, 3, 4] {
+        let data: Vec<u8> = (0..61 * 47 * channels).map(|i| (i * 7 / 3) as u8).collect();
+        let packed = Pixels::new(61, 47, data.clone()).unwrap().image_data();
+        let mut png = png::encode(&data, 61, 47, channels as usize, None);
+        assert_eq!(load_from_memory(&png).unwrap().as_bytes(), data);
+        let at = png.windows(4).position(|w| w == b"IDAT").unwrap() + 4;
+        assert_eq!(png.split_off(at)[..packed.len()], packed);
+    }
+}
+
+#[test]
+fn pixels_are_checked_and_only_shrink() {
+    assert!(Pixels::new(0, 5, vec![]).is_err());
+    assert!(Pixels::new(4, 4, vec![0; 32]).is_err(), "two channels");
+    assert!(Pixels::new(4, 4, vec![0; 50]).is_err(), "bytes left over");
+    assert!(matches!(
+        Pixels::new(20_000, 20_000, vec![]),
+        Err(Error::TooLarge { .. })
+    ));
+    let flat = || Pixels::new(40, 30, vec![90; 1200]).unwrap();
+    assert!(flat().shrink(41, 30).is_err() && flat().shrink(0, 3).is_err());
+    let small = flat().shrink(7, 5).unwrap();
+    assert_eq!((small.width(), small.height(), small.channels()), (7, 5, 1));
+    assert_eq!(furthest(small.data(), &[90; 35]), 0);
+    assert!(flat().jpeg(Quality::Fixed(0)).is_err());
+}
