@@ -8,6 +8,8 @@ use rayon::prelude::*;
 /// A picture ready to be coded at any quality: its DCT, eight times too large and not yet quantised.
 pub(crate) struct Picture<'a> {
     planes: [Plane; 3],
+    /// Written with its luma alone.
+    grey: bool,
     icc: Option<&'a [u8]>,
     width: usize,
     height: usize,
@@ -25,9 +27,18 @@ impl<'a> Picture<'a> {
     pub fn new(rgb: &[u8], width: usize, height: usize, icc: Option<&'a [u8]>) -> Self {
         Self {
             planes: transform(rgb, width, height),
+            grey: false,
             icc,
             width,
             height,
+        }
+    }
+
+    /// `rgb` as for [`Self::new`], all of it grey, to be coded as progressive with one component.
+    pub fn grey(rgb: &[u8], width: usize, height: usize) -> Self {
+        Self {
+            grey: true,
+            ..Self::new(rgb, width, height, None)
         }
     }
 
@@ -63,26 +74,31 @@ impl<'a> Picture<'a> {
 
     /// [`Self::write`] with each scan cut into `bands`.
     pub fn write_in(&self, coded: &Coded, bands: usize) -> Vec<u8> {
-        write(coded, self.width, self.height, self.icc, bands)
+        write(coded, self, bands)
     }
 }
 
-fn write(
-    Coded { tables, planes }: &Coded,
-    width: usize,
-    height: usize,
-    icc: Option<&[u8]>,
-    bands: usize,
-) -> Vec<u8> {
+fn write(Coded { tables, planes }: &Coded, picture: &Picture<'_>, bands: usize) -> Vec<u8> {
+    let Picture {
+        grey,
+        icc,
+        width,
+        height,
+        ..
+    } = *picture;
     let at_least: [Vec<[u64; 3]>; 3] =
         std::array::from_fn(|c| planes[c].blocks.par_iter().map(at_least).collect());
-    let scans = SCRIPT.map(|(comps, ss, se, ah, al)| Scan {
-        comps,
-        ss,
-        se,
-        ah,
-        al,
-    });
+    let scans: Vec<Scan> = SCRIPT
+        .iter()
+        .filter(|scan| !grey || scan.0.contains(&0))
+        .map(|&(comps, ss, se, ah, al)| Scan {
+            comps: if grey { &comps[..1] } else { comps },
+            ss,
+            se,
+            ah,
+            al,
+        })
+        .collect();
     // Model each band once into tokens and symbol counts, build each scan's tables, then write the tokens.
     let jobs: Vec<(usize, usize)> = (0..scans.len())
         .flat_map(|s| (0..bands).map(move |b| (s, b)))
@@ -127,18 +143,21 @@ fn write(
             segment(&mut out, 0xe2, &body);
         }
     }
-    for (id, table) in tables.iter().enumerate() {
+    for (id, table) in tables[..if grey { 1 } else { 2 }].iter().enumerate() {
         let mut body = vec![id as u8];
         body.extend(ZIGZAG.iter().map(|&n| table[n] as u8));
         segment(&mut out, 0xdb, &body);
     }
     let (w, h) = ((width as u16).to_be_bytes(), (height as u16).to_be_bytes());
+    let components: &[u8] = if grey {
+        &[1, 1, 0x11, 0]
+    } else {
+        &[3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]
+    };
     segment(
         &mut out,
         0xc2,
-        &[
-            8, h[0], h[1], w[0], w[1], 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1,
-        ],
+        &[&[8, h[0], h[1], w[0], w[1]], components].concat(),
     );
     for (s, scan) in scans.iter().enumerate() {
         for (class_id, table) in huffman[s].iter().enumerate() {
@@ -588,6 +607,20 @@ fn code_band(
 ) {
     let al = u32::from(scan.al);
     if scan.ss == 0 {
+        if let [c] = *scan.comps {
+            // Alone, a component is coded block by block, and only the blocks that hold picture.
+            let p = &planes[c];
+            let rows = band * p.real_down / bands..(band + 1) * p.real_down / bands;
+            let dc = |by: usize, bx: usize| i32::from(p.blocks[by * p.across + bx][0]) >> al;
+            let mut last = match rows.start {
+                0 => 0,
+                row => dc(row - 1, p.real_across - 1),
+            };
+            for (by, bx) in rows.flat_map(|by| (0..p.real_across).map(move |bx| (by, bx))) {
+                code_dc(scan, c, dc(by, bx), &mut last, sink);
+            }
+            return;
+        }
         let (down, across) = (planes[1].down, planes[1].across);
         let rows = band * down / bands..(band + 1) * down / bands;
         let mut last = [0i32; 3];
@@ -607,16 +640,7 @@ fn code_band(
                     for dy in 0..v {
                         for dx in 0..h {
                             let block = &p.blocks[(my * v + dy) * p.across + mx * h + dx];
-                            if scan.ah == 0 {
-                                let value = i32::from(block[0]) >> al;
-                                let diff = value - last[c];
-                                last[c] = value;
-                                let size = bit_length(diff.unsigned_abs());
-                                let bits = if diff < 0 { diff - 1 } else { diff };
-                                sink.symbol(usize::from(c > 0), size as u8, bits as u32, size);
-                            } else {
-                                sink.bits(&[((i32::from(block[0]) >> al) & 1) as u8]);
-                            }
+                            code_dc(scan, c, i32::from(block[0]) >> al, &mut last[c], sink);
                         }
                     }
                 }
@@ -647,6 +671,19 @@ fn code_band(
         }
     }
     ac.flush(sink);
+}
+
+/// A block's mean: its difference from the block before, or its next bit.
+fn code_dc(scan: &Scan, component: usize, value: i32, last: &mut i32, sink: &mut Tokens) {
+    if scan.ah == 0 {
+        let diff = value - *last;
+        *last = value;
+        let size = bit_length(diff.unsigned_abs());
+        let bits = if diff < 0 { diff - 1 } else { diff };
+        sink.symbol(usize::from(component > 0), size as u8, bits as u32, size);
+    } else {
+        sink.bits(&[(value & 1) as u8]);
+    }
 }
 
 /// libjpeg's progressive AC coding (jcphuff.c): an end-of-band run and its pending correction bits.

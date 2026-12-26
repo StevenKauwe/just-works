@@ -1,5 +1,5 @@
-//! pdfworks on the command line: a PDF's text, page thumbnails saved as `pdfworks.thumbnail`, and redacted PDFs saved
-//! as `pdfworks.redacted`.
+//! pdfworks on the command line: a PDF's text, page thumbnails saved as `pdfworks.thumbnail`, redacted PDFs saved as
+//! `pdfworks.redacted`, and smaller ones as `pdfworks.shrunk`.
 use clap::{Parser, Subcommand};
 use jw_store::cli::Save;
 use jw_store::{Spec, Store};
@@ -64,6 +64,29 @@ enum Command {
         /// Pixels to the inch of the new pages, 72 to 600.
         #[arg(long, default_value_t = 200)]
         dpi: u32,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        device: jw_device::cli::Device,
+        #[command(flatten)]
+        save: Save,
+    },
+    /// Write the same PDF in fewer bytes: the same pages, text, fonts, links, form fields, bookmarks and tags, and
+    /// pictures that still look the same. This is not redaction: hidden content may stay.
+    Shrink {
+        /// PDF path, store id or @name.
+        input: String,
+        /// The most pixels to the inch a picture keeps, where it is shown largest: 72 to 1200.
+        #[arg(long, default_value_t = 200)]
+        dpi: u32,
+        /// How close each picture must look to the original: medium, high, very-high, visually-lossless or a score
+        /// from 0 to 100.
+        #[arg(long, value_parser = pdfworks::target, default_value = "very-high")]
+        target: f64,
+        /// Leave every picture as it is, and only pack the file better.
+        #[arg(long, conflicts_with_all = ["dpi", "target"])]
+        lossless: bool,
         /// Print the report as JSON.
         #[arg(long)]
         json: bool,
@@ -225,6 +248,73 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
+        Command::Shrink {
+            input,
+            dpi,
+            target,
+            lossless,
+            json,
+            device,
+            save,
+        } => {
+            let ran = pdfworks::shrinking_device(device.device)?;
+            let (doc, recorded) = read(&input)?;
+            let options = pdfworks::Shrinking {
+                dpi,
+                target,
+                lossless,
+            };
+            let params = match lossless {
+                true => json!({"lossless": true}),
+                false => json!({"dpi": dpi, "target": target}),
+            };
+            let new = doc.shrink(&options).map_err(|e| e.to_string())?;
+            let saved = save.file(
+                Spec::new("pdfworks.shrunk", env!("CARGO_PKG_VERSION"), params).input(recorded),
+                "smaller.pdf",
+                |path| fs::write(path, &new.pdf).map_err(|e| format!("{}: {e}", path.display())),
+            )?;
+            let mut report = json!(new.report);
+            report["device"] = json!(ran);
+            saved.print(json, report);
+            if !json {
+                shrunk(&new.report);
+                eprintln!("device: {ran}");
+            }
+            Ok(())
+        }
+    }
+}
+
+fn shrunk(report: &pdfworks::ShrinkReport) {
+    if report.unchanged {
+        eprintln!(
+            "already as small as this makes it: the original, {} bytes",
+            report.bytes_in
+        );
+    } else {
+        eprintln!(
+            "{} bytes, {:.0}% of {}",
+            report.bytes_out,
+            100.0 * report.bytes_out as f64 / report.bytes_in as f64,
+            report.bytes_in
+        );
+    }
+    let mut notes = vec![
+        format!(
+            "{} coded again ({} with fewer pixels)",
+            report.recoded, report.resized
+        ),
+        format!("{} small already", report.small_already),
+    ];
+    for (why, n) in &report.left_alone {
+        notes.push(format!("{n} left alone: {why}"));
+    }
+    if report.pictures > 0 {
+        eprintln!("{} pictures: {}", report.pictures, notes.join("; "));
+    }
+    if let (Some(part), false) = (&report.pdf_a, report.unchanged) {
+        eprintln!("it says it is a PDF/A-{part}: whether it still is was not checked");
     }
 }
 

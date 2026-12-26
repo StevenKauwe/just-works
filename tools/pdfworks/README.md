@@ -1,9 +1,10 @@
 # PDFWorks
 
-PDFs read and redacted on the device. PDFWorks opens a PDF and gives you the text of each page, in lines with spaces
-between words, and a picture of any page as a PNG that fits a box: a thumbnail for a list, or a large preview. Give it
-boxes or phrases to black out and it makes a new PDF that doesn't hold what was there
-([Redaction](#redaction)). It runs in Rust natively and in a browser as WebAssembly, so a PDF someone picks never has
+PDFs read, shrunk and redacted on the device. PDFWorks opens a PDF and gives you the text of each page, in lines with
+spaces between words, and a picture of any page as a PNG that fits a box: a thumbnail for a list, or a large preview.
+Give it boxes or phrases to black out and it makes a new PDF that doesn't hold what was there
+([Redaction](#redaction)). Ask it for a smaller file and you get the same PDF in fewer bytes
+([Shrinking](#shrinking)). It runs in Rust natively and in a browser as WebAssembly, so a PDF someone picks never has
 to leave their machine: no server, no service, no upload.
 
 Parsing, fonts and drawing are [hayro](https://github.com/LaurenzV/hayro) (MIT OR Apache-2.0), pure Rust with
@@ -46,12 +47,28 @@ made.free();
 pdf.free();
 ```
 
-`just pdfworks wasm` builds `pkg/web/` (6.0 MB of WebAssembly, 2.3 MB gzipped, 1.8 MB with Brotli; most of
-it is hayro's decoders and the built-in fonts). Load it only on the page that works with PDFs, in a Web Worker so the
-page stays responsive. `just pdfworks threads` builds `pkg-threaded/`, which redacts several pages at once on a
-cross-origin-isolated page: call `await initThreadPool(4)` once after `init()`. Use four threads, not every core
-([Speed](#speed)). `just pdfworks web` builds a demo page into `dist/`: drop a PDF on it, see every page with its text,
-copy or download the text, type phrases or drag boxes, and download the redacted PDF.
+A smaller PDF:
+
+```js
+import init, { Pdf } from './pkg/pdfworks_wasm.js';
+await init();
+
+const pdf = new Pdf(new Uint8Array(await file.arrayBuffer()));
+const small = pdf.shrink(); // or { dpi: 150, target: 70 }, or { lossless: true }; throws an Error if it won't
+console.log(small.report.bytes_in, small.report.bytes_out);
+link.href = URL.createObjectURL(new Blob([small.pdf], { type: 'application/pdf' }));
+link.download = 'smaller.pdf';
+small.free();
+pdf.free();
+```
+
+`just pdfworks wasm` builds `pkg/web/` (6.6 MB of WebAssembly, 2.5 MB gzipped, 1.9 MB with Brotli; most of it is
+hayro's decoders and the built-in fonts). Load it only on the page that works with PDFs, in a Web Worker so the page
+stays responsive. `just pdfworks threads` builds `pkg-threaded/`, which redacts several pages, and shrinks several
+pictures, at once on a cross-origin-isolated page: call `await initThreadPool(4)` once after `init()`. Use four
+threads, not every core ([Speed](#speed)). `just pdfworks web` builds a demo page into `dist/`: drop a PDF on it, see
+every page with its text, copy or download the text, make it smaller, type phrases or drag boxes, and download the new
+PDF.
 
 ## On the command line
 
@@ -60,12 +77,13 @@ just pdfworks cli text leaflet.pdf                 # every page, a form feed bet
 just pdfworks cli text leaflet.pdf --page 2 --json
 just pdfworks cli thumbnail leaflet.pdf --page 1 --width 256 --height 256 --out page-1.png --json
 just pdfworks cli redact leaflet.pdf --find "magenta kite" --box 1:72,90,200,24 --out redacted.pdf
+just pdfworks cli shrink leaflet.pdf --out smaller.pdf                   # --dpi 150 --target high, or --lossless
 ```
 
 The input can be a path, store id or `@name`. `--box` is PAGE:X,Y,WIDTH,HEIGHT in points from the top left, pages
 counted from 1; both options can be given many times. `thumbnail` saves the PNG as `pdfworks.thumbnail`, and `redact`
-the PDF as `pdfworks.redacted`, in the [just-works store](../../docs/store.md), which records how many phrases were
-given and never what they were; `--no-store --out FILE` only writes the file.
+the PDF as `pdfworks.redacted`, and `shrink` as `pdfworks.shrunk`, in the [just-works store](../../docs/store.md),
+which records how many phrases were given and never what they were; `--no-store --out FILE` only writes the file.
 
 ## In Rust
 
@@ -77,6 +95,8 @@ std::fs::write("page-1.png", &thumb.png)?;
 
 let what = pdfworks::Redaction { find: vec!["magenta kite".into()], ..Default::default() };
 std::fs::write("redacted.pdf", &doc.redact(&what)?.pdf)?;
+
+std::fs::write("smaller.pdf", &doc.shrink(&pdfworks::Shrinking::default())?.pdf)?;
 ```
 
 ## Redaction
@@ -126,6 +146,91 @@ result and looks for them in each encoding the input used, reads the text again,
 after. `just pdfworks browser` does the same through the page in Chromium. pdf.js and Apple's PDFKit read the results;
 Acrobat, Safari and Firefox are untested.
 
+## Shrinking
+
+`shrink` makes the same PDF in fewer bytes: the same pages, text, fonts, links, form fields, bookmarks, attached files
+and tags. It writes the file's objects anew instead of drawing the pages, so text stays text and lines stay sharp.
+
+1. **Pack.** Objects nothing refers to go, with every earlier revision of the file. Streams that are the same become
+   one. What is stored plainly or in an old coding is deflated, and the rest of the objects go into compressed object
+   streams.
+2. **Pictures.** Follow every page, form, pattern, soft mask and note to find the largest size each picture is shown at,
+   and drop the pixels beyond `dpi` there (200 unless you say; 72 to 1200). Then find the lowest JPEG quality at which
+   that picture still looks the same: [ImageWorks](../imageworks) scores it against the pixels it was made from
+   (SSIMULACRA2, `target` 80 of 100 unless you say). Flat art that is smaller without loss is kept exact. A picture is
+   replaced only if the new one is at least 10% smaller; its soft mask is shrunk with it; its colour profile stays.
+   `lossless` skips this step.
+3. **Check.** Read the new file back and compare it with the original: every object and how they are joined, every
+   stream's unpacked bytes, the pictures aside, and each page's size, text and looks. Both are drawn at 96 dots per
+   inch, and no square of 16 × 16 pixels may differ by more than 12 of 255 in its mean colour. The largest difference in
+   the files below was 4.1, and `report.furthest` tells yours. If anything is off you get an error and no file.
+
+When the result isn't at least 1% smaller you get the original back, byte for byte, and `report.unchanged` says so. The
+file never gets larger.
+
+**Shrinking is not redaction.** Hidden text, what lies under a black box, metadata and attached files stay. Old
+revisions and unused objects go, but nothing promises that. To take something out, [redact](#redaction).
+
+### How small, how close, how fast
+
+The share of the original's size, and in brackets the lowest score of the first six pages against the original's
+(SSIMULACRA2, drawn by PDFium at 150 dots per inch; 70 is hard to notice, 90 the same side by side). The files are made
+up: museum photos in the public domain, generated scans, slides and reports, and plain text.
+
+| | Original | PDFWorks | `--dpi 150 --target high` | `--lossless` | Ghostscript's printer pictures* | Ghostscript's ebook pictures* | Apple Quartz |
+|---|---|---|---|---|---|---|---|
+| 5 pages of photos | 15.2 MB | **12%** (83) | 7% (76) | 100% | 26% (90) | 4% (69) | 11% (63) |
+| 9-page report with photos | 1.9 MB | **23%** (86) | 14% (74) | 99% | 99% (100) | 9% (73) | 25% (39) |
+| Slides | 12.3 MB | **8%** (79) | 5% (69) | 99% | 16% (90) | 3% (64) | 15% (64) |
+| Pictures with soft masks | 11.9 MB | **3%** (86) | 2% (83) | 98% | 11% (95) | 2% (75) | 12% (73) |
+| Colour scan, 4 pages | 13.8 MB | **25%** (82) | 11% (76) | 100% | 100% (100) | 5% (64) | 19% (61) |
+| Grey scan, 5 pages | 15.2 MB | **25%** (84) | 10% (77) | 100% | 100% (100) | 6% (69) | 23% (70) |
+| 158 pages of text | 0.5 MB | **87%** (100) | 87% (100) | 87% | 87% (100) | 87% (100) | 188% (57) |
+| 1-bit scan, 5 pages | 0.4 MB | **93%** (100) | 93% (100) | 93% | 59% | 59% | 420% |
+| CMYK photo | 2.3 MB | 100% (left alone) | 100% | 100% | 100% (100) | 10% (95) | 27% (68) |
+
+\* Stand-ins, as Ghostscript wasn't at hand: its documented picture settings (300 and 150 dots per inch, bicubic, JPEG
+quality from its presets) redone with Pillow, then our own packing. A real run will differ. Apple Quartz is the "Reduce
+File Size" filter of macOS.
+
+| Shrinking | Native, 1 thread | Native, 12 | WebAssembly, 1 thread | WebAssembly, 4 |
+|---|---|---|---|---|
+| 5 pages of photos | 2.0 s | 0.45 s | 5.0 s | 0.9 s |
+| 9-page report with photos | 0.47 s | 0.12 s | 1.1 s | 0.3 s |
+| Slides | 1.8 s | 0.44 s | 5.7 s | 1.5 s |
+| Pictures with soft masks | 1.5 s | 0.52 s | 3.8 s | 1.2 s |
+| Colour scan, 4 pages | 5.9 s | 1.0 s | 17.8 s | 2.6 s |
+| Grey scan, 5 pages | 2.4 s | 0.45 s | 6.2 s | 1.3 s |
+| 158 pages of text | 1.7 s | 0.30 s | 2.8 s | 2.3 s |
+
+An Apple M2 Max, load average 9 to 20, the whole command natively (best of 3) and the WebAssembly in Node (best of 2).
+It is the threaded build that has SIMD, so photos can gain more than four times from its four threads. Text gains
+little from threads in WebAssembly, as in [Speed](#speed).
+
+There is no GPU path (`--device gpu` says so): unpacking and Huffman coding don't suit one, hayro draws the check on the
+CPU, and no step stood out enough to move by itself.
+
+### What it doesn't do
+
+- **Kinds it leaves alone**, and counts in `report.left_alone`: 1-bit pictures and stencils (scans in black and white),
+  CMYK, Indexed, Lab, spot colours, JPEG 2000, 16-bit and other depths, a Decode array, a colour-key or stencil mask, a
+  profile that doesn't match its picture, pictures over 50 megapixels, damaged ones, and filters it doesn't know.
+  Pictures drawn inside the page's own instructions (inline) aren't looked at or counted.
+- **A picture keeps its pixels, and may still be coded again,** when some place it is shown can't be followed (a font
+  made of drawings, a form nothing draws), or when its soft mask has another size, a matte colour, or another picture.
+- **Refused:** a signed PDF, as any change breaks the signature; a protected one, even if it opens without a password,
+  as the copy would lose its protection; PDF/A-1, which allows no object streams; one that says a thing twice, as
+  readers differ on which counts; and one with a stream that unpacks to more than 256 MiB, 4 GiB of streams in all, or
+  2 GiB of drawing instructions counted as often as they are drawn.
+- **PDF/A-2 to 4** are shrunk and `report.pdf_a` names the part. Whether the new file still conforms isn't checked.
+- **"Fast web view"** (a file ordered so that page 1 shows while the rest arrives) is lost.
+- **It needs a reader of PDF 1.5 or later** (2003).
+- **JPEGs lose a little each time.** Shrink from the original, not from a shrunk copy.
+
+`crates/pdfworks/tests/shrink.rs` holds files made to go wrong for each of these, among them pictures in sixteen kinds
+of place, bombs, circles and lying lengths. pdf.js, PDFium and Apple's PDFKit read the same text, links, form fields,
+bookmarks, attached files and tags from the files above before and after; Acrobat is untested.
+
 ## What it does
 
 1. Refuse anything that doesn't start like a PDF, or is over 256 MiB.
@@ -170,8 +275,9 @@ allocator has a single lock and drawing text allocates a lot; we haven't proved 
 
 ## Licences
 
-PDFWorks is MIT OR Apache-2.0. hayro builds in two sets of data under BSD licences, PDFium's Foxit substitutes for
-the standard fonts and Adobe's CMaps for Chinese, Japanese and Korean text. Redaction adds Unicode's tables (Unicode
-License v3) and jpeg-encoder, and this software is based in part on the work of the Independent JPEG Group. The
-notices are in [LICENSE-third-party](LICENSE-third-party). Ship that file with a pdfworks binary or the WebAssembly;
-`just pdfworks web` copies it beside the engine.
+PDFWorks is MIT OR Apache-2.0. hayro builds in two sets of data under BSD licences, PDFium's Foxit substitutes for the
+standard fonts and Adobe's CMaps for Chinese, Japanese and Korean text. Redaction adds Unicode's tables (Unicode
+License v3) and jpeg-encoder, shrinking adds ImageWorks with the constants of ssimulacra2 (BSD-2-Clause), and this
+software is based in part on the work of the Independent JPEG Group. The notices are in
+[LICENSE-third-party](LICENSE-third-party). Ship that file with a pdfworks binary or the WebAssembly; `just pdfworks
+web` copies it beside the engine.
