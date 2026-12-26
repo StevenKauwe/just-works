@@ -38,7 +38,7 @@ pub trait Weight {
     fn to_f32(&self) -> Result<Vec<f32>>;
 }
 
-type Pipeline = wgpu::ComputePipeline;
+pub type Pipeline = wgpu::ComputePipeline;
 
 /// Bind groups cached per dispatch, each with the pipeline and buffers it was made for.
 pub type Groups = Vec<(Pipeline, Vec<Buffer>, BindGroup, Buffer, BindGroup)>;
@@ -113,7 +113,7 @@ pub struct Gpu {
     busy: Mutex<()>,
     /// The first device-lost or uncaptured wgpu error, reported by the next call.
     failure: Arc<Mutex<Option<String>>>,
-    /// The tensor GEMM's input as f16, grown to the largest so far (bind groups keep older ones).
+    /// A kernel's input as f16, grown to the largest so far (bind groups keep older ones).
     halves: Mutex<Option<Buffer>>,
 }
 
@@ -212,11 +212,9 @@ struct Fast {
     gemm: Option<Vec<Pipeline>>,
     layer_norm: Option<Pipeline>,
     conv_glu: Option<Pipeline>,
-    /// Flash attention: `flash.wgsl` (F = 8, head_dim 32..64) or `flash_f16.wgsl` (F = 16,
-    /// head_dim ≤ 64), both in steps of 4.
-    attention: Option<Pipeline>,
-    /// F of the kept flash attention, independent of the GEMM's probe; 0 without it.
-    attention_size: usize,
+    /// Attention for heads of 64 without relative positions, on 8×8 matrices (`flash.wgsl`): what lays its operands
+    /// out as matrices, and the attention.
+    attention: Option<[Pipeline; 2]>,
     /// Flash attention with relative positions for head_dim ≤ 128.
     relative: Option<Pipeline>,
     /// The GEMM on the Metal 4 tensor API, in place of the 8×8 one at any size.
@@ -476,6 +474,54 @@ impl Gpu {
         } else {
             Kernels::Matrix16
         };
+        if size == 8 {
+            self.enable_flash().await?;
+        }
+        Ok(())
+    }
+
+    /// Takes up `flash.wgsl` if it builds here and gives the portable kernel's results.
+    async fn enable_flash(&mut self) -> Result<()> {
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let internal = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let kernels = self.kernels(include_str!("flash.wgsl"), ["pack", "flash"]);
+        let errors = [internal.pop().await, validation.pop().await];
+        if errors.iter().any(Option::is_some) {
+            return Ok(());
+        }
+        // Keys that grow, so that later ones take over from what was summed before, and rows that don't fill a step.
+        let (t, heads, ch) = (70, 2, 128);
+        let mut state = 1u32;
+        let qkv: Vec<f32> = (0..t * 3 * ch)
+            .map(|i| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let v = (state >> 16) as f32 / 32768. - 1.;
+                let row = i / (3 * ch);
+                if (ch..2 * ch).contains(&(i % (3 * ch))) {
+                    v * (1 + row / 8) as f32
+                } else {
+                    v
+                }
+            })
+            .collect();
+        let qkv = self.upload(&qkv)?;
+        let mut answers = Vec::new();
+        for kernels in [None, Some(kernels)] {
+            self.fast.attention = kernels;
+            let (out, read) = (self.buffer(t * ch), self.readback(t * ch));
+            let mut groups = Groups::new();
+            let run = self.run(&mut groups, &out, &read, t * ch, |p| {
+                p.attention(&qkv, None, None, &self.spare, &out, t, heads, 64);
+            });
+            answers.push(run.await?);
+        }
+        if !answers[0]
+            .iter()
+            .zip(&answers[1])
+            .all(|(a, b)| (a - b).abs() < 5e-3)
+        {
+            self.fast.attention = None;
+        }
         Ok(())
     }
 
@@ -498,13 +544,20 @@ impl Gpu {
         self.tier
     }
 
-    /// A buffer of at least `len` f16s for the tensor GEMM's input.
+    /// A buffer of at least `len` f16s for a kernel's input laid out anew.
     fn halves(&self, len: usize) -> Buffer {
         let mut halves = self.halves.lock().unwrap_or_else(PoisonError::into_inner);
         if halves.as_ref().is_none_or(|h| h.size() < 2 * len as u64) {
             *halves = Some(self.buffer(len.div_ceil(2)));
         }
         halves.clone().unwrap()
+    }
+
+    /// A caller's own kernels for `Pass::run`: the `entries` of a WGSL module that binds its buffers in group 0 and
+    /// up to 8 words of parameters as the uniform buffer at group 1, binding 0.
+    pub fn kernels<const N: usize>(&self, source: &str, entries: [&str; N]) -> [Pipeline; N] {
+        let module = module(&self.device, source);
+        entries.map(|entry| pipeline(&self.device, &module, entry, &[]))
     }
 
     /// An uninitialized storage buffer of `len` f32s.
@@ -795,13 +848,8 @@ impl Gpu {
     }
 
     fn flash(&self, head_dim: usize, relative: bool) -> Option<&Pipeline> {
-        let (k, min, max, step) = match (relative, self.fast.attention_size) {
-            (true, _) => (&self.fast.relative, 8, 128, 8),
-            (false, 8) => (&self.fast.attention, 32, 64, 4),
-            (false, _) => (&self.fast.attention, 4, 64, 4),
-        };
-        k.as_ref()
-            .filter(|_| (min..=max).contains(&head_dim) && head_dim.is_multiple_of(step))
+        let k = self.fast.relative.as_ref();
+        k.filter(|_| relative && (8..=128).contains(&head_dim) && head_dim.is_multiple_of(8))
     }
 
     /// Whether the portable path has a flash kernel for heads of `head_dim`.
@@ -1021,6 +1069,8 @@ fn fail(failure: &Mutex<Option<String>>, message: String) {
         .get_or_insert(message);
 }
 
+/// Queries a workgroup of `flash.wgsl` takes.
+const FLASH_ROWS: usize = 8;
 /// Keys per workgroup of `Pass::attend`.
 const ATTEND_KEYS: usize = 256;
 
@@ -1159,8 +1209,15 @@ impl<'a> Pass<'a> {
         self.marked += 1;
     }
 
-    /// Dispatches `kernel` with `buffers` bound in order and `params` as immediates.
-    fn run(&mut self, kernel: &Pipeline, buffers: &[&Buffer], params: &[u32], size: [usize; 3]) {
+    /// Dispatches `kernel` with `buffers` bound in order and `params` as immediates: one of these kernels, or a
+    /// caller's own (`Gpu::kernels`).
+    pub fn run(
+        &mut self,
+        kernel: &Pipeline,
+        buffers: &[&Buffer],
+        params: &[u32],
+        size: [usize; 3],
+    ) {
         let cached = |(k, b, _, _, _): &(Pipeline, Vec<Buffer>, BindGroup, Buffer, BindGroup)| {
             k == kernel && b.iter().eq(buffers.iter().copied())
         };
@@ -1646,6 +1703,17 @@ impl<'a> Pass<'a> {
         };
         let scale = (1.0 / (head_dim as f32).sqrt()).to_bits();
         let params = [t as u32, ch, head_dim as u32, scale, a, b, c, d];
+        if let (Some([pack, flash]), 64, 0) = (&self.gpu.fast.attention, head_dim, d) {
+            let rows = t.next_multiple_of(32);
+            let packed = self.gpu.halves(3 * rows * ch as usize);
+            self.run(pack, &[qk, v, &packed], &params, [rows / 16, heads, 1]);
+            return self.run(
+                flash,
+                &[&packed, o],
+                &params,
+                [t.div_ceil(FLASH_ROWS), heads, 1],
+            );
+        }
         let pos = pos.unwrap_or(qk);
         if let Some(k) = self.gpu.flash(head_dim, d == 1) {
             let buffers: &[&Buffer] = if d == 1 {

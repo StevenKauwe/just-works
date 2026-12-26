@@ -266,6 +266,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a8241f3ebb85c056b509d4327ad0358fbbba6ffb340bf388f26350aeda225b1"
 
 [[package]]
+name = "birefnet"
+version = "0.1.0"
+dependencies = [
+ "half",
+ "jw-device",
+ "pollster 1.0.3",
+ "rayon",
+ "serde",
+ "serde_json",
+ "speechworks-gpu",
+]
+
+[[package]]
 name = "bit-set"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -946,6 +959,45 @@ dependencies = [
  "cueworks-timing",
  "serde_json",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "cutoutworks"
+version = "0.1.0"
+dependencies = [
+ "birefnet",
+ "fast_image_resize",
+ "imageworks",
+ "jw-device",
+ "jw-store",
+ "pollster 1.0.3",
+ "rayon",
+ "serde",
+ "sha2",
+]
+
+[[package]]
+name = "cutoutworks-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "cutoutworks",
+ "jw-device",
+ "jw-store",
+ "pollster 1.0.3",
+ "serde_json",
+]
+
+[[package]]
+name = "cutoutworks-wasm"
+version = "0.1.0"
+dependencies = [
+ "cutoutworks",
+ "serde",
+ "serde-wasm-bindgen",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "wasm-bindgen-rayon",
 ]
 
 [[package]]
@@ -2437,6 +2489,7 @@ dependencies = [
 name = "ocrworks-wasm"
 version = "0.1.0"
 dependencies = [
+ "js-sys",
  "ocrworks",
  "serde",
  "serde-wasm-bindgen",

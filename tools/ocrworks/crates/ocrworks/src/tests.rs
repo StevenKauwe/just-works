@@ -40,14 +40,17 @@ fn a_sideways_photo_is_turned_upright() {
 
 #[test]
 fn refuses_what_is_not_an_image() {
-    assert!(matches!(
-        Image::decode(b"hello, not an image"),
-        Err(Error::NotImage(_))
-    ));
-    assert!(matches!(
-        Image::decode(&STRAIGHT[..200]),
-        Err(Error::NotImage(_))
-    ));
+    for bytes in [
+        &b""[..],
+        b"hello, not an image",
+        b"GIF89a\x01\0\x01\0\0\0\0;",
+    ] {
+        assert!(matches!(Image::decode(bytes), Err(Error::NotImage(_))));
+    }
+    // Cut short in the header, and in the pixels.
+    for bytes in [&STRAIGHT[..20], &STRAIGHT[..200], &TILTED[..20]] {
+        assert!(matches!(Image::decode(bytes), Err(Error::Damaged(_))));
+    }
     assert_eq!(
         Image::decode(&vec![0; MAX_BYTES + 1]).err(),
         Some(Error::TooLarge(MAX_BYTES + 1))
