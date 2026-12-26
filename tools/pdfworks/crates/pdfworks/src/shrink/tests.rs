@@ -1,6 +1,8 @@
-//! The two parts the tests from outside can't reach: the check against files that are wrong, and the sum LZW data comes to.
-use super::{check, graph::Graph, lzw_length};
+//! What the tests from outside can't reach: the check against files that are wrong, what happens when it refuses new
+//! pictures, and the sum LZW data comes to.
+use super::{New, Report, Shrunk, check, graph::Graph, lzw_length, repack};
 use crate::{Error, open};
+use std::collections::HashMap;
 
 fn file(content: &str, page: &str, name: &str) -> Vec<u8> {
     format!(
@@ -34,7 +36,7 @@ fn the_check_refuses_whatever_changed() {
     let content = "q 90 0 0 90 50 50 cm /P Do Q BT /F 12 Tf 9 9 Td (Blue Heron) Tj ET";
     let old = open(shown(content, "", "a", 40, b'A')).unwrap();
     let graph = Graph::read(&old.pdf).unwrap();
-    let check = |new: &[u8]| check::check(&old, &graph, new);
+    let check = |new: &[u8]| check::check(&old, &graph, new, 1600);
 
     assert_eq!(check(&shown(content, "", "a", 40, b'A')), Ok(0.0));
     // Fewer pixels, and a shade off: a picture may be.
@@ -62,6 +64,43 @@ fn the_check_refuses_whatever_changed() {
     for (what, new) in wrong {
         assert_eq!(check(&new), Err(Error::Unproven), "{what}");
     }
+}
+
+#[test]
+fn pictures_that_spoil_a_page_are_put_back() {
+    let content = "q 90 0 0 90 50 50 cm /P Do Q %".to_string() + &" ".repeat(9000);
+    let bytes = shown(&content, "", "a", 40, b'A');
+    let old = open(bytes.clone()).unwrap();
+    let graph = Graph::read(&old.pdf).unwrap();
+    let settled = |value: u8| {
+        let picture = New {
+            data: vec![value; 40 * 40],
+            without: &[],
+            with: String::new(),
+        };
+        let coded = graph
+            .streams()
+            .filter(|(_, s)| super::picture::is(s.dict()))
+            .map(|(id, _)| id)
+            .zip([picture])
+            .collect();
+        let report = Report {
+            recoded: 1,
+            resized: 1,
+            ..Report::default()
+        };
+        let new = repack(&graph).unwrap();
+        old.settle(&graph, new, coded, &HashMap::new(), report)
+            .unwrap()
+    };
+    let counts = |s: &Shrunk| (s.report.recoded, s.report.resized, s.report.put_back);
+    let close = settled(b'E');
+    assert_eq!(counts(&close), (1, 1, 0));
+    assert!(close.report.furthest > 3.0);
+    let far = settled(b'Z');
+    assert_eq!(counts(&far), (0, 0, 1));
+    assert!(!far.report.unchanged && far.report.furthest == 0.0);
+    assert!(far.pdf.len() < bytes.len() / 2);
 }
 
 /// LZW as PDF has it, with the width changing one code early or not.

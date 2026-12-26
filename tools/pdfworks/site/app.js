@@ -122,7 +122,8 @@ function bytesLine(bytes) {
 function shrunk({ shrunk: bytes, report }) {
   pack.disabled = false;
   const left = Object.entries(report.left_alone).map(([why, n]) => `${n} (${why})`);
-  const kept = left.length ? ` Pictures of a kind it leaves alone: ${left.join(', ')}.` : '';
+  const back = report.put_back ? ` Pictures put back as they were, because a page looked different: ${report.put_back}.` : '';
+  const kept = (left.length ? ` Pictures it leaves alone: ${left.join(', ')}.` : '') + back;
   if (report.unchanged) {
     told(saving, `This PDF is already about as small as it gets here: ${bytesLine(report.bytes_in)}.${kept}`);
     return;

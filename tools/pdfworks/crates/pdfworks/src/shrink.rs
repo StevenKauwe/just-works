@@ -32,8 +32,6 @@ const SMALLER: f64 = 0.99;
 /// The most bytes one stream may unpack to, and all of them.
 const MOST_UNPACKED: u64 = 256 << 20;
 const MOST_IN_ALL: u64 = 4 << 30;
-/// The most pixels a picture may say it has: more than an A0 sheet scanned at 600 dots per inch.
-const MOST_PIXELS: u64 = 600_000_000;
 /// Pictures are worked on together up to this many pixels, so that memory stays bounded on any number of cores.
 const TOGETHER: u64 = 50_000_000;
 
@@ -84,6 +82,8 @@ pub struct Report {
     pub small_already: usize,
     /// Pictures left alone because they are of a kind that isn't coded again, by kind.
     pub left_alone: BTreeMap<&'static str, usize>,
+    /// Pictures that were coded again and then put back as they were, because a page came out looking different.
+    pub put_back: usize,
     /// Streams that were copies of another.
     pub copies: usize,
     /// References to objects the file doesn't have.
@@ -123,51 +123,88 @@ impl Document {
             ..Report::default()
         };
         // First of all, so that nothing below unpacks more than it can hold.
-        let mut new = repack(&graph)?;
+        let new = repack(&graph)?;
         let placed = Placed::read(&self.pdf);
         if placed.drawn > placed::MOST_DRAWN {
             return Err(Error::Unpacks);
         }
         let copies = graph.copies();
         report.copies = copies.len();
-        if !options.lossless {
-            recode(&graph, &placed, &copies, options, &mut new, &mut report);
-        }
+        let coded = if options.lossless {
+            HashMap::new()
+        } else {
+            recode(&graph, &placed, &copies, options, &new, &mut report)
+        };
+        self.settle(&graph, new, coded, &copies, report)
+    }
 
+    /// Write the file with the `coded` pictures over what is `new` anyway, and check it: once more with the pictures it
+    /// had, if a page looks wrong.
+    fn settle(
+        &self,
+        graph: &Graph<'_>,
+        mut new: HashMap<Id, New>,
+        coded: HashMap<Id, New>,
+        copies: &HashMap<Id, Id>,
+        mut report: Report,
+    ) -> Result<Shrunk, Error> {
+        let bytes = self.pdf.data().as_ref();
+        let largest = largest(graph);
+        let mut before: Vec<(Id, Option<New>)> = coded
+            .into_iter()
+            .map(|(id, picture)| (id, new.insert(id, picture)))
+            .collect();
         let version = self.pdf.version();
         let version = match version {
             hayro::hayro_syntax::PdfVersion::Pdf20 => "2.0",
             _ => "1.7",
         };
-        let pdf = graph::write(&graph, &new, &copies, version);
-        if pdf.len() as f64 > SMALLER * bytes.len() as f64 {
-            return Ok(Shrunk {
-                pdf: bytes.to_vec(),
-                report: Report {
-                    bytes_out: bytes.len(),
-                    unchanged: true,
-                    recoded: 0,
-                    resized: 0,
-                    copies: 0,
-                    ..report
-                },
-            });
+        loop {
+            let pdf = graph::write(graph, &new, copies, version);
+            if pdf.len() as f64 > SMALLER * bytes.len() as f64 {
+                return Ok(Shrunk {
+                    pdf: bytes.to_vec(),
+                    report: Report {
+                        bytes_out: bytes.len(),
+                        unchanged: true,
+                        recoded: 0,
+                        resized: 0,
+                        copies: 0,
+                        ..report
+                    },
+                });
+            }
+            match check::check(self, graph, &pdf, largest) {
+                Ok(furthest) => {
+                    report.furthest = furthest;
+                    report.bytes_out = pdf.len();
+                    return Ok(Shrunk { pdf, report });
+                }
+                Err(Error::Unproven) if !before.is_empty() => {
+                    for (id, old) in before.drain(..) {
+                        match old {
+                            Some(old) => new.insert(id, old),
+                            None => new.remove(&id),
+                        };
+                    }
+                    report.put_back = std::mem::take(&mut report.recoded);
+                    report.resized = 0;
+                }
+                Err(e) => return Err(e),
+            }
         }
-        report.furthest = check::check(self, &graph, &pdf)?;
-        report.bytes_out = pdf.len();
-        Ok(Shrunk { pdf, report })
     }
 }
 
-/// Put a new picture into `new` for each that is worth it.
+/// A new picture (and mask) for each that is worth it, in place of what `new` has for it.
 fn recode(
     graph: &Graph<'_>,
     placed: &Placed,
     copies: &HashMap<Id, Id>,
     options: &Options,
-    new: &mut HashMap<Id, New>,
+    new: &HashMap<Id, New>,
     report: &mut Report,
-) {
+) -> HashMap<Id, New> {
     let masks: HashMap<Id, Id> = graph
         .streams()
         .filter(|(_, s)| picture::is(s.dict()))
@@ -189,7 +226,11 @@ fn recode(
     report.pictures = pictures.len();
     pictures.sort_by_key(|p| p.2);
 
+    let drawable = largest(graph) <= check::MOST_PIXELS;
     let one = |&(id, stream, _): &(Id, &Stream<'_>, u64)| {
+        if !drawable {
+            return Err("in a file with a picture too large to draw");
+        }
         let old = picture::read(stream)?;
         // A stream and its copies, which become one.
         let all = |id: Id| same.get(&id).into_iter().flatten().copied().chain([id]);
@@ -238,6 +279,7 @@ fn recode(
         done.par_extend(some.par_iter().map(one));
         rest = after;
     }
+    let mut coded = HashMap::new();
     for result in done {
         match result {
             Err(why) => *report.left_alone.entry(why).or_default() += 1,
@@ -245,18 +287,25 @@ fn recode(
             Ok((id, mask_id, Some(made))) => {
                 report.recoded += 1;
                 report.resized += usize::from(made.resized);
-                new.insert(id, made.picture);
+                coded.insert(id, made.picture);
                 if let Some((id, mask)) = mask_id.zip(made.mask) {
-                    new.insert(id, mask);
+                    coded.insert(id, mask);
                 }
             }
         }
     }
+    coded
 }
 
 fn pixels(dict: &Dict<'_>) -> u64 {
     let side = |key: &str| u64::from(dict.get::<u32>(key).unwrap_or_default());
     side("Width").saturating_mul(side("Height"))
+}
+
+/// The most pixels any picture says it has.
+fn largest(graph: &Graph<'_>) -> u64 {
+    let pictures = graph.streams().filter(|(_, s)| picture::is(s.dict()));
+    pictures.map(|(_, s)| pixels(s.dict())).max().unwrap_or(0)
 }
 
 /// The part of PDF/A the file's metadata says it follows.
@@ -278,9 +327,6 @@ fn repack(graph: &Graph<'_>) -> Result<HashMap<Id, New>, Error> {
     let packed = streams
         .par_iter()
         .map(|&(id, stream)| {
-            if picture::is(stream.dict()) && pixels(stream.dict()) > MOST_PIXELS {
-                return Err(Error::Unpacks);
-            }
             let raw = stream.raw_data();
             let (size, new) = repack_one(stream, &raw).ok_or(Error::Unpacks)?;
             if in_all.fetch_add(size, Ordering::Relaxed) + size > MOST_IN_ALL {
@@ -342,7 +388,12 @@ fn repack_one(stream: &Stream<'_>, raw: &[u8]) -> Option<(u64, Option<New>)> {
         return Some((size, None));
     }
     let new = match *filters {
-        [] => Some(deflated(raw, &[], "/Filter/FlateDecode")),
+        // A list of none, or a null, would be a second /Filter.
+        [] => Some(deflated(
+            raw,
+            &["Filter", "DecodeParms"],
+            "/Filter/FlateDecode",
+        )),
         // A predictor stays as it is, packed or not.
         [Filter::Flate] => whole.map(|data| deflated(&data, &[], "")),
         _ if filters.iter().all(|f| most(f) > 1) => stream

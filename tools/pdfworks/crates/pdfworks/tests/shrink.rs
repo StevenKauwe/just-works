@@ -2,6 +2,7 @@
 //! that lie. [`shrink`] checks each result against the original by itself too: objects, text and pages.
 use flate2::{Compression, write::ZlibEncoder};
 use hayro::hayro_syntax::Pdf as Read;
+use hayro::hayro_syntax::object::stream::ImageDecodeParams;
 use hayro::hayro_syntax::object::{Dict, Name, Object, Stream};
 use imageworks::{Pixels, Quality};
 use made::{Pdf, put, stream};
@@ -245,6 +246,35 @@ fn a_picture_keeps_the_pixels_of_its_largest_place() {
             }),
         ),
         (
+            "large in a glyph that uses the page's resources",
+            SIDE,
+            SIDE,
+            with_picture(
+                &format!("{small} BT /T3 144 Tf 200 200 Td (a) Tj ET"),
+                "/Font << /T3 7 0 R >>",
+                "",
+                |pdf| {
+                    pdf.add(
+                        "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatrix [1 0 0 1 0 0] /FirstChar 97 \
+                         /LastChar 97 /Widths [1] /Encoding << /Differences [97 /a] >> /CharProcs << /a 8 0 R >> >>",
+                    );
+                    pdf.stream("", b"1 0 d0 /P Do");
+                },
+            ),
+        ),
+        (
+            "beside a font made of drawings alone",
+            100,
+            100,
+            with_picture(small, "/Font << /T3 7 0 R >>", "", |pdf| {
+                pdf.add(
+                    "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1 1] /FontMatrix [1 0 0 1 0 0] /FirstChar 97 \
+                     /LastChar 97 /Widths [1] /Encoding << /Differences [97 /a] >> /CharProcs << /a 8 0 R >> >>",
+                );
+                pdf.stream("", b"1 0 0 0 1 1 d1 0 0 1 1 re f");
+            }),
+        ),
+        (
             "also in a form nothing draws",
             SIDE,
             SIDE,
@@ -318,7 +348,9 @@ fn kinds_that_cannot_be_coded_surely_are_left_alone_and_counted() {
     let four = photo(64, 4);
     let jpeg = Pixels::new(64, 64, rgb.clone()).unwrap();
     let jpeg = jpeg.jpeg(Quality::Fixed(95)).unwrap().bytes;
-    let cases: [(&str, &str, &[u8]); 17] = [
+    let larger = Pixels::new(128, 128, photo(128, 3)).unwrap();
+    let larger = larger.jpeg(Quality::Fixed(95)).unwrap().bytes;
+    let cases: [(&str, &str, &[u8]); 18] = [
         ("1-bit", "/ImageMask true /BitsPerComponent 1", &grey[..512]),
         (
             "1-bit",
@@ -382,6 +414,11 @@ fn kinds_that_cannot_be_coded_surely_are_left_alone_and_counted() {
             "pixels that don't fit their description",
             "/ColorSpace /DeviceRGB /BitsPerComponent 8",
             &rgb[..9000],
+        ),
+        (
+            "pixels that don't fit their description",
+            "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+            &larger,
         ),
         (
             "damaged",
@@ -536,6 +573,108 @@ fn a_grey_picture_stays_grey_and_flat_art_stays_exact() {
             assert_eq!(raw[frame + 9], 1, "one component");
         }
     });
+}
+
+/// Soft-edged letters, black on white, from a corner at (8, 8): each dot of a letter is `dot` pixels wide. They lean, and
+/// the line falls a little, so that no two edges are quite the same. The paper has `grain` shades of grain.
+fn words(text: &str, width: usize, height: usize, dot: f32, grain: u32) -> Vec<u8> {
+    let mut random = 1u32;
+    let letter = |c: char| match c {
+        'K' => [17, 18, 20, 24, 20, 18, 17],
+        'I' => [14, 4, 4, 4, 4, 4, 14],
+        'T' => [31, 4, 4, 4, 4, 4, 4],
+        'E' => [31, 16, 16, 30, 16, 16, 31],
+        'S' => [15, 16, 16, 14, 1, 1, 30],
+        _ => [0; 7],
+    };
+    let dark = |x: f32, y: f32| {
+        let (x, y) = (x - 8.0 + 0.23 * y, y - 8.0 - 0.06 * x);
+        let (x, y) = (x / dot, y / dot);
+        if x < 0.0 || !(0.0..7.0).contains(&y) {
+            return false;
+        }
+        let row = text
+            .chars()
+            .nth(x as usize / 6)
+            .map_or(0, |c| letter(c)[y as usize]);
+        x as usize % 6 < 5 && row >> (4 - x as usize % 6) & 1 == 1
+    };
+    (0..width * height)
+        .map(|i| {
+            let (x, y) = ((i % width) as f32, (i / width) as f32);
+            let parts =
+                (0..16).filter(|n| dark(x + (n % 4) as f32 / 4.0, y + (n / 4) as f32 / 4.0));
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let paper = 255 - (random >> 16) % (grain + 1);
+            (paper * (16 - parts.count() as u32) / 16) as u8
+        })
+        .collect()
+}
+
+#[test]
+fn letters_stay_crisp() {
+    // SSIMULACRA2 can give a few letters on white over 80 at a quality of 1, where grey ghosts surround each.
+    let line = "SKIES KITE TIES SITES KITES SEEK IT";
+    for (text, w, h, dot) in [
+        ("KITE", 115, 48, 3.7),
+        (line, 400, 32, 1.8),
+        ("KITE SKI", 225, 73, 4.4),
+    ] {
+        for (channels, grain) in [(1, 0), (3, 0), (1, 3), (3, 3)] {
+            let pixels: Vec<u8> = words(text, w, h, dot, grain)
+                .into_iter()
+                .flat_map(|v| std::iter::repeat_n(v, channels))
+                .collect();
+            let content = format!("{w} 0 0 {h} 50 50 cm /P Do");
+            let mut pdf = Pdf::new(&[&content], "", "/XObject << /P 6 0 R >>", "");
+            let kind = if channels == 1 { GREY } else { RGB };
+            pdf.stream(&format!("{kind} /Width {w} /Height {h}"), &pixels);
+            let shrunk = shrink(&pdf.bytes());
+            assert_eq!(shrunk.report.put_back, 0);
+            streams(&shrunk.pdf, &mut |s| {
+                if s.dict().get::<u32>("Width") != Some(w as u32) {
+                    return;
+                }
+                let params = ImageDecodeParams {
+                    bpc: Some(8),
+                    num_components: Some(channels as u8),
+                    width: w as u32,
+                    height: h as u32,
+                    ..Default::default()
+                };
+                let new = s.decoded_image(&params).unwrap().data;
+                assert_eq!(new.len(), pixels.len());
+                let off = |x: usize, y: usize| {
+                    let rows = (y..(y + 8).min(h))
+                        .flat_map(|y| (x..(x + 8).min(w)).map(move |x| y * w + x));
+                    let square = |i: usize| {
+                        (f32::from(new[i * channels]) - f32::from(pixels[i * channels])).powi(2)
+                    };
+                    (rows.map(square).sum::<f32>() / 64.0).sqrt()
+                };
+                let blocks = (0..h)
+                    .step_by(8)
+                    .flat_map(|y| (0..w).step_by(8).map(move |x| (x, y)));
+                let worst = blocks.map(|(x, y)| off(x, y)).fold(0.0, f32::max);
+                assert!(worst < 20.0, "{text}, {channels}, {grain}: {worst}");
+            });
+        }
+    }
+}
+
+#[test]
+fn thin_coloured_letters_keep_their_colour() {
+    // JPEGs here hold colour at half the resolution, which turns the edges of these pink and brown at any quality.
+    let (w, h) = (400, 73);
+    let pixels: Vec<u8> = words("SKIES KITE TIES SITES KITES SEEK", w, h, 2.0, 7)
+        .into_iter()
+        .flat_map(|v| [200 + (u16::from(v) * 55 / 255) as u8, v, v])
+        .collect();
+    let content = format!("{w} 0 0 {h} 50 50 cm /P Do");
+    let mut pdf = Pdf::new(&[&content], "", "/XObject << /P 6 0 R >>", "");
+    pdf.stream(&format!("{RGB} /Width {w} /Height {h}"), &pixels);
+    let shrunk = shrink(&pdf.bytes());
+    assert_eq!(pictures(&shrunk.pdf)[0].2, "FlateDecode");
 }
 
 #[test]
@@ -718,6 +857,23 @@ fn older_codings_are_unpacked_and_deflated() {
     }
 }
 
+#[test]
+fn a_list_of_no_filters_does_not_become_two() {
+    let words = "BT /F1 12 Tf 72 700 Td (Blue Heron) Tj ET ".repeat(200);
+    for none in [
+        "/Filter []",
+        "/Filter null",
+        "/Filter [] /DecodeParms [null]",
+        "/DecodeParms << /Predictor 1 >>",
+    ] {
+        let mut pdf = Pdf::page("");
+        pdf.0[4] = stream(none, words.as_bytes());
+        let shrunk = shrink(&pdf.bytes());
+        assert!(!shrunk.report.unchanged, "{none}");
+        assert_eq!(count(&shrunk.pdf, b"/Filter[]"), 0, "{none}");
+    }
+}
+
 // ---- refused
 
 #[test]
@@ -870,22 +1026,36 @@ fn lying_lengths_do_not_lose_words() {
 #[test]
 fn pictures_that_lie_about_their_size_are_harmless() {
     let content = "36 0 0 36 50 50 cm /P Do %".to_string() + &" ".repeat(9000);
-    for (side, fine) in [
-        (5_000, true),
-        (12_000, true),
-        (100_000, false),
-        (u32::MAX, false),
-    ] {
+    for side in [5_000, 12_000, 100_000, u32::MAX] {
         let mut pdf = Pdf::new(&[&content], "", "/XObject << /P 6 0 R >>", "");
         let dict = format!("{RGB} /Width {side} /Height {side} /Filter /FlateDecode");
         pdf.stream(&dict, &deflate(&[7; 999]));
         let doc = open(pdf.bytes()).unwrap();
-        match doc.shrink(&Shrinking::default()) {
-            Ok(shrunk) => {
-                assert!(fine, "{side}");
-                assert_eq!(shrunk.report.left_alone.values().sum::<usize>(), 1);
-            }
-            Err(e) => assert!(!fine && e == Error::Unpacks, "{side}: {e}"),
-        }
+        let shrunk = doc.shrink(&Shrinking::default()).unwrap();
+        assert_eq!(shrunk.report.left_alone.values().sum::<usize>(), 1);
     }
+}
+
+#[test]
+fn a_huge_scan_is_packed_without_being_drawn() {
+    // 35,000 pixels each way at one bit: 146 MiB unpacked, and at least eight times that to draw.
+    let mut rows = vec![0xFFu8; 35_000 / 8 * 35_000];
+    rows.iter_mut().step_by(4099).for_each(|b| *b = 0x18);
+    let content = "600 0 0 700 0 0 cm /P Do /Q Do";
+    let mut pdf = Pdf::new(&[content], "", "/XObject << /P 6 0 R /Q 7 0 R >>", "");
+    pdf.stream(
+        "/Subtype /Image /ColorSpace /DeviceGray /BitsPerComponent 1 /Width 35000 /Height 35000 /Filter /FlateDecode",
+        &deflate(&rows),
+    );
+    add_picture(&mut pdf, SIDE, "");
+    let shrunk = shrink(&pdf.bytes());
+    // Nothing was drawn, so no picture may change.
+    let why = "in a file with a picture too large to draw";
+    assert_eq!(shrunk.report.left_alone.get(why), Some(&2));
+    assert_eq!(shrunk.report.recoded, 0);
+    let mut kept = 0;
+    streams(&shrunk.pdf, &mut |s| {
+        kept += usize::from(s.decoded_data().is_ok_and(|d| *d == *rows));
+    });
+    assert_eq!(kept, 1);
 }

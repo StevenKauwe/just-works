@@ -7,6 +7,16 @@ use imageworks::{Pixels, Quality};
 
 /// Shrink only to at most this share of the pixels: a small step softens a picture and saves little.
 const FEWER: f64 = 0.7;
+/// The lowest quality a JPEG is made at for a target. A photograph needs more than this to look close enough; a few
+/// letters on white can score 85 at quality 1, with grey ghosts around each.
+fn lowest(target: f64) -> u8 {
+    (target * target / 90.0).clamp(1.0, 100.0) as u8
+}
+/// How far a JPEG's worst 8 × 8 pixels may be off for a target, of 255. Photographs stay below it; thin red lines on
+/// white don't at any quality, as colour is kept at half the resolution.
+fn roughest(target: f64) -> f64 {
+    (60.0 - target / 2.0).max(20.0)
+}
 const MISFIT: &str = "pixels that don't fit their description";
 /// How a picture is stored, all of which a new one has its own of.
 const STORED: &[&str] = &[
@@ -63,7 +73,9 @@ pub(super) fn read(stream: &Stream<'_>) -> Result<Pixels, &'static str> {
             bpc: Some(8),
             num_components: Some(channels),
             width,
-            height,
+            // hayro cuts a JPEG down to the size it is asked for, and then says it has that one. Asked for a row more
+            // than there should be, it tells.
+            height: height + 1,
             ..Default::default()
         })
         .map_err(|_| "damaged")?;
@@ -171,11 +183,16 @@ pub(super) fn make(
     } else {
         &colour
     };
-    let jpeg = judged.jpeg(Quality::Target(options.target)).ok()?;
+    let mut jpeg = judged.jpeg(Quality::Target(options.target)).ok()?;
+    let met = jpeg.judged.is_some_and(|j| j.met());
+    let lowest = lowest(options.target);
+    if jpeg.quality < lowest {
+        jpeg = judged.jpeg(Quality::Fixed(lowest)).ok()?;
+    }
     let exact = colour.image_data();
     let picture = if exact.len() <= jpeg.bytes.len() {
         flate(&colour, exact)
-    } else if jpeg.judged.is_some_and(|j| j.met()) {
+    } else if met && jpeg.worst_block <= roughest(options.target) {
         New {
             without: STORED,
             with: stored(&colour, "DCTDecode"),

@@ -15,32 +15,49 @@ const LONGEST: f32 = 2000.0;
 const SQUARE: usize = 16;
 /// How far the mean of a square may be off, of 255.
 const TOLERANCE: f64 = 12.0;
+/// hayro takes a byte or more for each pixel of a picture, however few it is drawn with: pictures larger than this
+/// aren't drawn, and pages are drawn together up to about this much.
+pub(super) const MOST_PIXELS: u64 = 600_000_000;
 
 /// Read `pdf` back and compare it with the file it was made from. Returns the largest difference seen on a page.
-pub(super) fn check(old: &Document, graph: &Graph<'_>, pdf: &[u8]) -> Result<f64, Error> {
+/// `largest` is the most pixels a picture has. Pages aren't drawn if that is over [`MOST_PIXELS`], and then every
+/// picture has to be the same to the last pixel.
+pub(super) fn check(
+    old: &Document,
+    graph: &Graph<'_>,
+    pdf: &[u8],
+    largest: u64,
+) -> Result<f64, Error> {
+    let drawable = largest <= MOST_PIXELS;
     let new = crate::open(pdf.to_vec()).map_err(|_| Error::Unproven)?;
     if new.pages() != old.pages() {
         return Err(Error::Unproven);
     }
     let read = Graph::read(&new.pdf).map_err(|_| Error::Unproven)?;
-    if !same_objects(graph, &read) {
+    if !same_objects(graph, &read, !drawable) {
         return Err(Error::Unproven);
     }
-    let pages: Vec<f64> = (0..old.pages())
-        .into_par_iter()
-        .map(|i| {
-            // A page that can't be shown before can't be compared, but its objects have been.
-            let Ok(size) = old.size(i) else {
-                return Ok(0.0);
-            };
-            if new.size(i) != Ok(size) || new.text(i) != old.text(i) {
-                return Err(Error::Unproven);
-            }
-            let scale = (DPI / 72.0).min(LONGEST / size.0.max(size.1));
-            Ok(furthest(&draw(old, i, scale)?, &draw(&new, i, scale)?))
-        })
-        .collect::<Result<_, _>>()?;
-    let worst = pages.into_iter().fold(0.0, f64::max);
+    let compare = |&i: &usize| {
+        // A page that can't be shown before can't be compared, but its objects have been.
+        let Ok(size) = old.size(i) else {
+            return Ok(0.0);
+        };
+        if new.size(i) != Ok(size) || new.text(i) != old.text(i) {
+            return Err(Error::Unproven);
+        }
+        if !drawable {
+            return Ok(0.0);
+        }
+        let scale = (DPI / 72.0).min(LONGEST / size.0.max(size.1));
+        Ok(furthest(&draw(old, i, scale)?, &draw(&new, i, scale)?))
+    };
+    // Fewer pages at once the larger the pictures, so that memory stays bounded on any number of cores.
+    let together = (MOST_PIXELS / largest.max(1)).clamp(1, old.pages().max(1) as u64) as usize;
+    let mut worst = 0.0f64;
+    for pages in (0..old.pages()).collect::<Vec<_>>().chunks(together) {
+        let furthest: Vec<f64> = pages.par_iter().map(compare).collect::<Result<_, _>>()?;
+        worst = furthest.into_iter().fold(worst, f64::max);
+    }
     if worst > TOLERANCE {
         return Err(Error::Unproven);
     }
@@ -106,8 +123,8 @@ fn furthest(a: &Drawn, b: &Drawn) -> f64 {
 }
 
 /// Whether both files hold the same objects, joined the same way, whatever their numbers. Streams must unpack to the
-/// same bytes, except pictures, which are judged by eye above.
-fn same_objects(old: &Graph<'_>, new: &Graph<'_>) -> bool {
+/// same bytes, except pictures, which are judged by eye above unless they have to be `exact` too.
+fn same_objects(old: &Graph<'_>, new: &Graph<'_>, exact: bool) -> bool {
     let mut pairs: HashMap<Id, Id> = HashMap::new();
     let mut next = vec![(old.root, new.root)];
     let same_info = match (&old.info, &new.info) {
@@ -137,7 +154,7 @@ fn same_objects(old: &Graph<'_>, new: &Graph<'_>) -> bool {
             return false;
         }
     }
-    streams.par_iter().all(|(a, b)| same_stream(a, b))
+    streams.par_iter().all(|(a, b)| same_stream(a, b, exact))
 }
 
 /// The keys that say how a stream is stored rather than what it is.
@@ -201,13 +218,13 @@ fn same_object(old: &Graph<'_>, a: &Object<'_>, b: &Object<'_>, next: &mut Next)
     }
 }
 
-fn same_stream(a: &Stream<'_>, b: &Stream<'_>) -> bool {
+fn same_stream(a: &Stream<'_>, b: &Stream<'_>, exact: bool) -> bool {
     if a.raw_data() == b.raw_data() && super::filters(a) == super::filters(b) {
         return true;
     }
     if super::picture::is(a.dict()) {
         // Coded again: seen on the pages. Still, it must be a picture that can be read, or one packed without loss.
-        return super::picture::read(b).is_ok() || a.decoded().ok() == b.decoded().ok();
+        return !exact && super::picture::read(b).is_ok() || a.decoded().ok() == b.decoded().ok();
     }
     match (a.decoded_data(), b.decoded_data()) {
         (Ok(a), Ok(b)) => a == b,

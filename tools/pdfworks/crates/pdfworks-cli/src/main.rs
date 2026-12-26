@@ -313,6 +313,12 @@ fn shrunk(report: &pdfworks::ShrinkReport) {
     if report.pictures > 0 {
         eprintln!("{} pictures: {}", report.pictures, notes.join("; "));
     }
+    if report.put_back > 0 {
+        eprintln!(
+            "{} pictures put back as they were: with new ones a page looked different",
+            report.put_back
+        );
+    }
     if let (Some(part), false) = (&report.pdf_a, report.unchanged) {
         eprintln!("it says it is a PDF/A-{part}: whether it still is was not checked");
     }

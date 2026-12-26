@@ -25,7 +25,10 @@ pub(super) struct Placed {
     pub drawn: u64,
     /// Something couldn't be followed, so no size is sure.
     lost: bool,
+    /// The lists in resources that were gone through.
     lists: HashSet<usize>,
+    /// The fonts made of drawings that were looked into.
+    fonts: HashSet<Id>,
     /// Bytes of drawing instructions read here.
     read: u64,
     /// What it takes to draw each form followed, with its scale and the resources it falls back on.
@@ -146,15 +149,15 @@ impl Placed {
             return u64::MAX;
         }
         // Each list is counted once, however many pages share it.
-        if self
-            .lists
-            .insert(resources.x_objects.data().as_ptr().addr())
-        {
+        if self.first(&resources.x_objects) {
             for (_, value) in resources.x_objects.entries() {
                 if let MaybeRef::Ref(r) = value {
                     *self.named.entry(r.into()).or_default() += 1;
                 }
             }
+        }
+        if self.first(&resources.fonts) | self.first(&resources.ext_g_states) {
+            self.fonts(resources);
         }
         // A pattern starts from where its page or form does; readers differ on which.
         for (name, _) in resources.patterns.entries() {
@@ -212,6 +215,43 @@ impl Placed {
         drawn
     }
 
+    /// Whether a list wasn't gone through before.
+    fn first(&mut self, list: &Dict<'_>) -> bool {
+        self.lists.insert(list.data().as_ptr().addr())
+    }
+
+    /// Where a glyph is drawn isn't followed, so one that draws something by its name leaves every size unsure: without
+    /// resources of its own, the name is one of the page's.
+    fn fonts(&mut self, resources: &Resources<'_>) {
+        let (fonts, states) = (&resources.fonts, &resources.ext_g_states);
+        let listed = fonts
+            .entries()
+            .filter_map(|(name, _)| fonts.get::<Dict<'_>>(&name));
+        let set = states.entries().filter_map(|(name, _)| {
+            let font = states.get::<Dict<'_>>(&name)?.get::<Array<'_>>("Font")?;
+            font.flex_iter().next::<Dict<'_>>()
+        });
+        for font in listed.chain(set) {
+            let drawn = font.get::<Name<'_>>("Subtype").as_deref() == Some(b"Type3");
+            if !drawn || font.obj_id().is_some_and(|id| !self.fonts.insert(id)) {
+                continue;
+            }
+            let glyphs = font.get::<Dict<'_>>("CharProcs").unwrap_or_default();
+            for (name, _) in glyphs.entries() {
+                let Some(glyph) = glyphs.get::<Stream<'_>>(&name) else {
+                    continue;
+                };
+                let content = glyph.decoded_data();
+                let length = content.as_ref().map_or(0, |c| c.len());
+                self.read = self.read.saturating_add(length as u64);
+                self.lost |= self.read > MOST_DRAWN || content.map_or(true, |c| names(&c));
+                if self.lost {
+                    return;
+                }
+            }
+        }
+    }
+
     fn picture(&mut self, id: Id, at: Affine) {
         let [a, b, c, d, ..] = at.as_coeffs();
         // A picture fills the unit square. On a slant this is more than it needs, never less.
@@ -223,6 +263,22 @@ impl Placed {
             self.lost = true;
         }
     }
+}
+
+/// Whether drawing instructions use anything they have to name that can show a picture.
+fn names(content: &[u8]) -> bool {
+    let mut steps = UntypedIter::new(content);
+    while let Some(step) = steps.next() {
+        match &**step.operator {
+            b"Do" | b"gs" | b"Tf" => return true,
+            // A pattern, where a colour would be numbers.
+            b"scn" | b"SCN" if step.operands().any(|o| matches!(o, Object::Name(_))) => {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 fn matrix(form: &Dict<'_>) -> Affine {

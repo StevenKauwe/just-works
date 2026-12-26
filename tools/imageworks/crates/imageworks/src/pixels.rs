@@ -3,6 +3,7 @@
 use crate::score::Original;
 use crate::{Error, Judged, MAX_PIXELS, MAX_SIDE, Quality, auto, jpeg, png, resize};
 use image::{DynamicImage, GrayImage, RgbImage, RgbaImage};
+use rayon::prelude::*;
 
 /// An 8-bit picture: grey, RGB, or RGBA with straight alpha.
 #[derive(Clone, Debug, PartialEq)]
@@ -15,6 +16,35 @@ pub struct Coded {
     pub bytes: Vec<u8>,
     pub quality: u8,
     pub judged: Option<Judged>,
+    /// How far the worst 8 × 8 block is from the pixels, as far as alpha shows it: a root mean square, from 0 to 255.
+    /// The score is of the whole picture, and can miss the rough edges of a few letters on white.
+    pub worst_block: f64,
+}
+
+const BLOCK: usize = 8;
+
+/// See [`Coded::worst_block`].
+fn worst_block(a: &[u8], b: &[u8], rgba: Option<&RgbaImage>, width: usize) -> f64 {
+    let rows = width * BLOCK;
+    let worst = a
+        .par_chunks(rows * 3)
+        .zip(b.par_chunks(rows * 3))
+        .enumerate()
+        .map(|(n, (a, b))| {
+            let mut sums = vec![0.0f64; width.div_ceil(BLOCK)];
+            let pixels = a.as_chunks::<3>().0.iter().zip(b.as_chunks::<3>().0);
+            for (i, (a, b)) in pixels.enumerate() {
+                let off = |c: usize| (i32::from(a[c]) - i32::from(b[c])).pow(2);
+                let shown = rgba.map_or(1.0, |p| {
+                    f64::from(p.as_raw()[(n * rows + i) * 4 + 3]) / 255.0
+                });
+                sums[i % width / BLOCK] += f64::from(off(0) + off(1) + off(2)) * shown * shown;
+            }
+            sums.into_iter().fold(0.0, f64::max)
+        })
+        .reduce(|| 0.0, f64::max);
+    // A sliver at the edge counts for the part of a block it is.
+    (worst / (3 * BLOCK * BLOCK) as f64).sqrt()
 }
 
 impl Pixels {
@@ -93,6 +123,7 @@ impl Pixels {
             bytes: codec.write(&coded),
             quality,
             judged,
+            worst_block: worst_block(&rgb, &codec.decoded(&coded), self.picture.as_rgba8(), w),
         })
     }
 

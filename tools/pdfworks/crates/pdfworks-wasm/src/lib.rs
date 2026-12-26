@@ -123,8 +123,8 @@ impl NewPdf {
     }
     /// What was done. Redacting (see pdfworks::Report): `{found_on: [pages], pages: [{dpi, boxes, words,
     /// words_left_out, unsearchable, not_drawn}]}`. Shrinking (see pdfworks::ShrinkReport): `{bytes_in, bytes_out,
-    /// unchanged, pages, pictures, recoded, resized, small_already, left_alone: {kind: count}, copies, missing, pdf_a,
-    /// furthest}`.
+    /// unchanged, pages, pictures, recoded, resized, small_already, left_alone: {kind: count}, put_back, copies,
+    /// missing, pdf_a, furthest}`.
     #[wasm_bindgen(getter)]
     pub fn report(&self) -> JsValue {
         self.report.clone()

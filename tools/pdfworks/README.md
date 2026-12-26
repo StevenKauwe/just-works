@@ -157,13 +157,16 @@ and tags. It writes the file's objects anew instead of drawing the pages, so tex
 2. **Pictures.** Follow every page, form, pattern, soft mask and note to find the largest size each picture is shown at,
    and drop the pixels beyond `dpi` there (200 unless you say; 72 to 1200). Then find the lowest JPEG quality at which
    that picture still looks the same: [ImageWorks](../imageworks) scores it against the pixels it was made from
-   (SSIMULACRA2, `target` 80 of 100 unless you say). Flat art that is smaller without loss is kept exact. A picture is
-   replaced only if the new one is at least 10% smaller; its soft mask is shrunk with it; its colour profile stays.
-   `lossless` skips this step.
+   (SSIMULACRA2, `target` 80 of 100 unless you say). That score is too kind to a few letters on white, so two limits
+   stand beside it: at target 80 no JPEG is made below quality 71, and none of its 8 × 8 blocks may be off by more than
+   20 of 255 (root mean square). Our test photos stay within both. Otherwise the picture is stored without loss or keeps
+   the bytes it had. Flat art that is smaller without loss is kept exact. A picture is replaced only if the new one is
+   at least 10% smaller; its soft mask is shrunk with it; its colour profile stays. `lossless` skips this step.
 3. **Check.** Read the new file back and compare it with the original: every object and how they are joined, every
    stream's unpacked bytes, the pictures aside, and each page's size, text and looks. Both are drawn at 96 dots per
    inch, and no square of 16 × 16 pixels may differ by more than 12 of 255 in its mean colour. The largest difference in
-   the files below was 4.1, and `report.furthest` tells yours. If anything is off you get an error and no file.
+   the files below was 4.1, and `report.furthest` tells yours. If anything is off, every picture is put back as it was
+   and the file is checked again; `report.put_back` counts them. If it is still off you get an error and no file.
 
 When the result isn't at least 1% smaller you get the original back, byte for byte, and `report.unchanged` says so. The
 file never gets larger.
@@ -216,8 +219,12 @@ CPU, and no step stood out enough to move by itself.
   CMYK, Indexed, Lab, spot colours, JPEG 2000, 16-bit and other depths, a Decode array, a colour-key or stencil mask, a
   profile that doesn't match its picture, pictures over 50 megapixels, damaged ones, and filters it doesn't know.
   Pictures drawn inside the page's own instructions (inline) aren't looked at or counted.
-- **A picture keeps its pixels, and may still be coded again,** when some place it is shown can't be followed (a font
-  made of drawings, a form nothing draws), or when its soft mask has another size, a matte colour, or another picture.
+- **A picture of more than 600 million pixels** (a large sheet scanned at a high resolution) takes too much memory to
+  draw. A file with one is packed without loss, no picture in it is coded again, and the check compares every byte
+  instead of drawing the pages.
+- **A picture keeps its pixels, and may still be coded again,** when some place it is shown can't be followed (a form
+  nothing draws), or when its soft mask has another size, a matte colour, or another picture. Every picture does when a
+  font made of drawings has glyphs that could show one.
 - **Refused:** a signed PDF, as any change breaks the signature; a protected one, even if it opens without a password,
   as the copy would lose its protection; PDF/A-1, which allows no object streams; one that says a thing twice, as
   readers differ on which counts; and one with a stream that unpacks to more than 256 MiB, 4 GiB of streams in all, or
@@ -227,7 +234,7 @@ CPU, and no step stood out enough to move by itself.
 - **It needs a reader of PDF 1.5 or later** (2003).
 - **JPEGs lose a little each time.** Shrink from the original, not from a shrunk copy.
 
-`crates/pdfworks/tests/shrink.rs` holds files made to go wrong for each of these, among them pictures in sixteen kinds
+`crates/pdfworks/tests/shrink.rs` holds files made to go wrong for each of these, among them pictures in eighteen kinds
 of place, bombs, circles and lying lengths. pdf.js, PDFium and Apple's PDFKit read the same text, links, form fields,
 bookmarks, attached files and tags from the files above before and after; Acrobat is untested.
 
