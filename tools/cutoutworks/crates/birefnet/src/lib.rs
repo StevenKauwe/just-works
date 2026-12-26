@@ -15,8 +15,8 @@ pub mod simd;
 pub mod tensors;
 
 use picture::{Cpu, Map};
+pub use tensors::Packer;
 use tensors::Tensors;
-pub use tensors::pack;
 
 /// The network, loaded once.
 pub struct Network {
@@ -25,7 +25,7 @@ pub struct Network {
 }
 
 impl Network {
-    /// Load the network from the bytes [`pack`] made.
+    /// Load the network from the file a [`Packer`] made.
     pub fn load(file: &[u8]) -> Result<Self, String> {
         let tensors = Tensors::read(file)?;
         Ok(Self {

@@ -1,5 +1,5 @@
-// The page in dist/ in a real Chrome or Chromium: choose a photo, see it cut out, save it; first on one thread, then
-// cross-origin isolated on many. Uses the browser's own debugging protocol, so there is nothing to install. CHROME
+// The page in dist/ in a real Chrome or Chromium: fetch the network from its authors (625 MB), choose a photo, see it
+// cut out, save it; first on one thread, then cross-origin isolated on many, where the network must have been kept. Uses the browser's own debugging protocol, so there is nothing to install. CHROME
 // says where the browser is if it isn't in a usual place.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -97,7 +97,7 @@ try {
       return result.value;
     };
     const until = async (words) => {
-      for (const started = Date.now(); Date.now() - started < 90_000; await new Promise((done) => setTimeout(done, 100))) {
+      for (const started = Date.now(); Date.now() - started < 600_000; await new Promise((done) => setTimeout(done, 100))) {
         const said = await run("document.getElementById('status')?.textContent ?? ''");
         if (words.test(said)) return said;
         assert.doesNotMatch(said, /stopped|Could not open/);
@@ -117,8 +117,20 @@ try {
     }
     assert.equal(await run("crossOriginIsolated"), isolated);
 
-    await choose(photo);
+    if (!isolated) {
+      await until(/^$/);
+      for (let i = 0; i < 100 && (await run("document.getElementById('first').hidden")); i++) {
+        await new Promise((done) => setTimeout(done, 100));
+      }
+      await choose(photo);
+      await until(/has to be fetched first/);
+      await run("document.getElementById('fetch').click()");
+    } else {
+      await until(/^Ready/);
+      await choose(photo);
+    }
     await until(/^Done/);
+    assert.equal(await run("document.getElementById('first').hidden"), true);
     const summary = await run("document.getElementById('summary').textContent");
     // What the two links would save, as the browser itself reads it.
     const saved = await run(`(async () => {

@@ -1,16 +1,47 @@
 //! cutoutworks for JavaScript: `await Engine.load(weights)` with the network's bytes, then `await engine.cut(bytes)`
 //! for each photo.
-use cutoutworks::{Choice, Format, Picture, Quality, Ran};
+use cutoutworks::{Choice, Format, Picture, Quality, Ran, Size};
 use serde::Serialize;
 use std::str::FromStr;
 use wasm_bindgen::prelude::*;
 #[cfg(feature = "wasm-threads")]
 pub use wasm_bindgen_rayon::init_thread_pool;
 
-/// The pinned weights file to serve beside the page: `{file, bytes, sha256}`.
+/// The network's files, each `{file, bytes, sha256}`: `original` as its authors publish it at `url`, and `packed`,
+/// which a `Packer` makes of it and `Engine.load` takes. See site/weights.js for fetching it once.
 #[wasm_bindgen]
 pub fn weights() -> Result<JsValue, JsError> {
-    to_js(&cutoutworks::WEIGHTS)
+    #[derive(Serialize)]
+    struct Weights {
+        url: &'static str,
+        original: cutoutworks::Pin,
+        packed: cutoutworks::Pin,
+    }
+    to_js(&Weights {
+        url: cutoutworks::URL,
+        original: cutoutworks::ORIGINAL,
+        packed: cutoutworks::WEIGHTS,
+    })
+}
+
+/// Packs the authors' file to 4 bits a weight as it is downloaded: `push` each piece, then `finish`.
+#[wasm_bindgen]
+#[derive(Default)]
+pub struct Packer(cutoutworks::Packer);
+
+#[wasm_bindgen]
+impl Packer {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Packer {
+        Self::default()
+    }
+    pub fn push(&mut self, bytes: &[u8]) -> Result<(), JsError> {
+        Ok(self.0.push(bytes)?)
+    }
+    /// The packed file. Throws an Error when what was given is not the authors' pinned file.
+    pub fn finish(self) -> Result<Vec<u8>, JsError> {
+        Ok(self.0.finish()?)
+    }
 }
 
 /// The network, loaded once.
@@ -19,12 +50,21 @@ pub struct Engine(cutoutworks::Engine);
 
 #[wasm_bindgen]
 impl Engine {
-    /// `device` is "auto" (the default: the GPU where the browser has WebGPU, else the CPU), "cpu" or "gpu". Throws an
-    /// Error when the bytes are not the pinned weights or the device can't be had.
-    pub async fn load(weights: Vec<u8>, device: Option<String>) -> Result<Engine, JsError> {
+    /// `device` is "auto" (the default: the GPU where the browser has WebGPU, else the CPU), "cpu" or "gpu". `size` is
+    /// the side of the square picture the network is shown, 512 or 1024: left out, 1024 on the GPU and 512 on the CPU.
+    /// Throws an Error when the bytes are not the packed weights or the device can't be had.
+    pub async fn load(
+        weights: Vec<u8>,
+        device: Option<String>,
+        size: Option<u32>,
+    ) -> Result<Engine, JsError> {
         let choice = Choice::from_str(device.as_deref().unwrap_or("auto"));
         let choice = choice.map_err(|e| JsError::new(&e))?;
-        Ok(Engine(cutoutworks::Engine::load(weights, choice).await?))
+        let size = size.map(|side| Size::from_str(&side.to_string()));
+        let size = size.transpose().map_err(|e| JsError::new(&e))?;
+        Ok(Engine(
+            cutoutworks::Engine::load(weights, choice, size).await?,
+        ))
     }
 
     /// Cut the subject out of a JPEG, PNG or WebP file's bytes. `format` is "png" (the default), "webp-lossless",
@@ -81,7 +121,7 @@ pub struct Cutout {
     /// How much of the photo is subject, 0 to 1.
     #[wasm_bindgen(readonly)]
     pub coverage: f64,
-    /// Side of the square picture the network saw: 1024 on the GPU, 512 on the CPU.
+    /// Side of the square picture the network saw.
     #[wasm_bindgen(readonly)]
     pub seen: u32,
     profile: &'static str,

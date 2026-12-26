@@ -16,11 +16,12 @@ network's weights have [licences of their own](#licences), worth reading before 
 ## In a browser
 
 ```js
-import init, { Engine } from './pkg/cutoutworks_wasm.js';
-await init();
+import * as cutoutworks from './pkg/cutoutworks_wasm.js';
+import { fetchWeights, kept } from './weights.js';
+await cutoutworks.default();
 
-const weights = await (await fetch('weights/birefnet-v2-fp4.safetensors')).arrayBuffer();
-const engine = await Engine.load(new Uint8Array(weights)); // on the GPU if there is one
+const weights = (await kept(cutoutworks)) ?? (await fetchWeights(cutoutworks, (part) => console.log(part)));
+const engine = await cutoutworks.Engine.load(weights); // on the GPU if there is one
 
 const cutout = await engine.cut(new Uint8Array(await file.arrayBuffer())); // throws an Error saying why it can't
 img.src = URL.createObjectURL(new Blob([cutout.image], { type: cutout.mime }));
@@ -28,16 +29,21 @@ const mask = cutout.mask; // a grey PNG, white where the subject is
 cutout.free();
 ```
 
-`Engine.load(weights, device)`: `device` is `"auto"` (the default), `"cpu"` or `"gpu"`, and `cutout.device` says what
-ran. `cut(bytes, format, quality, background)`: `format` is `"png"` (the default), `"webp-lossless"`, `"webp"` (lossy
-colours, exact transparency) or, with a background, `"jpeg"`; `background` is a colour such as `"ffffff"` to put the
-subject on. Cutting takes seconds, so run it in a Web Worker, as [site/worker.js](site/worker.js) does.
+`Engine.load(weights, device, size)`: `device` is `"auto"` (the default), `"cpu"` or `"gpu"`, and `cutout.device` says
+what ran; `size` is the side of the square picture the network is shown, `1024` (the default on the GPU) or `512` (the
+default on the CPU, [about five times as fast](#how-it-compares)). `cut(bytes, format, quality, background)`: `format`
+is `"png"` (the default), `"webp-lossless"`, `"webp"` (lossy colours, exact transparency) or, with a background,
+`"jpeg"`; `background` is a colour such as `"ffffff"` to put the subject on. Cutting takes seconds, so run it in a Web
+Worker, as [site/worker.js](site/worker.js) does.
 
 `just cutoutworks wasm` builds `pkg/web/` (2.3 MB of WebAssembly, 0.8 MB gzipped; it needs 128-bit SIMD, which every
-browser has had since 2023). Serve the weights yourself, beside the page: `just cutoutworks cli weights` makes them and
-prints where they are, and `Engine.load` refuses any other bytes. **They are 182 MB**, so load them when someone asks
-for a cutout, not with the page, and let the browser cache them. `just cutoutworks web` builds a demo page with
-everything in `dist/`.
+browser has had since 2023). `just cutoutworks web` builds a demo page with everything in `dist/`.
+
+**The network is fetched once.** [site/weights.js](site/weights.js) downloads it from its authors (625 MB), packs it to
+4 bits a weight as it arrives, checks both against their pinned size and SHA-256, and keeps the result (182 MB) in the
+site's cache, so later visits download nothing. Nothing of it is on your server. Ask before you fetch, as the demo page
+does, and show [its licences](#licences). A browser may clear the cache when the disk is full, and each site has its
+own.
 
 ### On every core
 
@@ -63,6 +69,7 @@ Serve all of `pkg-threaded/`, its `snippets/` folder included: that is the scrip
 just cutoutworks cli cut photo.jpg --out cutout.png                      # the subject on nothing
 just cutoutworks cli cut photo.jpg --mask --out mask.png                 # the mask alone
 just cutoutworks cli cut photo.jpg --format jpeg --background ffffff --out white.jpg
+just cutoutworks cli cut photo.jpg --size 512 --out quick.png            # about five times as fast, coarser
 just cutoutworks cli weights                                             # fetch and pack the network (once), print its path
 ```
 
@@ -75,7 +82,7 @@ and kept in the store's cache (182 MB); the download is deleted.
 ```rust
 use cutoutworks::{Choice, Engine, Format, Picture, Quality};
 
-let engine = Engine::load(std::fs::read("birefnet-v2-fp4.safetensors")?, Choice::Auto).await?;
+let engine = Engine::load(std::fs::read("birefnet-v2-fp4.safetensors")?, Choice::Auto, None).await?;
 let photo = Picture::decode(&std::fs::read("photo.jpg")?)?;
 let cutout = engine.cut(&photo, None).await?;
 std::fs::write("cutout.png", cutout.picture.encode(Format::Png, Quality::Fixed(90))?)?;
@@ -87,13 +94,14 @@ std::fs::write("cutout.png", cutout.picture.encode(Format::Png, Quality::Fixed(9
    orientation, with [ImageWorks](../imageworks). A JPEG that was cut short is not refused: like a browser, it is read
    as far as it goes, and the missing part is blank. An RGB colour profile is kept in the result (a WebP or PNG in
    Display P3 stays in Display P3). A profile that isn't RGB is dropped, and `profile` in the result says so.
-2. Ask the network, which sees the photo squeezed to 1024 × 1024 (512 × 512 on the CPU in a browser), how much of each
-   pixel is subject. If less than one part in 2,000 is, stop: "no clear subject found".
+2. Ask the network, which sees the photo squeezed to 1024 × 1024 (or 512 × 512: the default on the CPU in a browser),
+   how much of each pixel is subject. If less than one part in 2,000 is, stop: "no clear subject found".
 3. Near the mask's edges, look at the full-size photo again. Where the subject's and the background's colours near by
    are plain and clearly apart, how far a pixel lies from one to the other is how much of it is subject; where they are
    not, the network's mask stands.
 4. Work out the subject's own colour in the pixels it shares with the background
-   (the blur fusion of Forte and Pitié, "Approximate Fast Foreground Colour Estimation", 2021), so there is no halo on a new one.
+   (the blur fusion of Forte and Pitié, "Approximate Fast Foreground Colour Estimation", 2021), so there is no halo on
+   a new one.
 5. Write the file. What was transparent in the input stays so, and pixels with no subject in them are cleared: the old
    background is not left hiding under the transparency. A background colour is a colour in the photo's own profile.
 
@@ -116,8 +124,8 @@ area either covers, 1 being the same mask:
 
 | | average overlap | median | worst | to download |
 |---|---|---|---|---|
-| **natively, and on the GPU: 1024 × 1024** | 0.983 | 0.993 | 0.875 | 182 MB |
-| **on the CPU in a browser: 512 × 512** | 0.941 | 0.963 | 0.769 | the same |
+| **1024 × 1024: natively, and on the GPU** | 0.983 | 0.993 | 0.875 | 182 MB |
+| **512 × 512: on the CPU in a browser, or `--size 512`** | 0.941 | 0.963 | 0.769 | the same |
 | BiRefNet_lite, 512 × 512 | 0.732 | 0.911 | 0 | 98 MB |
 
 There is no true mask for these photos. The full network is the measure, so the first two rows say what 4 bits and the
@@ -179,7 +187,8 @@ the CPU, 2.5 s in WebAssembly):
 | 4 threads | 5.6 s | |
 | 1 thread | 19 s | 20 s |
 
-The network itself, 312 million weights at 1024 × 1024, takes 1.2 s of the GPU's time. Chrome takes longer because a
+The network itself, 312 million weights at 1024 × 1024, takes 1.2 s of the GPU's time; at 512 × 512 it takes 0.25 s,
+and 0.8 s on the CPU. Chrome takes longer because a
 page can't use the 8 × 8 matrix instructions that attention and the matrix products run on natively. The small network
 CutoutWorks used before took 0.6 s natively and 1.1 s on 12 WebAssembly threads: without a GPU, the better masks cost
 time.
@@ -196,8 +205,9 @@ Chrome or Chromium.
 
 ## Licences
 
-CutoutWorks, its engine and ImageWorks are MIT OR Apache-2.0. The network is not in this repository:
-[LICENSE-weights](LICENSE-weights) goes with any copy of it you serve or ship (`just cutoutworks web` puts it beside).
+CutoutWorks, its engine and ImageWorks are MIT OR Apache-2.0. The network is not in this repository: everyone who uses
+CutoutWorks fetches it from its authors. [LICENSE-weights](LICENSE-weights) goes with any copy of it you serve or ship
+yourself, and the demo page shows it before it fetches.
 
 The weights are [BiRefNet-V2-DIS5K](https://huggingface.co/ZhengPeng7/BiRefNet-V2-DIS5K)'s, MIT, with Meta's DINOv3
 inside. The DINOv3 License allows commercial use, asks that its text goes with every copy, and rules out military,

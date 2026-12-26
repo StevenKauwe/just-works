@@ -193,7 +193,7 @@ fn plain(gpu: &Gpu, layer: &Fp4) -> Result<Linear, String> {
 }
 
 impl Network {
-    /// Load the network from the bytes [`crate::pack`] made.
+    /// Load the network from the file a [`crate::Packer`] made.
     pub async fn load(adapter: Adapter, file: &[u8]) -> Result<Self, String> {
         let tensors = Tensors::read(file)?;
         let gpu = Gpu::new(adapter).await.map_err(failed)?;

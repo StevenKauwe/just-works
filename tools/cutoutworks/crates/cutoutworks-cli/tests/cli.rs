@@ -67,6 +67,15 @@ fn refusal(input: &Path, args: &[&str]) -> String {
 }
 
 #[test]
+fn a_smaller_picture_for_the_network() {
+    let dir = folder("size");
+    let photo = dir.join("photo.png");
+    let report = cut_to(&photo, &dir.join("small.png"), &["--size", "512"]);
+    assert_eq!(report["seen"], 512);
+    assert!(refusal(&photo, &["--size", "640"]).contains("512 or 1024"));
+}
+
+#[test]
 fn every_format_and_the_mask() {
     let dir = folder("formats");
     let photo = dir.join("photo.png");
