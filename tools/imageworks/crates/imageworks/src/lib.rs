@@ -347,17 +347,9 @@ pub fn fit(bytes: &[u8], options: &Options) -> Result<Fitted, Error> {
     } else {
         decode_other(bytes, kind, max_width, max_height)?
     };
-    let transparent = picture
-        .as_rgba8()
-        .is_some_and(|rgba| rgba.pixels().any(|p| p[3] < 255));
-    if !transparent {
-        picture = picture.into_rgb8().into();
-    }
-    let (profile, icc) = match icc {
-        Some(p) if rgb_profile(&p) => (Profile::Kept, Some(p)),
-        Some(_) => (Profile::Dropped, None),
-        None => (Profile::None, None),
-    };
+    let (reduced, transparent) = opaque_as_rgb(picture);
+    picture = reduced;
+    let (profile, icc) = keep_rgb(icc);
     if transparent && format == Format::Jpeg {
         return Err(Error::Transparent);
     }
@@ -366,12 +358,7 @@ pub fn fit(bytes: &[u8], options: &Options) -> Result<Fitted, Error> {
     } else {
         (w, h)
     };
-    if format == Format::Webp && tw.max(th) as usize > vp8::encode::MAX_SIDE {
-        return Err(Error::Encode(format!(
-            "a lossy WebP side is at most {} pixels",
-            vp8::encode::MAX_SIDE
-        )));
-    }
+    check_webp_side(format, tw, th)?;
     if (picture.width(), picture.height()) != (tw, th) {
         picture = resize(picture, tw, th)?;
     }
@@ -380,12 +367,152 @@ pub fn fit(bytes: &[u8], options: &Options) -> Result<Fitted, Error> {
     }
     let width = picture.width();
     let height = picture.height();
-    let pixels = picture.as_bytes();
+    let (bytes, chosen, judged) = write(
+        picture.as_bytes(),
+        width,
+        height,
+        icc.as_deref(),
+        format,
+        quality,
+    )?;
+    Ok(Fitted {
+        bytes,
+        format,
+        width,
+        height,
+        source_width,
+        source_height,
+        orientation: orientation.to_exif().into(),
+        profile,
+        quality: chosen,
+        judged,
+    })
+}
+
+/// A still picture in memory, upright: what [`fit`] works on, for tools that change pixels between reading and
+/// writing.
+#[derive(Clone)]
+pub struct Picture {
+    pub width: u32,
+    pub height: u32,
+    /// 8 bits a channel, rows top to bottom: RGBA (straight alpha) if any pixel is transparent, else RGB.
+    pub pixels: Vec<u8>,
+    /// The RGB colour profile the pixels are in; none means sRGB.
+    pub icc: Option<Vec<u8>>,
+    /// What became of the file's profile.
+    pub profile: Profile,
+}
+impl Picture {
+    /// Read a JPEG, PNG or WebP with [`fit`]'s limits, and turn it upright by its EXIF orientation.
+    pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
+        let kind = preflight(bytes)?;
+        let (picture, orientation, icc, _, _) = if matches!(kind, Input::Jpeg) {
+            decode_jpeg(bytes, u32::MAX, u32::MAX)?
+        } else {
+            decode_other(bytes, kind, u32::MAX, u32::MAX)?
+        };
+        let (mut picture, _) = opaque_as_rgb(picture);
+        if orientation != Orientation::NoTransforms {
+            picture = orient(&picture, orientation);
+        }
+        let (profile, icc) = keep_rgb(icc);
+        Ok(Self {
+            width: picture.width(),
+            height: picture.height(),
+            pixels: picture.into_bytes(),
+            icc,
+            profile,
+        })
+    }
+
+    /// Write a new file, with the colour profile and no other metadata.
+    pub fn encode(&self, format: Format, quality: Quality) -> Result<Vec<u8>, Error> {
+        let count = self.width as usize * self.height as usize;
+        let channels = self.pixels.len().checked_div(count).unwrap_or(0);
+        if !matches!(channels, 3 | 4) || self.pixels.len() != count * channels {
+            return Err(Error::Options(format!(
+                "{} bytes are not {}×{} RGB or RGBA pixels",
+                self.pixels.len(),
+                self.width,
+                self.height
+            )));
+        }
+        quality.check()?;
+        if format == Format::Jpeg && channels == 4 {
+            return Err(Error::Transparent);
+        }
+        check_webp_side(format, self.width, self.height)?;
+        let icc = self.icc.as_deref();
+        write(&self.pixels, self.width, self.height, icc, format, quality).map(|(bytes, ..)| bytes)
+    }
+}
+
+/// An 8-bit grey picture (a mask) as PNG.
+pub fn grey_png(pixels: &[u8], width: u32, height: u32) -> Result<Vec<u8>, Error> {
+    if pixels.is_empty() || pixels.len() as u64 != u64::from(width) * u64::from(height) {
+        return Err(Error::Options(format!(
+            "{} bytes are not {width}×{height} grey pixels",
+            pixels.len()
+        )));
+    }
+    Ok(png::encode(
+        pixels,
+        width as usize,
+        height as usize,
+        1,
+        None,
+    ))
+}
+
+fn check_webp_side(format: Format, w: u32, h: u32) -> Result<(), Error> {
+    if format == Format::Webp && w.max(h) as usize > vp8::encode::MAX_SIDE {
+        return Err(Error::Encode(format!(
+            "a lossy WebP side is at most {} pixels",
+            vp8::encode::MAX_SIDE
+        )));
+    }
+    Ok(())
+}
+
+/// The picture as RGB unless a pixel is transparent, and whether one is.
+fn opaque_as_rgb(picture: DynamicImage) -> (DynamicImage, bool) {
+    let transparent = picture
+        .as_rgba8()
+        .is_some_and(|rgba| rgba.pixels().any(|p| p[3] < 255));
+    if transparent {
+        (picture, true)
+    } else {
+        (picture.into_rgb8().into(), false)
+    }
+}
+
+/// Keep a profile only if it is a sound RGB one: the pixels are RGB.
+fn keep_rgb(icc: Option<Vec<u8>>) -> (Profile, Option<Vec<u8>>) {
+    match icc {
+        Some(p) if rgb_profile(&p) => (Profile::Kept, Some(p)),
+        Some(_) => (Profile::Dropped, None),
+        None => (Profile::None, None),
+    }
+}
+
+/// A file, and for a lossy one the quality used and how it was judged.
+type Written = (Vec<u8>, Option<u8>, Option<Judged>);
+
+/// Encode RGB or RGBA `pixels`.
+fn write(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    icc: Option<&[u8]>,
+    format: Format,
+    quality: Quality,
+) -> Result<Written, Error> {
+    let channels = pixels.len() / (width as usize * height as usize);
     let (w, h) = (width as usize, height as usize);
     let (mut chosen, mut judged) = (None, None);
     let bytes = match format {
         Format::Jpeg => {
-            let codec = jpeg::Picture::new(pixels, w, h, icc.as_deref());
+            let codec = jpeg::Picture::new(pixels, w, h, icc);
             let coded = match quality {
                 Quality::Fixed(q) => {
                     chosen = Some(q);
@@ -400,7 +527,7 @@ pub fn fit(bytes: &[u8], options: &Options) -> Result<Fitted, Error> {
             codec.write(&coded)
         }
         Format::Webp => {
-            let codec = webp::Picture::new(pixels, w, h, icc.as_deref());
+            let codec = webp::Picture::new(pixels, w, h, icc);
             let coded = match quality {
                 Quality::Fixed(q) => {
                     chosen = Some(q);
@@ -414,35 +541,28 @@ pub fn fit(bytes: &[u8], options: &Options) -> Result<Fitted, Error> {
             };
             codec.write(&coded)
         }
-        Format::Png => {
-            let channels = if transparent { 4 } else { 3 };
-            png::encode(pixels, w, h, channels, icc.as_deref())
-        }
+        Format::Png => png::encode(pixels, w, h, channels, icc),
         Format::WebpLossless => {
             let mut out = Vec::new();
             let failed = |e: &dyn fmt::Display| Error::Encode(e.to_string());
             let mut encoder = WebPEncoder::new_lossless(&mut out);
             if let Some(p) = icc {
-                encoder.set_icc_profile(p).map_err(|e| failed(&e))?;
+                encoder
+                    .set_icc_profile(p.to_vec())
+                    .map_err(|e| failed(&e))?;
             }
+            let color = if channels == 4 {
+                image::ExtendedColorType::Rgba8
+            } else {
+                image::ExtendedColorType::Rgb8
+            };
             encoder
-                .write_image(pixels, width, height, picture.color().into())
+                .write_image(pixels, width, height, color)
                 .map_err(|e| failed(&e))?;
             out
         }
     };
-    Ok(Fitted {
-        bytes,
-        format,
-        width,
-        height,
-        source_width,
-        source_height,
-        orientation: orientation.to_exif().into(),
-        profile,
-        quality: chosen,
-        judged,
-    })
+    Ok((bytes, chosen, judged))
 }
 
 /// Why the work stays on the CPU (measured; see README "Devices").

@@ -12,7 +12,8 @@ brew install just rustup node uv    # or each project's own installer
 just setup                  # once per clone: Rust targets, the matching wasm-bindgen CLI and the privacy hooks
 just                        # every recipe, tool by tool
 just <tool> check           # every check for that tool
-just ci                     # every check a change since origin/main needs
+just ci                     # every check a change since origin/main needs and hasn't passed yet
+just merge <pr>             # merge a pull request that passed them
 just <tool> cli ...         # the tool's own command line, on files in the folder you are in
 ```
 
@@ -43,6 +44,7 @@ shows it, and `jw queue run gpu -- <command>` puts any command in it: [docs/queu
 |---|---|
 | [BrushWorks](tools/brushworks) | An oil painter in pure Rust: repaints flat shapes, film frames or a photo as bristle strokes, steady from frame to frame. |
 | [CueWorks](tools/cueworks) | Songs in, music videos out: a song's beats, bars, sections, lyric lines and individual words drive a film written in Rust and painted by BrushWorks. |
+| [CutoutWorks](tools/cutoutworks) | The subject of a photo cut out of its background: a transparent PNG or WebP and its mask, with clean edges, natively or in the browser. |
 | [ImageWorks](tools/imageworks) | Pictures ready for the web: turned upright, shrunk to fit with Lanczos3 and encoded as JPEG, PNG or WebP with nothing but the pixels and the colour profile, at a quality chosen by how close to the original it looks, natively or in the browser. |
 | [InverseDesignWorks](tools/inversedesignworks) | A workbook-driven decision engine: inputs with bounds and constraints, outcomes predicted by TabICL, and an evolutionary search for the rows that best meet your goals. |
 | [LatticeWorks](tools/latticeworks) | Solve integer and Boolean models with ranked objectives and named conflicts. Independent LPs run in parallel on CPU cores natively and in WebAssembly. |
@@ -78,9 +80,28 @@ check-cli` for the CLI and `shared/`. Docs check nothing; `just check-all` check
 a Cargo.toml or [deny.toml](deny.toml) also runs `just deps`: the licences, sources and banned crates of everything
 locked. A change to the privacy check itself (`scripts/privacy-check.py`, `.privacy-allow`, `.githooks/`) only runs
 `just privacy`. `just advisories` looks for known vulnerabilities, which appear without any change here, so it is run
-on its own and nightly. For now the checks run locally before a merge to `main`: the GitHub Actions workflows (`ci`,
-with a nightly full run, and `pages`, which publishes each tool's web page at `/<tool>/`) are in `.github/workflows/`
-but disabled.
+on its own and nightly.
+
+`just ci` stops at the first check that fails, and remembers the ones that passed, so the next run goes on from there:
+a tool's check or `just check-cli` that passed on this machine is not run again until `jw affected` says that
+something it depends on has changed since, be it an edit, a commit or a merged `main`. It says which checks it left
+out and when they passed. `just ci --fresh` runs them all. A pass is remembered only if no file changed while the
+check ran, and counts only on the same setup: system, compiler, the programs checks run, the variables that alter a
+build and cargo's own settings (`cli/src/passes.rs`). The passes are in `jw-ci/` in the clone's git folder, shared by
+its worktrees; deleting that folder forgets them.
+
+For now the checks run locally: the GitHub Actions workflows (`ci`, with a nightly full run, and `pages`, which
+publishes each tool's web page at `/<tool>/`) are in `.github/workflows/` but disabled. A passing `just ci` records
+itself on GitHub as the commit status `ci/local`, which tells the checks that ran from those that had passed before,
+only when the working tree was exactly HEAD from start to end, HEAD is pushed and the base was `origin/main`;
+otherwise it passes and says why it was not recorded. So commit and push first. `just merge <pr>` merges only an open,
+ready pull request into `main` whose head contains `main` and has that status (or a green Actions `ci` check), with a
+merge commit pinned to that head; `--check` only says whether it may. Both need [gh](https://cli.github.com), signed
+in.
+
+This is a record among collaborators, not a security boundary: anyone with write access can post a status or merge
+some other way. It also can't see files git ignores, or an edit undone before the check it was made in ends. GitHub
+can't pin what a merge goes into, so `just merge` looks afterwards and fails loudly if `main` moved in between.
 
 ## Licence
 

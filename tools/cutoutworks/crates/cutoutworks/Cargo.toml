@@ -1,0 +1,25 @@
+[package]
+name = "cutoutworks"
+version = "0.1.0"
+edition.workspace = true
+description = "Cut the subject out of a photo: a transparent picture and its mask, natively and in the browser"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+birefnet = { path = "../birefnet" }
+imageworks = { path = "../../../imageworks/crates/imageworks" }
+jw-device = { path = "../../../../shared/jw-device" }
+fast_image_resize = { version = "6.2.0", default-features = false, features = ["std", "rayon"] }
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+sha2 = { workspace = true }
+
+[dev-dependencies]
+pollster = "1"
+jw-store = { path = "../../../../shared/jw-store" }
+
+[lints]
+workspace = true

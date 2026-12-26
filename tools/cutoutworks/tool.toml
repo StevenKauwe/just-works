@@ -1,0 +1,3 @@
+summary = "The subject of a photo cut out of its background: a transparent picture and its mask, natively or in WebAssembly."
+needs = []
+web = "dist"

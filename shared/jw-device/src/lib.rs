@@ -106,6 +106,11 @@ impl FromStr for Choice {
 /// Natively wgpu's own `WGPU_*` variables still apply (`WGPU_BACKEND=vulkan` and the like). In a browser this is the
 /// page's WebGPU, and it is `async` because a browser lets nothing wait for the GPU without `await`.
 pub async fn gpu() -> Result<wgpu::Adapter, String> {
+    // Outside a page and its Workers (in Node, say) wgpu would panic.
+    #[cfg(target_arch = "wasm32")]
+    if !wgpu::util::is_browser_webgpu_supported().await {
+        return Err("no GPU adapter (there is no WebGPU here)".into());
+    }
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapter = instance

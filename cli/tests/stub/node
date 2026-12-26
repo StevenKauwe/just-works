@@ -1,0 +1,3 @@
+#!/bin/sh
+# Stands in for node in cli/tests/gate/ci.rs, which only asks its version.
+echo "${NODE_STUB_VERSION:-v1}"

@@ -1,0 +1,59 @@
+# cutoutworks: a photo's subject cut out of its background, natively and in the browser. Recipes run in
+# tools/cutoutworks.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+crates := "-p birefnet -p cutoutworks -p cutoutworks-cli -p cutoutworks-wasm"
+target := env("CARGO_TARGET_DIR", "../../target")
+
+default:
+    @just --list cutoutworks
+
+# What CI runs: formatting, lints (native and wasm), the tests (optimised: the network is far too slow without), the
+# docs, and both WebAssembly builds under Node against the native command line. Builds the page first.
+check: web
+    cargo fmt {{crates}} --check
+    cargo clippy {{crates}} --all-targets --locked -- -D warnings
+    cargo clippy -p cutoutworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+    cargo test {{crates}} --release --locked
+    RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
+    node scripts/test-wasm.mjs
+
+# The command line, run where you are: `just cutoutworks cli cut photo.jpg --out cutout.png`.
+[no-cd]
+[positional-arguments]
+cli *args:
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/cutoutworks-cli/Cargo.toml" -- "$@"
+
+# The engine for the browser (pkg/web): no threads, with 128-bit SIMD (every
+# browser since 2023). It has a target folder of its own, so its flags don't rebuild the other tools' crates.
+wasm:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    RUSTFLAGS="-C target-feature=+simd128" cargo build --locked --release -p cutoutworks-wasm --target wasm32-unknown-unknown --target-dir "{{target}}/wasm-simd"
+    built="{{target}}/wasm-simd/wasm32-unknown-unknown/release/cutoutworks_wasm.wasm"
+    rm -rf pkg/web
+    wasm-bindgen --target web --remove-name-section --out-dir pkg/web "$built"
+    echo "cutoutworks_wasm_bg.wasm: $(wc -c < pkg/web/cutoutworks_wasm_bg.wasm | tr -d ' ') bytes, $(gzip -9c pkg/web/cutoutworks_wasm_bg.wasm | wc -c | tr -d ' ') gzipped"
+
+# The engine on every core for cross-origin-isolated pages (pkg-threaded/): call `initThreadPool(n)` once first.
+threads:
+    ../../scripts/wasm-threaded.sh cutoutworks-wasm wasm-threads plain pkg-threaded cutoutworks_wasm
+
+# The page in dist/: site/ with both engines and the packed network beside it. Serve dist/ from any static
+# host; with the two cross-origin isolation headers it runs on every core.
+web: wasm threads
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build -p cutoutworks-cli --release --locked
+    rm -rf dist
+    mkdir -p dist/pkg dist/weights
+    cp site/index.html site/app.js site/worker.js dist/
+    cp pkg/web/cutoutworks_wasm.js pkg/web/cutoutworks_wasm_bg.wasm dist/pkg/
+    cp -R pkg-threaded dist/pkg-threaded
+    cp "$("{{target}}/release/cutoutworks" weights)" dist/weights/birefnet-v2-fp4.safetensors
+    cp LICENSE-weights dist/weights/
+    du -ah dist
+
+# The page in a real Chrome or Chromium, on one thread and on many (not part of `check`, which needs no browser).
+browser: web
+    node scripts/test-browser.mjs
