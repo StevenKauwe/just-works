@@ -97,12 +97,30 @@ pub enum Error {
     TooLarge(usize),
     /// The image has more than [`MAX_PIXELS`] pixels, a side over [`MAX_SIDE`], or none at all.
     Size { width: u32, height: u32 },
-    /// The bytes are not a PNG, JPEG or WebP image that decodes.
+    /// The bytes are not a PNG, JPEG or WebP image.
     NotImage(String),
+    /// The bytes start as a PNG, JPEG or WebP image but don't decode: cut short, damaged or of a rare kind.
+    Damaged(String),
     /// RGBA pixels whose length is not width × height × 4.
     Pixels { len: usize, width: u32, height: u32 },
     /// ocrs failed while reading.
     Ocr(String),
+}
+
+impl Error {
+    /// A short, fixed name for what went wrong, for a caller that says it in its own words.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Error::Weights { .. } => "weights",
+            Error::Model(_) => "model",
+            Error::TooLarge(_) => "bytes",
+            Error::Size { .. } => "size",
+            Error::NotImage(_) => "not-image",
+            Error::Damaged(_) => "damaged",
+            Error::Pixels { .. } => "pixels",
+            Error::Ocr(_) => "ocr",
+        }
+    }
 }
 
 impl fmt::Display for Error {
@@ -116,6 +134,7 @@ impl fmt::Display for Error {
                 "image is {width}×{height}; it needs at least one pixel, sides up to {MAX_SIDE} and at most {MAX_PIXELS} pixels"
             ),
             Error::NotImage(why) => write!(f, "not a PNG, JPEG or WebP image: {why}"),
+            Error::Damaged(why) => write!(f, "damaged or unsupported image: {why}"),
             Error::Pixels { len, width, height } => write!(
                 f,
                 "{len} bytes of pixels for a {width}×{height} RGBA image, which needs {}",
@@ -178,22 +197,24 @@ impl Image {
         let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
             .with_guessed_format()
             .map_err(|e| Error::NotImage(e.to_string()))?;
-        let mut decoder = reader
-            .into_decoder()
-            .map_err(|e| Error::NotImage(e.to_string()))?;
+        use image::ImageFormat::{Jpeg, Png, WebP};
+        let refuse = match reader.format() {
+            Some(Png | Jpeg | WebP) => Error::Damaged,
+            _ => Error::NotImage,
+        };
+        let refuse = |e: image::ImageError| refuse(e.to_string());
+        let mut decoder = reader.into_decoder().map_err(refuse)?;
         let (width, height) = image::ImageDecoder::dimensions(&decoder);
         check_size(width, height)?;
         let mut limits = image::Limits::default();
         limits.max_image_width = Some(MAX_SIDE);
         limits.max_image_height = Some(MAX_SIDE);
         limits.max_alloc = Some(MAX_PIXELS * 16);
-        image::ImageDecoder::set_limits(&mut decoder, limits)
-            .map_err(|e| Error::NotImage(e.to_string()))?;
+        image::ImageDecoder::set_limits(&mut decoder, limits).map_err(refuse)?;
         // Metadata that can't be read says nothing about which way is up: the pixels are used as stored.
         let orientation = image::ImageDecoder::orientation(&mut decoder)
             .unwrap_or(image::metadata::Orientation::NoTransforms);
-        let mut decoded = image::DynamicImage::from_decoder(decoder)
-            .map_err(|e| Error::NotImage(e.to_string()))?;
+        let mut decoded = image::DynamicImage::from_decoder(decoder).map_err(refuse)?;
         decoded.apply_orientation(orientation);
         Image::from_rgba(
             decoded.width(),
