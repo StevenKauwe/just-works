@@ -9,15 +9,15 @@
 //! subject's own colour there is estimated from the subject's and the background's colours around it (the blur-fusion
 //! estimate of Forte and Pitié, "Approximate Fast Foreground Colour Estimation", 2021).
 use crate::resize;
+use fast_image_resize::PixelType;
 use rayon::prelude::*;
 
-/// The longest side the filters work at, or the network's mask's side where that is longer; their results are read
-/// between cells for a larger picture.
+/// The longest side the filters work at; their results are read between cells for a larger picture.
 const GRID: usize = 1024;
-/// How wide a band around the mask's edges is looked at again, in cells of a full grid: eight of the network's pixels
-/// at 1024 or 2048, four at 512.
-const BAND: f32 = 8.;
-/// How far around a pixel to look for what is surely subject and surely background, as a part of the longest side.
+/// How wide a band around the mask's edges is looked at again, as a part of the grid's longest side: eight of the
+/// network's pixels at 1024, four at 512.
+const BAND: f32 = 1. / 128.;
+/// How far around a pixel to look for what is surely subject and surely background, as a part of the same.
 const NEAR: f32 = 24. / 1024.;
 /// And how far to look, at a fiftieth of the weight, for a strand with nothing sure beside it: a hair is the colour of
 /// the head it grows from.
@@ -45,16 +45,15 @@ impl Grid {
     /// Fit the filters to `rgb` and the network's `mask` (a square of `side`, 0 to 1).
     pub fn new(rgb: &[u8], width: usize, height: usize, mask: &[f32], side: usize) -> Self {
         let longest = width.max(height);
-        let grid = GRID.max(side);
         let fit = |n: usize| {
-            if longest <= grid {
+            if longest <= GRID {
                 n
             } else {
-                (n * grid).div_ceil(longest)
+                (n * GRID).div_ceil(longest)
             }
         };
         let (w, h) = (fit(width), fit(height));
-        let small = resize(rgb, (width, height), (w, h));
+        let small = resize(rgb, PixelType::U8x3, (width, height), (w, h));
         let colour: [Vec<f32>; 3] = std::array::from_fn(|c| {
             small[c..]
                 .iter()
@@ -62,11 +61,13 @@ impl Grid {
                 .map(|&v| v as f32 / 255.)
                 .collect()
         });
-        let mask = stretch(mask, side, w, h);
+        let mask: Vec<f32> = (0..h)
+            .flat_map(|y| line(mask, (side, side), y, (w, h)))
+            .collect();
         let reach = |part: f32| ((w.max(h) as f32 * part).round() as usize).max(1);
 
         let mut around = mask.clone();
-        blur(&mut around, w, h, reach(BAND / grid as f32));
+        blur(&mut around, w, h, reach(BAND));
         let mut cells = vec![[0.; 15]; w * h];
         for (cell, (mask, u)) in cells.iter_mut().zip(mask.iter().zip(&around)) {
             cell[MASK] = *mask;
@@ -115,12 +116,14 @@ impl Grid {
     }
 
     /// The mask and the subject's own colour for row `y` of the full picture (`rgb` is that row): `each` is given a
-    /// pixel's column, its mask from 0 to 1 and its colour.
+    /// pixel's column, its mask from 0 to 1 and its colour. With a `closer` look the mask is that one's, and the grid's
+    /// as far as that is unsure.
     pub fn row(
         &self,
         rgb: &[u8],
         y: usize,
         height: usize,
+        closer: Option<&[(f32, f32)]>,
         mut each: impl FnMut(usize, f32, [f32; 3]),
     ) {
         let width = rgb.len() / 3;
@@ -135,7 +138,11 @@ impl Grid {
             let (left, right, along) = between(x, width, self.width);
             let cell = mix(&row[left], &row[right], along);
             let pixel = pixel.map(|v| v as f32 / 255.);
-            let a = alpha(&cell, pixel);
+            let mut a = alpha(&cell, pixel);
+            if let Some(closer) = closer {
+                let (mask, unsure) = closer[x];
+                a = mask + (a - mask) * unsure;
+            }
             let colour = std::array::from_fn(|c| {
                 if a >= 1. {
                     pixel[c]
@@ -250,21 +257,18 @@ fn plainness(
     (means, spread)
 }
 
-/// A square mask stretched to `w` × `h`, read between its pixels.
-pub fn stretch(mask: &[f32], side: usize, w: usize, h: usize) -> Vec<f32> {
-    let mut out = Vec::with_capacity(w * h);
-    for y in 0..h {
-        let (top, bottom, down) = between(y, h, side);
-        for x in 0..w {
-            let (left, right, along) = between(x, w, side);
-            let read = |row: usize| {
-                let (a, b) = (mask[row * side + left], mask[row * side + right]);
-                a + (b - a) * along
-            };
-            out.push(read(top) + (read(bottom) - read(top)) * down);
-        }
-    }
-    out
+/// Row `y` of a plane stretched `from` one size `to` another, read between its values.
+pub fn line(plane: &[f32], from: (usize, usize), y: usize, to: (usize, usize)) -> Vec<f32> {
+    let (top, bottom, down) = between(y, to.1, from.1);
+    let read = |x: usize| {
+        let (left, right, along) = between(x, to.0, from.0);
+        let across = |row: usize| {
+            let (a, b) = (plane[row * from.0 + left], plane[row * from.0 + right]);
+            a + (b - a) * along
+        };
+        across(top) + (across(bottom) - across(top)) * down
+    };
+    (0..to.0).map(read).collect()
 }
 
 /// Replace each value with the average of those within `reach` cells of it each way, leaving out what is past the

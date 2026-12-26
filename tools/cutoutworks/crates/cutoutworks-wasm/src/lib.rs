@@ -60,9 +60,9 @@ impl Engine {
 
     /// Cut the subject out of a JPEG, PNG or WebP file's bytes. `format` is "png" (the default), "webp-lossless",
     /// "webp" or, with a background, "jpeg"; `quality` (90 if left out) is for the last two. `background` is a colour
-    /// such as "ffffff" to put the subject on instead of on nothing. `size` is how closely the network looks, the side
-    /// of the square the photo is squeezed to: 512, 1024, or 2048 for thin things in a large photo, up to ten times as
-    /// slow; left out, 1024 on the GPU and 512 on the CPU. Throws an Error saying why a photo can't be cut out, which
+    /// such as "ffffff" to put the subject on instead of on nothing. `size` is how large a photo
+    /// the network sees: squeezed to "512" or "1024", or "full", for thin things in a large photo, five to twenty times
+    /// as slow; left out, 1024 on the GPU and 512 on the CPU. Throws an Error saying why a photo can't be cut out, which
     /// may be that it has no clear subject.
     pub async fn cut(
         &self,
@@ -70,7 +70,7 @@ impl Engine {
         format: Option<String>,
         quality: Option<u8>,
         background: Option<String>,
-        size: Option<u32>,
+        size: Option<String>,
     ) -> Result<Cutout, JsError> {
         let wrong = |e: String| JsError::new(&e);
         let format = Format::from_str(format.as_deref().unwrap_or("png")).map_err(wrong)?;
@@ -79,7 +79,7 @@ impl Engine {
             .transpose()
             .map_err(wrong)?;
         let size = size
-            .map(|side| Size::from_str(&side.to_string()))
+            .map(|size| Size::from_str(&size))
             .transpose()
             .map_err(wrong)?;
         if format == Format::Jpeg && background.is_none() {

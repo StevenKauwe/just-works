@@ -32,8 +32,9 @@ cutout.free();
 `Engine.load(weights, device)`: `device` is `"auto"` (the default), `"cpu"` or `"gpu"`, and `cutout.device` says what
 ran. `cut(bytes, format, quality, background, size)`: `format` is `"png"` (the default), `"webp-lossless"`, `"webp"`
 (lossy colours, exact transparency) or, with a background, `"jpeg"`; `background` is a colour such as `"ffffff"` to put
-the subject on; `size` is how closely the network looks, `1024` (the default on the GPU), `512` (the default on the CPU,
-[about five times as fast](#how-it-compares)) or `2048`, for [hair, wires and spokes](#a-closer-look) in a large photo.
+the subject on; `size` is how large a photo the network sees, squeezed to `"1024"` (the default on the GPU) or `"512"`
+(the default on the CPU, [about five times as fast](#how-it-compares)), or `"full"`, for [hair, wires and
+spokes](#a-closer-look) in a large photo.
 Cutting takes seconds, so run it in a Web Worker, as [site/worker.js](site/worker.js) does.
 
 `just cutoutworks wasm` builds `pkg/web/` (2.3 MB of WebAssembly, 0.8 MB gzipped; it needs 128-bit SIMD, which every
@@ -70,7 +71,7 @@ just cutoutworks cli cut photo.jpg --out cutout.png                      # the s
 just cutoutworks cli cut photo.jpg --mask --out mask.png                 # the mask alone
 just cutoutworks cli cut photo.jpg --format jpeg --background ffffff --out white.jpg
 just cutoutworks cli cut photo.jpg --size 512 --out quick.png            # about five times as fast, coarser
-just cutoutworks cli cut photo.jpg --size 2048 --out fine.png            # up to ten times as slow, for hair and wires
+just cutoutworks cli cut photo.jpg --size full --out fine.png            # five to twenty times as slow, for hair and wires
 just cutoutworks cli weights                                             # fetch and pack the network (once), print its path
 ```
 
@@ -96,8 +97,8 @@ std::fs::write("cutout.png", cutout.picture.encode(Format::Png, Quality::Fixed(9
    as far as it goes, and the missing part is blank. An RGB colour profile is kept in the result (a WebP or PNG in
    Display P3 stays in Display P3). A profile that isn't RGB is dropped, and `profile` in the result says so.
 2. Ask the network, which sees the photo squeezed to 1024 × 1024 (or 512 × 512: the default on the CPU in a browser),
-   how much of each pixel is subject. If less than one part in 2,000 is, stop: "no clear subject found". With size 2048
-   it then looks again, [closer up](#a-closer-look), at the edges.
+   how much of each pixel is subject. If less than one part in 2,000 is, stop: "no clear subject found". With size
+   `full` it then looks again, [closer up](#a-closer-look), at the edges.
 3. Near the mask's edges, look at the full-size photo again. Where the subject's and the background's colours near by
    are plain and clearly apart, how far a pixel lies from one to the other is how much of it is subject; where they are
    not, the network's mask stands.
@@ -110,8 +111,8 @@ std::fs::write("cutout.png", cutout.picture.encode(Format::Png, Quality::Fixed(9
 ## What it can't do well
 
 - **Very thin things in a small part of the picture.** The network sees 1024 × 1024 at a time, so what vanishes at that
-  size is lost or keeps the background between. On a processor in a browser it sees 512 × 512. Ask for size 2048, or
-  crop closer.
+  size is lost or keeps the background between. On a processor in a browser it sees 512 × 512. Ask for size
+  `full`, or crop closer.
 - **Fair hair on a busy background** keeps some of it between the strands.
 - **Choosing.** It cuts out what stands out, and there is no way to point at the thing you mean. The network was trained
   to find detailed objects: an animal behind a wire fence comes with the fence.
@@ -141,33 +142,40 @@ network scores 0.932 and the small one 0.907 (maximum F-measure).
 
 ### A closer look
 
-With size 2048 the photo is squeezed to 2048 × 2048 instead, and after its look at the whole the network sees it again
-in overlapping pieces of 1024 × 1024, up to nine: those with an edge of the subject in them. The first look still says
-what the subject is; the pieces only say where its edges run, and the edges are then sharpened on a finer grid. It needs
-a photo with detail to find: one whose longer side is under 2,048 pixels gets the finer sharpening and no pieces.
+With size `full` the network looks at the whole photo at 1024 × 1024 and then again at pieces of it, of that size and not
+squeezed at all: those with an edge of the subject in them, each overlapping the next by a quarter or more. A piece alone
+can mistake what the subject is, so the first look guides what is kept. Near an edge it found, all the pieces say; further
+out, only what hangs together with the subject, as a spoke that the first look missed does with its wheel. The mask is
+then the pieces' own, and the sharpening against the photo's colours works only where the network was unsure.
 
 Measured on ten 10-megapixel pictures whose true mask is known: subjects from
 [AIM-500](https://github.com/JizhiziLi/AIM) (MIT, masks drawn by hand: hair, fur, furniture, a plant) at their own size
-on larger public domain backgrounds. "Error" is how far the mask is from the true one, averaged over the pixels within 16
-of an edge, each picture against size 1024:
+on larger public domain backgrounds. In one of them the background has bicycles of its own, which the network cuts out
+instead; these are the other nine. "Error" is how far the mask is from the true one, averaged over the pixels within 16
+of an edge, against size 1024. "Thin parts" are those under nine pixels wide, and "background" is what is wrongly kept
+of it within 16 pixels of the subject:
 
-| | error at the edges | best and worst picture | looks |
-|---|---|---|---|
-| size 1024 | 1 | | 1 |
-| 1024, edges sharpened on the finer grid | 0.94 | 0.82 to 1.01 | 1 |
-| **size 2048** | **0.69** | **0.51 to 0.90** | **up to 10** |
+| | error at the edges | best and worst picture | thin parts found | background kept | looks |
+|---|---|---|---|---|---|
+| size 1024 | 1 | | 84% | 2.6% | 1 |
+| **size `full`** | **0.57** | **0.32 to 1.25** | **93%** | **0.3%** | **5 to 14** |
 
-Keeping the network's weights at full precision instead (the 625 MB download, unpacked) changes next to nothing: on five
-of these pictures the error was 0.99 of the 4-bit weights' at size 1024, and at size 2048 the two were level (0.69 and
-0.70 of size 1024's). Showing the network the whole photo at 2048 × 2048 in one look took longer than the pieces and did
-less: 0.80 on the two pictures it was tried on, where the pieces came to 0.75.
+Wires, furniture and a kite gain most (0.32 to 0.68), hair less (0.78 and 0.87). The one picture that got worse is a pot
+plant on plain grey tarmac, where the colours alone had already found its edges; by eye it lost faint smudges of shadow.
 
-It takes as long as its looks: on 4 cloud cores without a GPU, 14 s became 97 s with six pieces and 142 s with nine.
+It takes as long as its looks: on 4 cloud cores without a GPU, 14 s became 147 s for an 8-megapixel photo with ten
+pieces, with about 1.0 GB of memory in use.
 
-On photos of about 2 megapixels (1,080 pixels on the shorter side) the pieces made the edges 3% worse on average, which
-is why small photos don't get them. By eye on large public domain photos, a bicycle's wheels gain most of
-their missing spokes and lose the specks between them; a lion's mane looks much the same; and on one head of frizzy hair
-against a pale sky, size 1024 kept more of the loosest strands.
+A photo whose longer side is under 2,048 pixels gets the first look alone: on five of 1,080 to 1,650 pixels the pieces made
+two better or no worse and three worse. By eye on large public domain photos, a bicycle's rear wheel gets all its spokes
+and its front wheel most of them, some of the lower ones broken where they cross tall grass; on one head of frizzy hair
+against trees the pieces keep longer loose strands than size 1024 but some green between them.
+
+What was tried and left out: pieces cut from the photo squeezed to 2048 × 2048 (0.64 on five of these pictures, where
+`full` has 0.57, and 0.8% of the background kept against 0.2%); pieces of 512 × 512 looked at twice as large, about three
+times as many, which came out level on the two pictures tried; and, on pictures made the same way, the network's weights
+at full precision, the 625 MB download unpacked (0.99 at size 1024), and the whole photo in one look at 2048 × 2048,
+which took longer than pieces and did less.
 
 ### Why 4-bit floats
 

@@ -72,7 +72,7 @@ fn a_smaller_picture_for_the_network() {
     let photo = dir.join("photo.png");
     let report = cut_to(&photo, &dir.join("small.png"), &["--size", "512"]);
     assert_eq!(report["seen"], 512);
-    assert!(refusal(&photo, &["--size", "640"]).contains("512, 1024 or 2048"));
+    assert!(refusal(&photo, &["--size", "640"]).contains("512, 1024 or full"));
 }
 
 #[test]

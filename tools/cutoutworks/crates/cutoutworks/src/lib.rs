@@ -66,40 +66,56 @@ pub const WEIGHTS: Pin = Pin {
     sha256: "baa3f081498343e9b646a1851a285c1669eaeef571841cd7c282dbe5319ee839",
 };
 
-/// How closely the network looks at a photo: the side of the square the photo is squeezed to.
+/// How large a photo the network sees.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Size {
-    /// 512: about five times as fast, and it misses more of what is thin or small.
+    /// Squeezed to 512 × 512: about five times as fast, and it misses more of what is thin or small.
     Small,
-    /// 1024, the one it was trained at.
+    /// Squeezed to 1024 × 1024, the size it was trained at.
+    Middle,
+    /// The photo's full size, for what is thin or small in a large photo: after a look at 1024 × 1024, one at each piece
+    /// of the photo of that size with an edge of the subject in it. A photo over 4,096 pixels long is made that long;
+    /// one under 2,048 gets the first look alone.
     Full,
-    /// 2048, for what is thin or small in a large photo: a look at 1024, then one at each piece of 1024 × 1024 that has
-    /// an edge of the subject in it, up to nine. A photo whose longer side is under 2048 has no more to show: there only
-    /// the edges are sharpened more finely.
-    Fine,
 }
 
 impl Size {
-    pub const fn side(self) -> usize {
+    /// Side of the square the network sees at a time.
+    const fn side(self) -> usize {
         match self {
             Size::Small => 512,
-            Size::Full => 1024,
-            Size::Fine => 2048,
+            Size::Middle | Size::Full => 1024,
         }
+    }
+}
+
+impl fmt::Display for Size {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str(match self {
+            Size::Small => "512",
+            Size::Middle => "1024",
+            Size::Full => "full",
+        })
     }
 }
 
 impl FromStr for Size {
     type Err = String;
-    fn from_str(side: &str) -> Result<Self, String> {
-        match side {
+    fn from_str(size: &str) -> Result<Self, String> {
+        match size {
             "512" => Ok(Size::Small),
-            "1024" => Ok(Size::Full),
-            "2048" => Ok(Size::Fine),
-            _ => Err(format!("{side} is not a size: 512, 1024 or 2048")),
+            "1024" => Ok(Size::Middle),
+            "full" => Ok(Size::Full),
+            _ => Err(format!("{size} is not a size: 512, 1024 or full")),
         }
     }
 }
+
+/// The least longest side of a photo looked at closely: under it the pieces are little less than the whole, and changed
+/// the mask for the worse as often as for the better.
+const CLOSE: usize = 2048;
+/// The most; a longer photo is made this long.
+const LONGEST: usize = 4096;
 
 /// The least of a picture that must be subject, by the network's mask: one part in 2,000. With less there is none.
 const LEAST: f64 = 1. / 2000.;
@@ -209,8 +225,8 @@ pub struct Cutout {
     pub mask: Vec<u8>,
     /// How much of the picture is subject, 0 to 1.
     pub coverage: f64,
-    /// Side of the square the photo was squeezed to for the network ([`Size`]). Where it saw the photo smaller than it is, the edges were
-    /// sharpened on the photo itself.
+    /// The longest side the photo had when the network saw it ([`Size`]). Where that is less than its own, the edges
+    /// were sharpened on the photo itself.
     pub seen: usize,
 }
 
@@ -244,12 +260,12 @@ impl Runs {
         ))
     }
 
-    /// How closely the network looks there unless told: in a browser without a GPU, [`Size::Full`] would take most of a
+    /// How closely the network looks there unless told: in a browser without a GPU, [`Size::Middle`] would take most of a
     /// minute on one thread.
     fn size(&self) -> Size {
         match self {
             Runs::Cpu(..) if cfg!(target_arch = "wasm32") => Size::Small,
-            _ => Size::Full,
+            _ => Size::Middle,
         }
     }
 }
@@ -290,7 +306,7 @@ impl Engine {
     }
 
     /// Cut out the subject of `photo`, onto `background` (a colour in the photo's own profile) or onto nothing. What
-    /// was already transparent stays so. Without a `size` it is [`Size::Full`], or [`Size::Small`] on the CPU in a
+    /// was already transparent stays so. Without a `size` it is [`Size::Middle`], or [`Size::Small`] on the CPU in a
     /// browser.
     pub async fn cut(
         &self,
@@ -328,12 +344,21 @@ impl Engine {
             Cow::Borrowed(&photo.pixels)
         };
 
-        let (mask, seen) = self.mask(&rgb, (width, height), size).await?;
+        let look = |side| resize(&rgb, PixelType::U8x3, (width, height), (side, side));
+        let (mut mask, mut seen) = self.look(size, look).await?;
+        let mut close = None;
+        if size == Some(Size::Full) && width.max(height) >= CLOSE {
+            let closer = self.closer(&rgb, (width, height), mask).await?;
+            mask = closer.small();
+            seen = closer.longest();
+            close = Some(closer);
+        }
         let found = mask.iter().filter(|&&a| a > 0.5).count();
         if (found as f64) < LEAST * mask.len() as f64 {
             return Err(Error::NoSubject);
         }
-        let grid = refine::Grid::new(&rgb, width, height, &mask, seen);
+        let side = mask.len().isqrt();
+        let grid = refine::Grid::new(&rgb, width, height, &mask, side);
 
         let channels = if background.is_some() { 3 } else { 4 };
         let mut pixels = vec![0u8; count * channels];
@@ -344,7 +369,8 @@ impl Engine {
             .enumerate()
             .for_each(|(y, (out, mask))| {
                 let row = &rgb[y * width * 3..][..width * 3];
-                grid.row(row, y, height, |x, a, mut colour| {
+                let closer = close.as_ref().map(|c| c.row(y, (width, height)));
+                grid.row(row, y, height, closer.as_deref(), |x, a, mut colour| {
                     let mut a = a;
                     if clear {
                         let p = &photo.pixels[(y * width + x) * 4..][..4];
@@ -386,41 +412,35 @@ impl Engine {
         })
     }
 
-    /// The network's own mask, 0 to 1, a square over the whole picture, and the square's side.
-    async fn mask(
+    /// Look again at the pieces of the photo with an edge of `whole`, the first look's mask, in them.
+    async fn closer(
         &self,
         rgb: &[u8],
-        picture: (usize, usize),
-        size: Option<Size>,
-    ) -> Result<(Vec<f32>, usize), Error> {
-        let squeezed = |side| resize(rgb, picture, (side, side));
-        if size != Some(Size::Fine) {
-            return self.look(size, squeezed).await;
-        }
-        let (whole, _) = self.look(Some(Size::Full), squeezed).await?;
-        if picture.0.max(picture.1) < pieces::SIDE {
-            // Pieces of it would be stretched, not closer: only its edges are sharpened on a finer grid.
-            let mask = refine::stretch(&whole, pieces::PIECE, pieces::SIDE, pieces::SIDE);
-            return Ok((mask, pieces::SIDE));
-        }
-        let mut pieces = pieces::Pieces::new(&whole);
-        let close = squeezed(pieces::SIDE);
-        for (x, y) in pieces.places() {
-            let piece = |side: usize| {
-                let rows = close
-                    .as_chunks::<{ pieces::SIDE * 3 }>()
-                    .0
-                    .iter()
-                    .skip(y)
-                    .take(side);
-                rows.flat_map(|row| &row[x * 3..][..side * 3])
-                    .copied()
-                    .collect()
+        size: (usize, usize),
+        whole: Vec<f32>,
+    ) -> Result<pieces::Close, Error> {
+        let longest = size.0.max(size.1);
+        let fit = |n: usize| match longest {
+            ..=LONGEST => n,
+            _ => (n * LONGEST).div_ceil(longest),
+        };
+        let (width, height) = (fit(size.0), fit(size.1));
+        let photo = match longest {
+            ..=LONGEST => Cow::Borrowed(rgb),
+            _ => Cow::Owned(resize(rgb, PixelType::U8x3, size, (width, height))),
+        };
+        let mut pieces = pieces::Pieces::new(whole, width, height);
+        for place in pieces.places() {
+            let [x, y, w, h] = place;
+            let piece = |side| {
+                let rows = photo.chunks_exact(width * 3).skip(y).take(h);
+                let piece: Vec<u8> = rows.flat_map(|r| &r[x * 3..][..w * 3]).copied().collect();
+                resize(&piece, PixelType::U8x3, (w, h), (side, side))
             };
             let (mask, _) = self.look(Some(Size::Full), piece).await?;
-            pieces.add((x, y), &mask);
+            pieces.add(place, &mask);
         }
-        Ok((pieces.finish(), pieces::SIDE))
+        Ok(pieces.finish())
     }
 
     /// Run the network once, on what `see` gives it: an RGB square of the side it is told. The mask, 0 to 1, and its side.
@@ -464,17 +484,17 @@ fn normalised(rgb: &[u8]) -> Vec<f32> {
         .collect()
 }
 
-/// RGB pixels from one size to another, averaging when they shrink.
-fn resize(rgb: &[u8], from: (usize, usize), to: (usize, usize)) -> Vec<u8> {
+/// Pixels from one size to another, averaging when they shrink.
+fn resize(pixels: &[u8], kind: PixelType, from: (usize, usize), to: (usize, usize)) -> Vec<u8> {
     if from == to {
-        return rgb.to_vec();
+        return pixels.to_vec();
     }
-    let source = ImageRef::new(from.0 as u32, from.1 as u32, rgb, PixelType::U8x3)
-        .expect("the pixels were counted");
-    let mut out = Image::new(to.0 as u32, to.1 as u32, PixelType::U8x3);
+    let source =
+        ImageRef::new(from.0 as u32, from.1 as u32, pixels, kind).expect("the pixels were counted");
+    let mut out = Image::new(to.0 as u32, to.1 as u32, kind);
     let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear));
     Resizer::new()
         .resize(&source, &mut out, &options)
-        .expect("both pictures are RGB");
+        .expect("both pictures are of one kind");
     out.into_vec()
 }

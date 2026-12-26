@@ -57,7 +57,7 @@ async function check({ Engine, Packer, weights }, threads, memory) {
   await assert.rejects(engine.cut(photo, "gif"), Error);
   await assert.rejects(engine.cut(photo, "webp", 0), /between 1 and 100/);
   await assert.rejects(engine.cut(photo, "png", undefined, "white"), /six hexadecimal digits/);
-  await assert.rejects(engine.cut(photo, "png", undefined, undefined, 640), /512, 1024 or 2048/);
+  await assert.rejects(engine.cut(photo, "png", undefined, undefined, "640"), /512, 1024 or full/);
   // And it still works after all those.
   const jpeg = await engine.cut(photo, "jpeg", 85, "ffffff");
   assert.equal(jpeg.mime, "image/jpeg");
@@ -77,8 +77,8 @@ try {
   const { memory } = await threaded.default();
   await threaded.initThreadPool(THREADS);
   const engine = await check(threaded, THREADS, memory);
-  const close = await engine.cut(photo, "png", undefined, undefined, 2048);
-  assert.equal(close.seen, 2048);
+  const close = await engine.cut(photo, "png", undefined, undefined, "full");
+  assert.equal(close.seen, 1024);
   assert.ok(Math.abs(close.coverage - 0.188) < 0.005, `${close.coverage}`);
   close.free();
   const started = performance.now();

@@ -38,9 +38,9 @@ enum Command {
         /// Write the mask instead: a grey PNG, white where the subject is.
         #[arg(long, conflicts_with_all = ["format", "quality", "background"])]
         mask: bool,
-        /// How closely the network looks, the side of the square the photo is squeezed to: 1024; 512, about five times
-        /// as fast, which misses more of what is thin or small; or 2048, up to ten times as slow, for hair, wires and
-        /// spokes in a large photo.
+        /// How large a photo the network sees: squeezed to 1024 × 1024; to 512, about five times as fast, which misses
+        /// more of what is thin or small; or full, for hair, wires and spokes in a large photo, five to twenty times as
+        /// slow.
         #[arg(long, default_value = "1024")]
         size: Size,
         /// Print the report as JSON.
@@ -141,10 +141,10 @@ fn run(cli: Cli) -> Result<(), String> {
                 (
                     "cutoutworks.mask",
                     "mask.png".into(),
-                    json!({ "size": size.side() }),
+                    json!({ "size": size.to_string() }),
                 )
             } else {
-                let mut params = json!({ "format": format.as_str(), "size": size.side() });
+                let mut params = json!({ "format": format.as_str(), "size": size.to_string() });
                 if format.lossy() {
                     params["quality"] = quality.into();
                 }

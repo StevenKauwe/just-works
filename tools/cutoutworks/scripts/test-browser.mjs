@@ -161,7 +161,7 @@ try {
         detail.value = '${size}';
         detail.dispatchEvent(new Event('change'));
       }`);
-      await look("2048");
+      await look("full");
       await until(/^Done/);
       assert.equal(await run("document.getElementById('bar').hidden"), false);
       await look("");
@@ -177,6 +177,8 @@ try {
     console.log(`${product}${isolated ? ", isolated" : ""}: ${summary}`);
     await send("Target.closeTarget", { targetId });
   }
+  // Asked to close, it first finishes writing its profile, which is deleted below; killed, it can still be writing.
+  await send("Browser.close");
 } finally {
   browser.kill();
   await closed;

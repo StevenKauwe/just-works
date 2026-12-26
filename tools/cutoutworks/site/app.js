@@ -73,7 +73,7 @@ async function load(next) {
   else say(waiting);
   try {
     const bytes = await next.arrayBuffer();
-    if (id === run) worker.postMessage({ id, bytes, size: Number(detail.value) || undefined }, [bytes]);
+    if (id === run) worker.postMessage({ id, bytes, size: detail.value || undefined }, [bytes]);
   } catch (error) {
     if (id === run) say(`Could not open this file: ${error.message}`, true);
   }
