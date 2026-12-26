@@ -256,12 +256,7 @@ fn a_missing_sheet_or_column_is_a_problem_not_a_crash() {
 }
 
 fn overlay(plugin: &str, wb: &Workbook) -> sheetworks::Plan {
-    plan(
-        plugin,
-        wb,
-        &sheetworks::write::assumed_knobs(plugin, wb).unwrap(),
-    )
-    .unwrap()
+    sheetworks::write::overlay(plugin, wb).unwrap()
 }
 
 fn written(p: &sheetworks::Plan) -> Vec<(&str, Option<&Cell>)> {

@@ -248,8 +248,10 @@ fn run_table(
         field: field.map(str::to_string),
         message,
     };
+    // `width` reads every row, so it is taken once here rather than for each row.
+    let width = sheet.width();
     // What each column is called in `source`: its header text, or its letter when that is blank or repeated.
-    let heads: Vec<String> = (0..sheet.width())
+    let heads: Vec<String> = (0..width)
         .map(|c| {
             sheet
                 .get(layout.header, c)
@@ -271,7 +273,7 @@ fn run_table(
     // Read every row below the header that has anything in it.
     let mut rows: Vec<Row> = Vec::new();
     for r in layout.header + 1..sheet.rows.len() {
-        if (0..sheet.width()).all(|c| sheet.get(r, c).is_none()) {
+        if (0..width).all(|c| sheet.get(r, c).is_none()) {
             continue;
         }
         let mut row = Row {

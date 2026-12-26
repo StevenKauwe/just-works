@@ -4,6 +4,7 @@ use crate::parse::Kind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 /// The format tag every plugin carries.
 pub const PLUGIN_FORMAT: &str = "sheetworks.plugin/1";
@@ -134,13 +135,52 @@ pub struct Cond {
     pub one_of: Option<Vec<Value>>,
     /// A regular expression the field's text must match (Rust `regex`: linear time).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub matches: Option<String>,
+    pub matches: Option<Pattern>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub all: Option<Vec<Cond>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub any: Option<Vec<Cond>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not: Option<Box<Cond>>,
+}
+
+/// A condition's regular expression, compiled the first time a row is tested and kept for the rest. In JSON it is
+/// the expression's text.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(from = "String", into = "String")]
+pub struct Pattern {
+    source: String,
+    compiled: OnceLock<Option<regex::Regex>>,
+}
+
+impl Pattern {
+    fn is_match(&self, text: &str) -> bool {
+        self.compiled
+            .get_or_init(|| regex::Regex::new(&self.source).ok())
+            .as_ref()
+            .is_some_and(|re| re.is_match(text))
+    }
+}
+
+impl From<String> for Pattern {
+    fn from(source: String) -> Pattern {
+        Pattern {
+            source,
+            compiled: OnceLock::new(),
+        }
+    }
+}
+
+impl From<Pattern> for String {
+    fn from(pattern: Pattern) -> String {
+        pattern.source
+    }
+}
+
+impl PartialEq for Pattern {
+    fn eq(&self, other: &Pattern) -> bool {
+        self.source == other.source
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -271,7 +311,7 @@ impl Cond {
             out.push(format!("{at}: all, any and not take no field"));
         }
         if let Some(re) = &self.matches
-            && let Err(err) = regex::Regex::new(re)
+            && let Err(err) = regex::Regex::new(&re.source)
         {
             out.push(format!("{at}: matches: {err}"));
         }
@@ -310,7 +350,7 @@ impl Cond {
                 Value::Null => String::new(),
                 other => other.to_string(),
             };
-            return regex::Regex::new(re).is_ok_and(|re| re.is_match(&text));
+            return re.is_match(&text);
         }
         if let Some(cs) = &self.all {
             return cs.iter().all(|c| c.holds(row));
@@ -373,5 +413,14 @@ mod tests {
         assert!(c(json!({"field": "cap", "equals": 30.0})).holds(&row));
         assert!(c(json!({"any": [{"field": "cap", "one_of": [10, 30]}, {"field": "bin", "is": "not_blank"}]})).holds(&row));
         assert!(c(json!({"not": {"field": "bin", "matches": "^LAB"}})).holds(&row));
+
+        // One condition tests many rows, and is written back as the text it was read from.
+        let lab = json!({"field": "bin", "matches": "^LAB"});
+        let cond = c(lab.clone());
+        for (bin, holds) in [("LAB 1", true), ("Store", false), ("LAB 2", true)] {
+            let row = [("bin".to_string(), json!(bin))].into();
+            assert_eq!(cond.holds(&row), holds, "{bin}");
+        }
+        assert_eq!(serde_json::to_value(&cond).unwrap(), lab);
     }
 }
