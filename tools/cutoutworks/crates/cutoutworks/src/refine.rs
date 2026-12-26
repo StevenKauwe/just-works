@@ -1,9 +1,9 @@
 //! From the network's small mask to a mask and clean colours at the picture's own size.
 //!
-//! The network sees 1024 × 1024 pixels at most, so its mask knows where the subject is but not where each hair runs. Around an
-//! edge the full picture's own pixels say more: with the subject's colour near by and the background's, how far a
-//! pixel lies from one to the other is how much of it is subject. That holds only where the two are plain and clearly
-//! apart, so it is trusted as far as they are, and elsewhere the network's mask stands.
+//! The network sees 1024 × 1024 pixels at most, so its mask knows where the subject is but not where each hair runs.
+//! Around an edge the full picture's own pixels say more: with the subject's colour near by and the background's, how
+//! far a pixel lies from one to the other is how much of it is subject. That holds only where the two are plain and
+//! clearly apart, so it is trusted as far as they are, and elsewhere the network's mask stands.
 //!
 //! A pixel on the edge also holds some of the old background's colour, which would show as a halo on a new one. The
 //! subject's own colour there is estimated from the subject's and the background's colours around it (the blur-fusion
@@ -13,8 +13,8 @@ use rayon::prelude::*;
 
 /// The longest side the filters work at; their results are read between cells for a larger picture.
 const GRID: usize = 1024;
-/// How wide a band around the mask's edges is looked at again, as a part of the grid's longest side: four of the
-/// network's pixels.
+/// How wide a band around the mask's edges is looked at again, as a part of the grid's longest side: eight of the
+/// network's pixels at 1024, four at 512.
 const BAND: f32 = 1. / 128.;
 /// How far around a pixel to look for what is surely subject and surely background, as a part of the same.
 const NEAR: f32 = 24. / 1024.;
