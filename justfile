@@ -43,9 +43,9 @@ affected base="origin/main":
 ci base="origin/main":
     #!/usr/bin/env bash
     set -euo pipefail
-    start=$(cargo run -q -p jw -- snapshot) || start=
+    at=$(cargo run -q -p jw -- snapshot) || at=
     record() {
-        cargo run -q -p jw -- record --base "{{base}}" --start "$start" --seconds "$SECONDS" --ran "$1" ||
+        cargo run -q -p jw -- record --base "{{base}}" --start "$at" --seconds "$SECONDS" --ran "$1" ||
             echo "ci: not recorded: jw record failed"
     }
     # Assigned on its own line, so a plan that can't be made stops here instead of reading as nothing to check.
@@ -71,7 +71,7 @@ ci base="origin/main":
 # Merge pull request PR into main, if its head contains main and passed `just ci` (--check: only say whether it may).
 [positional-arguments]
 merge pr *flags:
-    cargo run -q -p jw -- merge "$@"
+    @cargo run -q -p jw -- merge "$@"
 
 # Licences, sources and bans of the crates in Cargo.lock (deny.toml): what `just ci` runs when they can have changed.
 deps:

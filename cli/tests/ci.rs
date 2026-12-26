@@ -59,6 +59,8 @@ fn passes_only_when_the_plan_was_made_and_every_check_passed() {
         text.contains("\none\n") && text.contains("\ntwo\n"),
         "{text}"
     );
+    // The commit read before the checks is still the one handed over after them.
+    assert!(text.contains("--start abc --seconds"), "{text}");
     assert!(
         text.contains("--ran cargo fmt --all --check\necho one\necho two"),
         "{text}"
