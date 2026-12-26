@@ -13,6 +13,7 @@ just setup                  # once per clone: Rust targets, the matching wasm-bi
 just                        # every recipe, tool by tool
 just <tool> check           # every check for that tool
 just ci                     # every check a change since origin/main needs
+just merge <pr>             # merge a pull request that passed them
 just <tool> cli ...         # the tool's own command line, on files in the folder you are in
 ```
 
@@ -78,9 +79,19 @@ check-cli` for the CLI and `shared/`. Docs check nothing; `just check-all` check
 a Cargo.toml or [deny.toml](deny.toml) also runs `just deps`: the licences, sources and banned crates of everything
 locked. A change to the privacy check itself (`scripts/privacy-check.py`, `.privacy-allow`, `.githooks/`) only runs
 `just privacy`. `just advisories` looks for known vulnerabilities, which appear without any change here, so it is run
-on its own and nightly. For now the checks run locally before a merge to `main`: the GitHub Actions workflows (`ci`,
-with a nightly full run, and `pages`, which publishes each tool's web page at `/<tool>/`) are in `.github/workflows/`
-but disabled.
+on its own and nightly.
+
+For now the checks run locally: the GitHub Actions workflows (`ci`, with a nightly full run, and `pages`, which
+publishes each tool's web page at `/<tool>/`) are in `.github/workflows/` but disabled. A passing `just ci` records
+itself on GitHub as the commit status `ci/local`, only when the working tree was exactly HEAD from start to end, HEAD
+is pushed and the base was `origin/main`; otherwise it passes and says why it was not recorded. So commit and push
+first. `just merge <pr>` merges only an open, ready pull request into `main` whose head contains `main` and has that
+status (or a green Actions `ci` check), with a merge commit pinned to that head; `--check` only says whether it may.
+Both need [gh](https://cli.github.com), signed in.
+
+This is a record among collaborators, not a security boundary: anyone with write access can post a status or merge
+some other way. It also can't see files git ignores, or an edit undone before the run ends. GitHub can't pin what a
+merge goes into, so `just merge` looks afterwards and fails loudly if `main` moved in between.
 
 ## Licence
 

@@ -37,14 +37,20 @@ list:
 affected base="origin/main":
     cargo run -q -p jw -- affected --base {{base}}
 
-# Run every check a change since BASE needs, here: what to pass before pushing or merging to main. Formatting goes first,
+# Run every check a change since BASE needs, here: what to pass before merging to main. Formatting goes first,
 # since it takes seconds and most tools' checks start with a WebAssembly build. Stops at the first check that fails.
+# A pass is recorded on GitHub (`ci/local` on HEAD) when what was checked is exactly a pushed commit (cli/src/gate.rs).
 ci base="origin/main":
     #!/usr/bin/env bash
     set -euo pipefail
+    at=$(cargo run -q -p jw -- snapshot) || at=
+    record() {
+        cargo run -q -p jw -- record --base "{{base}}" --start "$at" --seconds "$SECONDS" --ran "$1" ||
+            echo "ci: not recorded: jw record failed"
+    }
     # Assigned on its own line, so a plan that can't be made stops here instead of reading as nothing to check.
     plan=$(cargo run -q -p jw -- affected --base {{base}})
-    [ -n "$plan" ] || { echo "ci: nothing to check since {{base}}"; exit 0; }
+    [ -n "$plan" ] || { echo "ci: nothing to check since {{base}}"; record ""; exit 0; }
     plan="cargo fmt --all --check"$'\n'"$plan"
     printf 'ci: to run\n%s\n' "$plan"
     checks=() times=()
@@ -60,6 +66,12 @@ ci base="origin/main":
         times+=("$((SECONDS - start))s  $check")
     done
     printf '%s\n' "ci: passed" "${times[@]}"
+    record "$plan"
+
+# Merge pull request PR into main, if its head contains main and passed `just ci` (--check: only say whether it may).
+[positional-arguments]
+merge pr *flags:
+    @cargo run -q -p jw -- merge "$@"
 
 # Licences, sources and bans of the crates in Cargo.lock (deny.toml): what `just ci` runs when they can have changed.
 deps:
