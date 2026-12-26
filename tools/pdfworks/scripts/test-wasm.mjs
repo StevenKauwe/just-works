@@ -1,6 +1,6 @@
 // The WebAssembly build against the native command line on the sample PDF: the same text, byte for byte, and
 // thumbnails of the same size whose pixels agree within a measured tolerance (the two builds round differently). Then
-// redaction, on a PDF a browser printed.
+// redaction, on a PDF a browser printed, and shrinking, on one with pictures.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
+import { photoPdf } from "./photo-pdf.mjs";
 
 const require = createRequire(import.meta.url);
 const { Pdf } = require("../pkg/node/pdfworks_wasm.js");
@@ -107,6 +108,40 @@ try {
   assert.throws(() => doc.redact(what, "gpu"), /no GPU path/);
   console.log(`redacted: ${made.pdf.length} bytes, ${here.text(0).length} characters`);
   for (const each of [here, there, made, doc]) each.free();
+
+  const photos = photoPdf(), large = join(tmp, "photos.pdf"), small = join(tmp, "smaller.pdf");
+  writeFileSync(large, photos);
+  const album = new Pdf(photos);
+  for (const [options, args] of [
+    [undefined, []],
+    [{ dpi: 100, target: 70 }, ["--dpi", "100", "--target", "high"]],
+    [{ lossless: true }, ["--lossless"]],
+  ]) {
+    const packed = album.shrink(options);
+    const report = JSON.parse(execFileSync(cli, [
+      "shrink", large, ...args, "--no-store", "--out", small, "--json",
+    ], { encoding: "utf8" }));
+    const { bytes_out: bytes, furthest, ...did } = packed.report;
+    assert.equal(bytes, packed.pdf.length);
+    assert.equal(report.bytes_out, readFileSync(small).length);
+    // Arithmetic differs in the last place between the two builds, which can move a picture's quality by a step.
+    assert.ok(Math.abs(bytes / report.bytes_out - 1) < 0.05, `${bytes} here, ${report.bytes_out} there`);
+    assert.ok(Math.abs(furthest - report.furthest) < 1, `${furthest} here, ${report.furthest} there`);
+    for (const key of Object.keys(did)) assert.deepEqual(did[key], report[key], key);
+    assert.equal(did.recoded, options?.lossless ? 0 : 2);
+    const read = new Pdf(packed.pdf);
+    assert.equal(read.text(0), "Blue Heron at the pond");
+    // Again: nothing more to gain, so the very same bytes.
+    const again = read.shrink({ lossless: true });
+    assert.equal(again.report.unchanged, true);
+    assert.deepEqual(again.pdf, packed.pdf);
+    console.log(`shrunk with ${JSON.stringify(options ?? {})}: ${photos.length} to ${bytes} bytes`);
+    for (const each of [again, read, packed]) each.free();
+  }
+  assert.throws(() => album.shrink({ quality: 80 }), /unknown field `quality`/);
+  assert.throws(() => album.shrink({ dpi: 10 }), /from 72 to 1200/);
+  assert.throws(() => album.shrink({}, "gpu"), /no GPU path/);
+  album.free();
 } finally {
   pdf.free();
   rmSync(tmp, { recursive: true, force: true });

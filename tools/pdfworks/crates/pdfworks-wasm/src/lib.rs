@@ -1,8 +1,9 @@
-//! pdfworks for JavaScript: `new Pdf(bytes)`, then each page's `text(i)` and `thumbnail(i, width, height)`, and
-//! `redact({boxes, find})` for a new PDF.
+//! pdfworks for JavaScript: `new Pdf(bytes)`, then each page's `text(i)` and `thumbnail(i, width, height)`,
+//! `redact({boxes, find})` for a new PDF without them, and `shrink()` for a smaller one.
 use js_sys::JSON;
-use pdfworks::{Choice, Ran, Redacted, Redaction};
+use pdfworks::{Choice, Ran, Redaction, Shrinking};
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use std::str::FromStr;
 use wasm_bindgen::prelude::*;
 #[cfg(feature = "wasm-threads")]
@@ -56,12 +57,21 @@ impl Pdf {
     /// doesn't know is an Error too, so a misspelt option can't leave something in.
     pub fn redact(&self, what: JsValue, device: Option<String>) -> Result<NewPdf, JsError> {
         let ran = pdfworks::redaction_device(choice(device)?).map_err(|e| JsError::new(&e))?;
-        let what = JSON::stringify(&what)
-            .ok()
-            .and_then(|json| json.as_string())
+        let what: Redaction = from_js(&what)?
             .ok_or_else(|| JsError::new("redact takes an object: {boxes, find, reviewed, dpi}"))?;
-        let what: Redaction = serde_json::from_str(&what)?;
-        Ok(NewPdf(self.0.redact(&what)?, ran))
+        let new = self.0.redact(&what)?;
+        NewPdf::new(new.pdf, &new.report, &ran)
+    }
+
+    /// The same PDF in fewer bytes (see pdfworks::Shrinking): `{dpi: 200, target: 80, lossless: false}`, or nothing for
+    /// these. When it can't be made at least 1% smaller, you get the original back and `report.unchanged` is true.
+    /// Throws an Error, and returns no file, for a PDF that is signed or protected. This is not redaction: hidden
+    /// content may stay.
+    pub fn shrink(&self, options: JsValue, device: Option<String>) -> Result<NewPdf, JsError> {
+        let ran = pdfworks::shrinking_device(choice(device)?).map_err(|e| JsError::new(&e))?;
+        let options: Shrinking = from_js(&options)?.unwrap_or_default();
+        let new = self.0.shrink(&options)?;
+        NewPdf::new(new.pdf, &new.report, &ran)
     }
 }
 
@@ -69,31 +79,59 @@ fn choice(device: Option<String>) -> Result<Choice, JsError> {
     Choice::from_str(device.as_deref().unwrap_or("auto")).map_err(|e| JsError::new(&e))
 }
 
+/// What an object says, or None if there is none.
+fn from_js<T: DeserializeOwned>(value: &JsValue) -> Result<Option<T>, JsError> {
+    if value.is_undefined() || value.is_null() {
+        return Ok(None);
+    }
+    let json = JSON::stringify(value)
+        .ok()
+        .and_then(|json| json.as_string());
+    let json = json.ok_or_else(|| JsError::new("this takes a plain object"))?;
+    Ok(Some(serde_json::from_str(&json)?))
+}
+
 /// A plain object.
 fn to_js(value: &impl Serialize) -> Result<JsValue, JsError> {
     JSON::parse(&serde_json::to_string(value)?).map_err(|_| JsError::new("not JSON"))
 }
 
-/// A redacted PDF.
+/// A redacted or smaller PDF.
 #[wasm_bindgen]
-pub struct NewPdf(Redacted, Ran);
+pub struct NewPdf {
+    pdf: Vec<u8>,
+    report: JsValue,
+    device: JsValue,
+}
+
+impl NewPdf {
+    fn new(pdf: Vec<u8>, report: &impl Serialize, ran: &Ran) -> Result<NewPdf, JsError> {
+        Ok(NewPdf {
+            pdf,
+            report: to_js(report)?,
+            device: to_js(ran)?,
+        })
+    }
+}
 
 #[wasm_bindgen]
 impl NewPdf {
     /// The PDF file.
     #[wasm_bindgen(getter)]
     pub fn pdf(&self) -> Vec<u8> {
-        self.0.pdf.clone()
+        self.pdf.clone()
     }
-    /// What was done (see pdfworks::Report): `{found_on: [pages], pages: [{dpi, boxes, words, words_left_out,
-    /// unsearchable, not_drawn}]}`.
+    /// What was done. Redacting (see pdfworks::Report): `{found_on: [pages], pages: [{dpi, boxes, words,
+    /// words_left_out, unsearchable, not_drawn}]}`. Shrinking (see pdfworks::ShrinkReport): `{bytes_in, bytes_out,
+    /// unchanged, pages, pictures, recoded, resized, small_already, left_alone: {kind: count}, put_back, copies,
+    /// missing, pdf_a, furthest}`.
     #[wasm_bindgen(getter)]
-    pub fn report(&self) -> Result<JsValue, JsError> {
-        to_js(&self.0.report)
+    pub fn report(&self) -> JsValue {
+        self.report.clone()
     }
     #[wasm_bindgen(getter)]
-    pub fn device(&self) -> Result<JsValue, JsError> {
-        to_js(&self.1)
+    pub fn device(&self) -> JsValue {
+        self.device.clone()
     }
 }
 
