@@ -1,9 +1,9 @@
-//! pdfworks: the text of each page of a PDF, page thumbnails, and redaction, natively and in WebAssembly.
+//! pdfworks: the text of each page of a PDF, page thumbnails, redaction and shrinking, natively and in WebAssembly.
 //!
 //! [`open`] reads a PDF once (decrypting it when it opens without a password); a [`Document`] then gives its page
-//! count, each page's [`Document::text`], a PNG [`Document::thumbnail`] that fits a box, and a new PDF with boxes or
-//! phrases really gone ([`Document::redact`]). Parsing, fonts and
-//! rendering are [hayro](https://github.com/LaurenzV/hayro), pure Rust with the 14 standard PDF fonts built in.
+//! count, each page's [`Document::text`], a PNG [`Document::thumbnail`] that fits a box, a new PDF with boxes or
+//! phrases really gone ([`Document::redact`]), and the same PDF in fewer bytes ([`Document::shrink`]). Parsing, fonts
+//! and rendering are [hayro](https://github.com/LaurenzV/hayro), pure Rust with the 14 standard PDF fonts built in.
 //!
 //! ```no_run
 //! let doc = pdfworks::open(std::fs::read("leaflet.pdf")?)?;
@@ -17,6 +17,7 @@
 
 mod output;
 mod redact;
+mod shrink;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -28,6 +29,7 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 pub use jw_device::{Choice, Ran};
 pub use redact::{Area, DPI, PageReport, Redacted, Redaction, Report};
+pub use shrink::{Options as Shrinking, Report as ShrinkReport, Shrunk};
 use std::collections::BTreeSet;
 use std::fmt;
 pub use text::Unsearchable;
@@ -56,15 +58,36 @@ pub const REDACT_CPU_WHY: &str =
 
 /// What runs [`Document::redact`] for a [`Choice`]: every CPU core, a page each. `gpu` is refused with the reason.
 pub fn redaction_device(choice: Choice) -> Result<Ran, String> {
-    let threads = rayon::current_num_threads();
-    match choice {
-        Choice::Gpu => Err(format!("pdfworks has no GPU path: {REDACT_CPU_WHY}")),
-        Choice::Cpu => Ok(Ran::cpu(threads, "asked for")),
-        Choice::Auto => Ok(Ran::cpu(threads, REDACT_CPU_WHY)),
+    every_core(choice, REDACT_CPU_WHY)
+}
+
+/// Why shrinking runs on the CPU (see [`shrinking_device`]).
+pub const SHRINK_CPU_WHY: &str =
+    "unpacking, coding and drawing for the check are all done on the CPU, on every core at once";
+
+/// What runs [`Document::shrink`] for a [`Choice`]: every CPU core. `gpu` is refused with the reason.
+pub fn shrinking_device(choice: Choice) -> Result<Ran, String> {
+    every_core(choice, SHRINK_CPU_WHY)
+}
+
+/// A target for [`Shrinking`] by its name (medium, high, very-high or visually-lossless) or as a score from 0 to 100.
+pub fn target(name: &str) -> Result<f64, String> {
+    match imageworks::Quality::target(name)? {
+        imageworks::Quality::Target(score) => Ok(score),
+        imageworks::Quality::Fixed(_) => Err("a target is a score".into()),
     }
 }
 
-/// Why a PDF or a page can't be read, or not redacted.
+fn every_core(choice: Choice, why: &str) -> Result<Ran, String> {
+    let threads = rayon::current_num_threads();
+    match choice {
+        Choice::Gpu => Err(format!("pdfworks has no GPU path: {why}")),
+        Choice::Cpu => Ok(Ran::cpu(threads, "asked for")),
+        Choice::Auto => Ok(Ran::cpu(threads, why)),
+    }
+}
+
+/// Why a PDF or a page can't be read, redacted or shrunk.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     /// The bytes don't start like a PDF (`%PDF-` in the first 1024 bytes).
@@ -99,6 +122,18 @@ pub enum Error {
     NotFound(usize),
     /// These pages (0-based) have something that can show words a text search can't read.
     Unsearchable(Vec<(usize, BTreeSet<Unsearchable>)>),
+    /// The PDF is encrypted, though it opens without a password: a new file would lose its protection.
+    Protected,
+    /// The PDF is signed, and any change breaks a signature.
+    Signed,
+    /// The PDF says it is a PDF/A-1, which can't hold the object streams a small file needs.
+    PdfA1,
+    /// Something in the PDF is said twice or can't be read, so what it means isn't sure.
+    Unsure,
+    /// Something in the PDF unpacks to more than shrinking allows.
+    Unpacks,
+    /// A shrinking option out of range, and what it can be.
+    Shrinking(&'static str),
     /// The new PDF, read back, isn't what it should be. It is not returned.
     Unproven,
 }
@@ -149,9 +184,27 @@ impl fmt::Display for Error {
                     ". Look at these pages, draw boxes over what must go, and say they are reviewed"
                 )
             }
+            Error::Protected => write!(
+                f,
+                "the PDF is protected against changes, and a smaller copy would lose that: save an unprotected copy first"
+            ),
+            Error::Signed => write!(f, "the PDF is signed, and any change breaks a signature"),
+            Error::PdfA1 => write!(
+                f,
+                "the PDF is an archive copy (PDF/A-1), and a smaller one would no longer be"
+            ),
+            Error::Unsure => write!(
+                f,
+                "the PDF says something twice, or in a way that can't be read, and other programs may show it differently"
+            ),
+            Error::Unpacks => write!(
+                f,
+                "the PDF unpacks to far more than its size: it may be made to fill memory"
+            ),
+            Error::Shrinking(why) => write!(f, "{why}"),
             Error::Unproven => write!(
                 f,
-                "the redacted PDF did not pass its own check, so it is not returned"
+                "the new PDF did not pass its own check, so it is not returned"
             ),
         }
     }

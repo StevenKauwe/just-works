@@ -1,5 +1,5 @@
 // The demo page in a real browser: open a PDF, refuse a phrase it doesn't have, find one, draw a box, download the
-// redacted PDF and look inside it. Then the threaded engine in a cross-origin-isolated page's Worker.
+// redacted PDF and look inside it, make one with pictures smaller. Then the threaded engine in a cross-origin-isolated page's Worker.
 // Needs Playwright: PLAYWRIGHT_MODULE points at one that isn't installed here, CHROME_EXECUTABLE at a browser.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -7,6 +7,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { extname, resolve, sep } from "node:path";
 import { inflateSync } from "node:zlib";
+import { photoPdf } from "./photo-pdf.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
@@ -101,6 +102,31 @@ try {
   // Changing what to remove takes the old download away.
   await page.waitForSelector("#redact:not([hidden])");
   assert.ok(!(await save.isVisible()));
+
+  // Smaller, and smaller still when asked for fewer pixels.
+  const photos = photoPdf();
+  await page.setInputFiles("#picker", { name: "pond.pdf", mimeType: "application/pdf", buffer: photos });
+  await page.waitForSelector("#shrink:not([hidden])");
+  const smaller = page.getByRole("link", { name: "Download the smaller PDF" });
+  const sizes = [photos.length];
+  for (const choice of ["200", "150"]) {
+    await page.getByLabel("Picture quality").selectOption(choice);
+    assert.ok(!(await smaller.isVisible()), "the old one is taken away");
+    await page.getByRole("button", { name: "Make a smaller PDF" }).click();
+    await smaller.waitFor();
+    assert.match(await page.locator("#saving").textContent(), /^Done: 2\.\d MB is now \d+ KB, \d+% of what it was\.$/);
+    const [packed] = await Promise.all([page.waitForEvent("download"), smaller.click()]);
+    assert.equal(packed.suggestedFilename(), "pond-smaller.pdf");
+    sizes.push(readFileSync(await packed.path()).length);
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace(".png", "-shrink.png") });
+    if (choice === "150") await page.setInputFiles("#picker", await packed.path());
+  }
+  assert.ok(sizes[1] < sizes[0] / 5 && sizes[2] < sizes[1], sizes.join(" "));
+  await page.waitForSelector("#shrink:not([hidden])");
+  assert.equal(await page.getByLabel("Text of page 1", { exact: true }).textContent(), "Blue Heron at the pond");
+  await page.getByLabel("Picture quality").selectOption("0");
+  await page.getByRole("button", { name: "Make a smaller PDF" }).click();
+  await page.getByText("This PDF is already about as small as it gets here").waitFor();
 
   // A phone.
   await page.setViewportSize({ width: 375, height: 800 });

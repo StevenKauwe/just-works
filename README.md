@@ -48,7 +48,7 @@ shows it, and `jw queue run gpu -- <command>` puts any command in it: [docs/queu
 | [InverseDesignWorks](tools/inversedesignworks) | A workbook-driven decision engine: inputs with bounds and constraints, outcomes predicted by TabICL, and an evolutionary search for the rows that best meet your goals. |
 | [LatticeWorks](tools/latticeworks) | Solve integer and Boolean models with ranked objectives and named conflicts. Independent LPs run in parallel on CPU cores natively and in WebAssembly. |
 | [OCRWorks](tools/ocrworks) | The text in photos and scans (OCR), in lines and words with their boxes, natively or in the browser. |
-| [PDFWorks](tools/pdfworks) | PDFs read and redacted on the device: each page's text in words and lines, page thumbnails as PNG, and new PDFs without the words or areas you black out, natively or in the browser. |
+| [PDFWorks](tools/pdfworks) | PDFs read, shrunk and redacted on the device: each page's text in words and lines, page thumbnails as PNG, smaller PDFs that look the same, and new PDFs without the words or areas you black out, natively or in the browser. |
 | [PhotoWorks](tools/photoworks) | Photos safe to share: strips location, camera and editing details from JPEG, PNG and WebP without re-encoding a pixel, natively or in the browser (50 KB of WebAssembly). |
 | [PriorWorks](tools/priorworks) | TabICL v2 tabular prediction in safe Rust: fit and predict natively or entirely in the browser ([try it](https://stevenkauwe.github.io/tabicl-anywhere/)) |
 | [SearchWorks](tools/searchworks) | Full-text search for a static site with no server: one index file built when you publish, searched on the reader's device as they type, natively or in the browser. |

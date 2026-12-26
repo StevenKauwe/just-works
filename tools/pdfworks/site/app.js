@@ -1,4 +1,4 @@
-// PDFWorks demo page: reads and redacts a PDF in the browser. The wasm engine runs in worker.js. Nothing is uploaded.
+// PDFWorks demo page: reads, shrinks and redacts a PDF in the browser. The wasm engine runs in worker.js. Nothing is uploaded.
 
 const DOWN = 'The PDF reader could not start in this browser. Reload the page to try again.';
 
@@ -18,6 +18,12 @@ const reviewed = document.getElementById('reviewed');
 const make = document.getElementById('make');
 const save = document.getElementById('save');
 const outcome = document.getElementById('outcome');
+
+const shrinkForm = document.getElementById('shrink');
+const pictures = document.getElementById('pictures');
+const pack = document.getElementById('pack');
+const smaller = document.getElementById('smaller');
+const saving = document.getElementById('saving');
 
 const urls = new Set();
 let boxes = []; // { page, x, y, width, height } in points from the page's top left corner.
@@ -69,21 +75,62 @@ function sizeLine(size) {
   return real(width) && real(height) ? `${Math.round(width)} × ${Math.round(height)} pt` : 'size unknown';
 }
 
-function told(message, problem = false) {
-  outcome.textContent = message;
-  outcome.classList.toggle('problem', problem);
+// Words under a form about the PDF it makes.
+function told(where, message, problem = false) {
+  where.textContent = message;
+  where.classList.toggle('problem', problem);
 }
 
-// A redacted PDF made before the last change is out of date: take it away.
-function changed() {
-  if (save.href) {
-    URL.revokeObjectURL(save.href);
-    urls.delete(save.href);
-    save.removeAttribute('href');
+// A new PDF to download.
+function offer(link, bytes, filename) {
+  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+  urls.add(url);
+  link.href = url;
+  link.download = filename;
+  link.hidden = false;
+}
+
+// A new PDF made before the last change is out of date: take it away.
+function withdraw(link, button, where) {
+  if (link.href) {
+    URL.revokeObjectURL(link.href);
+    urls.delete(link.href);
+    link.removeAttribute('href');
   }
-  save.hidden = true;
-  make.disabled = false;
-  told('');
+  link.hidden = true;
+  button.disabled = false;
+  told(where, '');
+}
+
+const changed = () => withdraw(save, make, outcome);
+const resized = () => withdraw(smaller, pack, saving);
+
+shrinkForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  resized();
+  const dpi = Number(pictures.value);
+  pack.disabled = true;
+  told(saving, 'Making the smaller PDF…');
+  worker.postMessage({ id: run, shrink: dpi ? { dpi } : { lossless: true } });
+});
+pictures.addEventListener('change', resized);
+
+function bytesLine(bytes) {
+  return bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
+}
+
+function shrunk({ shrunk: bytes, report }) {
+  pack.disabled = false;
+  const left = Object.entries(report.left_alone).map(([why, n]) => `${n} (${why})`);
+  const back = report.put_back ? ` Pictures put back as they were, because a page looked different: ${report.put_back}.` : '';
+  const kept = (left.length ? ` Pictures it leaves alone: ${left.join(', ')}.` : '') + back;
+  if (report.unchanged) {
+    told(saving, `This PDF is already about as small as it gets here: ${bytesLine(report.bytes_in)}.${kept}`);
+    return;
+  }
+  offer(smaller, bytes, `${name}-smaller.pdf`);
+  const share = Math.max(1, Math.round((100 * report.bytes_out) / report.bytes_in));
+  told(saving, `Done: ${bytesLine(report.bytes_in)} is now ${bytesLine(report.bytes_out)}, ${share}% of what it was.${kept}`);
 }
 
 // Drag across a page's picture to draw a box; press a box to remove it.
@@ -144,17 +191,13 @@ form.addEventListener('submit', (event) => {
   changed();
   const find = phrases.value.split('\n').map((line) => line.trim()).filter(Boolean);
   make.disabled = true;
-  told('Making the new PDF…');
+  told(outcome, 'Making the new PDF…');
   worker.postMessage({ id: run, redact: { boxes, find, reviewed: reviewed.checked } });
 });
 for (const input of [phrases, reviewed]) input.addEventListener('input', changed);
 
 function redacted({ redacted: bytes, report }) {
-  const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-  urls.add(url);
-  save.href = url;
-  save.download = `${name}-redacted.pdf`;
-  save.hidden = false;
+  offer(save, bytes, `${name}-redacted.pdf`);
   make.disabled = false;
   const places = report.pages.reduce((sum, page) => sum + page.boxes.length, 0);
   const left = report.pages.reduce((sum, page) => sum + page.words_left_out, 0);
@@ -162,7 +205,7 @@ function redacted({ redacted: bytes, report }) {
   if (left) parts.push(`${left} words that don't clearly show on the page were left out of its text.`);
   const lost = new Set(report.pages.flatMap((page) => page.not_drawn));
   if (lost.size) parts.push(`Not in the new PDF: ${[...lost].join(', ')}.`);
-  told(parts.join(' '));
+  told(outcome, parts.join(' '));
 }
 
 // Builds one page's card. The heading comes first for screen readers; CSS puts the picture beside it.
@@ -220,6 +263,7 @@ function finish() {
   summary.textContent = [count(total), `${seconds} s`, device].filter(Boolean).join(' · ');
   downloadAll.hidden = !texts.some((text) => text.trim() !== '');
   form.hidden = false;
+  shrinkForm.hidden = false;
   progress.hidden = true;
   const parts = [total > shown ? `Showing the first ${shown} of ${count(total)}.` : `Done: ${count(total)}.`];
   if (failed) parts.push(`${count(failed)} had a problem: see the page.`);
@@ -249,7 +293,16 @@ worker.addEventListener('message', ({ data }) => {
   }
   if (data.redactError !== undefined) {
     make.disabled = false;
-    told(`No PDF was made: ${data.redactError}.`, true);
+    told(outcome, `No PDF was made: ${data.redactError}.`, true);
+    return;
+  }
+  if (data.shrunk) {
+    shrunk(data);
+    return;
+  }
+  if (data.shrinkError !== undefined) {
+    pack.disabled = false;
+    told(saving, `No PDF was made: ${data.shrinkError}.`, true);
     return;
   }
   if (!job) return;
@@ -285,6 +338,8 @@ async function load(file) {
   form.hidden = true;
   form.reset();
   changed();
+  shrinkForm.hidden = true;
+  resized();
   results.replaceChildren();
   summary.textContent = '';
   downloadAll.hidden = true;

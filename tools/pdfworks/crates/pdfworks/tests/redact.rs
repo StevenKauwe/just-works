@@ -1,93 +1,16 @@
 //! Redaction against files made to leak. `gone` is the proof: it unpacks every stream of the new file and looks for
 //! the secret in every encoding the original used, reads the text back, and `picture` compares what is shown.
 use flate2::read::ZlibDecoder;
+use made::{Pdf, put, stream};
 use pdfworks::{Area, Error, Redacted, Redaction, Unsearchable, open};
 use std::io::Read;
 
+mod made;
+
+/// Also the title [`Pdf::bytes`] gives a file.
 const SECRET: &str = "Magenta Kite";
 /// Pixels to the point at the default 200 to the inch.
 const SCALE: f64 = 200.0 / 72.0;
-
-/// A PDF under construction: objects 1, 2, 3 ... Object 1 is the catalog and 2 the page tree.
-#[derive(Clone, Default)]
-struct Pdf(Vec<Vec<u8>>);
-
-impl Pdf {
-    /// Letter pages drawing `contents`, with Helvetica as /F1 (unless `resources` has fonts); `extra` goes in every
-    /// page and `resources` in its resources, `catalog` in the catalog.
-    fn new(contents: &[&str], extra: &str, resources: &str, catalog: &str) -> Pdf {
-        let kids: String = (0..contents.len())
-            .map(|i| format!("{} 0 R ", 4 + 2 * i))
-            .collect();
-        let fonts = if resources.contains("/Font") {
-            ""
-        } else {
-            "/Font << /F1 3 0 R >>"
-        };
-        let mut pdf = Pdf::default();
-        pdf.add(&format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>"));
-        pdf.add(&format!(
-            "<< /Type /Pages /Kids [{kids}] /Count {} >>",
-            contents.len()
-        ));
-        pdf.add(
-            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
-        );
-        for (i, content) in contents.iter().enumerate() {
-            pdf.add(&format!(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] {extra} \
-                 /Resources << {fonts} {resources} >> /Contents {} 0 R >>",
-                5 + 2 * i
-            ));
-            pdf.stream("", content.as_bytes());
-        }
-        pdf
-    }
-
-    fn page(content: &str) -> Pdf {
-        Pdf::new(&[content], "", "", "")
-    }
-
-    fn add(&mut self, object: &str) -> usize {
-        self.0.push(object.as_bytes().to_vec());
-        self.0.len()
-    }
-
-    fn stream(&mut self, dict: &str, data: &[u8]) -> usize {
-        self.0.push(stream(dict, data));
-        self.0.len()
-    }
-
-    fn bytes(&self) -> Vec<u8> {
-        let mut out = b"%PDF-1.7\n".to_vec();
-        let mut table = format!("xref\n0 {}\n0000000000 65535 f \n", self.0.len() + 1);
-        for (i, object) in self.0.iter().enumerate() {
-            table += &format!("{:010} 00000 n \n", out.len());
-            put(&mut out, i + 1, object);
-        }
-        let at = out.len();
-        let size = self.0.len() + 1;
-        out.extend(table.bytes());
-        out.extend(
-            format!("trailer\n<< /Size {size} /Root 1 0 R /Info << /Title ({SECRET}) >> >>\nstartxref\n{at}\n%%EOF\n")
-                .bytes(),
-        );
-        out
-    }
-}
-
-fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
-    let mut object = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
-    object.extend(data);
-    object.extend(b"\nendstream");
-    object
-}
-
-fn put(out: &mut Vec<u8>, number: usize, object: &[u8]) {
-    out.extend(format!("{number} 0 obj\n").bytes());
-    out.extend(object);
-    out.extend(b"\nendobj\n");
-}
 
 fn find(phrase: &str) -> Redaction {
     Redaction {
