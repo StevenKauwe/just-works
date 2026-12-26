@@ -1,6 +1,7 @@
 //! `jw`: the just-works command line. The root justfile calls it; agents call it with `--json`.
 
 mod doctor;
+mod gate;
 mod tools;
 
 use clap::{Parser, Subcommand};
@@ -10,7 +11,7 @@ use std::process::{Command, ExitCode};
 #[derive(Parser)]
 #[command(
     name = "jw",
-    about = "Set up, list, check and publish the just-works tools."
+    about = "Set up, list, check, merge and publish the just-works tools."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -44,6 +45,30 @@ enum Cmd {
         all: bool,
         #[arg(long)]
         json: bool,
+    },
+    /// Print what a run of `just ci` is about to check: HEAD's commit, or `dirty`.
+    Snapshot,
+    /// Record a passing `just ci` on GitHub as the `ci/local` status of HEAD, or say why it was not.
+    Record {
+        /// What the run checked against.
+        #[arg(long)]
+        base: String,
+        /// What `jw snapshot` printed before the checks.
+        #[arg(long)]
+        start: String,
+        #[arg(long)]
+        seconds: u64,
+        /// The commands that ran, one a line.
+        #[arg(long)]
+        ran: String,
+    },
+    /// Merge a pull request with a merge commit: only when it is open, ready and targets main, and its head contains
+    /// main and passed `just ci` (the `ci/local` status, or Actions' `ci` check).
+    Merge {
+        pr: u64,
+        /// Only say whether it may be merged.
+        #[arg(long)]
+        check: bool,
     },
     /// Run one recipe in every tool that has it.
     RunAll { recipe: String },
@@ -112,6 +137,14 @@ fn main() -> ExitCode {
         Cmd::Doctor { json } => doctor::doctor(&root, json),
         Cmd::Setup => setup(&root),
         Cmd::Affected { base, all, json } => affected(&root, &base, all, json),
+        Cmd::Snapshot => gate::snapshot(),
+        Cmd::Record {
+            base,
+            start,
+            seconds,
+            ran,
+        } => gate::record(&base, &start, seconds, &ran),
+        Cmd::Merge { pr, check } => gate::merge(pr, check),
         Cmd::RunAll { recipe } => run_all(&root, &recipe),
         Cmd::Site => site(&root),
         Cmd::Store(cmd) => store(cmd),
