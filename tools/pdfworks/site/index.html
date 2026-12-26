@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PDFWorks</title>
-<meta name="description" content="Read the text of a PDF, see its pages, and redact it for real. Runs in your browser.">
+<meta name="description" content="Read the text of a PDF, see its pages, make it smaller, and redact it for real. Runs in your browser.">
 <link rel="icon" href="data:,">
 <style>
   :root {
@@ -82,7 +82,7 @@
   .bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .75rem; min-height: 1.5rem; }
   #summary { margin: 0; font-size: .9rem; font-variant-numeric: tabular-nums; }
   #status { margin: 0; color: var(--muted); font-size: .9rem; min-height: 1.35rem; overflow-wrap: anywhere; }
-  #status.problem, #outcome.problem, .problem {
+  #status.problem, .job .problem, .problem {
     padding: .4rem .6rem;
     border-radius: .5rem;
     background: var(--warn-bg);
@@ -93,16 +93,18 @@
   #progress[hidden] { display: none; }
   #progress progress { flex: 1; min-width: 8rem; height: .6rem; accent-color: var(--accent); }
 
-  .redact { display: grid; gap: .6rem; padding: 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: .75rem; }
-  .redact[hidden] { display: none; }
-  .redact h2 { margin: 0; font-size: 1.15rem; }
-  .redact p { margin: 0; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
-  .redact label { font-size: .9rem; }
-  .redact textarea { width: 100%; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--bg); color: var(--text); font: inherit; resize: vertical; }
-  .redact textarea:focus-visible, .redact input:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
-  .redact .check { display: flex; gap: .5rem; align-items: baseline; }
+  .job { display: grid; gap: .6rem; padding: 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: .75rem; }
+  .job[hidden] { display: none; }
+  .job h2 { margin: 0; font-size: 1.15rem; }
+  .job p { margin: 0; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+  .job label { font-size: .9rem; }
+  .job label:has(select) { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem; }
+  .job select { padding: .3rem .5rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--bg); color: var(--text); font: inherit; }
+  .job textarea { width: 100%; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--bg); color: var(--text); font: inherit; resize: vertical; }
+  .job :is(textarea, input, select):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .job .check { display: flex; gap: .5rem; align-items: baseline; }
   a.button { text-decoration: none; }
-  a.button[hidden] { display: none; }
+  .button[hidden] { display: none; }
 
   .sheet { position: relative; width: fit-content; margin: 0 auto; cursor: crosshair; touch-action: pan-y; user-select: none; }
   .sheet img { -webkit-user-drag: none; }
@@ -182,7 +184,7 @@
 <div class="page">
   <header>
     <h1>PDFWorks</h1>
-    <p>Read the text of each page of a PDF, see its pages, and take words and places out of it for good. It all runs in your browser, in WebAssembly: your PDF never leaves this device.</p>
+    <p>Read the text of each page of a PDF, see its pages, make it smaller, and take words and places out of it for good. It all runs in your browser, in WebAssembly: your PDF never leaves this device.</p>
   </header>
 
   <main>
@@ -204,7 +206,23 @@
       <button class="button" id="download" type="button" hidden>Download all text</button>
     </div>
 
-    <form id="redact" class="redact" hidden>
+    <form id="shrink" class="job" hidden>
+      <h2>Make it smaller</h2>
+      <p>The same pages, text, links, form fields and bookmarks in a smaller file. Pictures get as few bytes as they can while they still look the same. This does not remove hidden content: to take something out, redact it below.</p>
+      <div class="bar">
+        <label>Picture quality<select id="pictures">
+          <option value="150">Good on a screen (150 dpi)</option>
+          <option value="200" selected>Good on a screen and printed (200 dpi)</option>
+          <option value="300">Finest print (300 dpi)</option>
+          <option value="0">Leave them as they are</option>
+        </select></label>
+        <button class="button" id="pack" type="submit">Make a smaller PDF</button>
+        <a class="button" id="smaller" hidden>Download the smaller PDF</a>
+      </div>
+      <p id="saving" role="status" aria-live="polite"></p>
+    </form>
+
+    <form id="redact" class="job" hidden>
       <h2>Redact</h2>
       <p>Write the words or phrases to remove, one to a line, or drag across a page below to draw a box. The new PDF is made of pictures of the pages and the words still seen in them. What was removed is not in it, under the boxes or anywhere else.</p>
       <label for="phrases">Words or phrases to remove</label>

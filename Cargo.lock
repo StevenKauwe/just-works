@@ -2605,6 +2605,7 @@ version = "0.1.0"
 dependencies = [
  "flate2",
  "hayro",
+ "imageworks",
  "jpeg-encoder",
  "jw-device",
  "png",

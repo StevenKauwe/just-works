@@ -1,6 +1,6 @@
 //! From the network's small mask to a mask and clean colours at the picture's own size.
 //!
-//! The network sees 512 × 512 pixels, so its mask knows where the subject is but not where each hair runs. Around an
+//! The network sees 1024 × 1024 pixels at most, so its mask knows where the subject is but not where each hair runs. Around an
 //! edge the full picture's own pixels say more: with the subject's colour near by and the background's, how far a
 //! pixel lies from one to the other is how much of it is subject. That holds only where the two are plain and clearly
 //! apart, so it is trusted as far as they are, and elsewhere the network's mask stands.

@@ -1,5 +1,5 @@
 //! Best-of-9 timings for each PDF given: opening it, redacting a box on its first page (which draws every page anew, on
-//! every core; RAYON_NUM_THREADS sets how many), the same with a phrase to find (page 1's longest word), each page's text, and each page's 256-pixel and 1024-pixel thumbnails. `cargo run --release -p pdfworks --example bench -- a.pdf b.pdf`
+//! every core; RAYON_NUM_THREADS sets how many), the same with a phrase to find (page 1's longest word), shrinking it, each page's text, and each page's 256-pixel and 1024-pixel thumbnails. `cargo run --release -p pdfworks --example bench -- a.pdf b.pdf`
 use std::time::{Duration, Instant};
 
 fn best(mut job: impl FnMut()) -> Duration {
@@ -46,6 +46,16 @@ fn main() {
             doc.pages(),
             doc.redact(&what).unwrap().pdf.len()
         );
+        match doc.shrink(&pdfworks::Shrinking::default()) {
+            Ok(new) => {
+                let shrink = best(|| drop(doc.shrink(&pdfworks::Shrinking::default()).unwrap()));
+                println!(
+                    "  shrink {shrink:.1?}, {} to {} bytes",
+                    new.report.bytes_in, new.report.bytes_out
+                );
+            }
+            Err(why) => println!("  not shrunk: {why}"),
+        }
         for page in 0..doc.pages() {
             let text = best(|| drop(doc.text(page).unwrap()));
             let small = best(|| drop(doc.thumbnail(page, 256, 256).unwrap()));

@@ -34,7 +34,47 @@ pub(crate) fn encode_in(
     icc: Option<&[u8]>,
     bands: usize,
 ) -> Vec<u8> {
+    let parts = pack(pixels, height, width * channels, channels, bands);
+    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut header = Vec::with_capacity(13);
+    header.extend_from_slice(&(width as u32).to_be_bytes());
+    header.extend_from_slice(&(height as u32).to_be_bytes());
+    header.extend_from_slice(&[8, [0, 4, 2, 6][channels - 1], 0, 0, 0]);
+    chunk(&mut out, b"IHDR", &[&header]);
+    if let Some(icc) = icc {
+        let packed = deflate(icc, &[], true);
+        chunk(
+            &mut out,
+            b"iCCP",
+            &[
+                b"ICC Profile\0\0",
+                &[0x78, 0x9c],
+                &packed,
+                &simd_adler32::adler32(&icc).to_be_bytes(),
+            ],
+        );
+    }
+    for part in &parts {
+        chunk(&mut out, b"IDAT", &[part]);
+    }
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
+/// The filtered and deflated rows as one zlib stream: a PNG's image data, which is also a PDF's.
+pub fn image_data(pixels: &[u8], width: usize, height: usize, channels: usize) -> Vec<u8> {
     let stride = width * channels;
+    pack(pixels, height, stride, channels, bands(height, stride)).concat()
+}
+
+/// That stream in `bands` parts.
+fn pack(
+    pixels: &[u8],
+    height: usize,
+    stride: usize,
+    channels: usize,
+    bands: usize,
+) -> Vec<Vec<u8>> {
     let rows_per = height.div_ceil(bands);
     let ranges: Vec<_> = (0..height)
         .step_by(rows_per)
@@ -58,42 +98,11 @@ pub(crate) fn encode_in(
         .zip(&filtered)
         .fold(1, |sum, ((_, band), data)| combine(sum, *band, data.len()));
 
-    let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-    let mut header = Vec::with_capacity(13);
-    header.extend_from_slice(&(width as u32).to_be_bytes());
-    header.extend_from_slice(&(height as u32).to_be_bytes());
-    let color = match channels {
-        1 => 0,
-        3 => 2,
-        _ => 6,
-    };
-    header.extend_from_slice(&[8, color, 0, 0, 0]);
-    chunk(&mut out, b"IHDR", &[&header]);
-    if let Some(icc) = icc {
-        let packed = deflate(icc, &[], true);
-        chunk(
-            &mut out,
-            b"iCCP",
-            &[
-                b"ICC Profile\0\0",
-                &[0x78, 0x9c],
-                &packed,
-                &simd_adler32::adler32(&icc).to_be_bytes(),
-            ],
-        );
-    }
-    for (n, (data, _)) in deflated.iter().enumerate() {
-        let first: &[u8] = if n == 0 { &[0x78, 0x9c] } else { &[] };
-        let trailer = adler.to_be_bytes();
-        let last: &[u8] = if n + 1 == deflated.len() {
-            &trailer
-        } else {
-            &[]
-        };
-        chunk(&mut out, b"IDAT", &[first, data, last]);
-    }
-    chunk(&mut out, b"IEND", &[]);
-    out
+    let mut parts: Vec<Vec<u8>> = deflated.into_iter().map(|(data, _)| data).collect();
+    parts[0].splice(..0, [0x78, 0x9c]);
+    let last = parts.len() - 1;
+    parts[last].extend_from_slice(&adler.to_be_bytes());
+    parts
 }
 
 fn map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync + Send) -> Vec<R> {

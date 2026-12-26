@@ -11,7 +11,7 @@ repository, not here.
 
 - `just setup` once per clone: it turns on the hooks. The privacy hook refuses secrets, personal data, home-folder
   paths, private names and meta-documents (handoffs, session notes); never bypass it with `--no-verify`.
-- `just ci` before you push or merge: it runs `just <tool> check` for every tool the change reaches and `just check-cli`
+- `just ci` before you merge: it runs `just <tool> check` for every tool the change reaches and `just check-cli`
   when it touches `cli/`, `shared/` or `.github/`.
 - Library tools only: a library crate, a thin CLI and a thin WASM binding. Apps live in their own repositories.
 - Rust and WebAssembly first. A tool that needs a server is not done: find the client-side way.
@@ -24,6 +24,8 @@ repository, not here.
 - Profile before optimising, and put before-and-after numbers (machine, inputs, times, load) in the pull request.
 - Never fix a flaky test by retrying, loosening or backing out: find why it flakes and redesign so it can't.
 - GitHub Actions is off for now (both workflows disabled; the files stay in `.github/workflows/`). Merge to `main`
-  only after `just ci` passes locally on the exact commit you merge, with `main` merged in; never `gh pr merge --auto`.
+  only after `just ci` passes on the exact commit you merge, with `main` merged in: commit, push, `just ci`, then
+  `just merge <pr>` (`--check` to only look). A pass is recorded as the `ci/local` status of the commit; if `just ci`
+  says it was not recorded, fix what it names and run it again. Never `gh pr merge`, and never post the status by hand.
 - New tools arrive through a pull request that adds `tools/<tool>/` and its line in the root justfile and README
   table, never as a new repository.
