@@ -1,38 +1,25 @@
 //! The merge rule, made checkable while GitHub Actions is off. A passing `just ci` is recorded on GitHub as the commit
-//! status `ci/local` (`jw snapshot` before the checks, `jw record` after them), and `jw merge` merges only a pull
-//! request whose head has it and contains main. A record among people with write access, not a security boundary: any of
-//! them can post a status, or merge without this.
+//! status `ci/local`, and `jw merge` merges only a pull request whose head has it and contains main. A record among
+//! people with write access, not a security boundary: any of them can post a status, or merge without this.
 //!
 //! Both work on the repository they are run in, through `gh api` (REST only).
 
-use crate::Result;
+use crate::ci::tree;
+use crate::{Result, git};
 use serde_json::Value;
 use std::process::Command;
 
 const CONTEXT: &str = "ci/local";
 const BASE: &str = "origin/main";
 
-fn git(args: &[&str]) -> Result<String> {
-    let out = Command::new("git")
-        .args(args)
-        .output()
-        .map_err(|e| format!("git: {e}"))?;
-    if !out.status.success() {
-        let why = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("git {}: {}", args.join(" "), why.trim()));
+/// Fail, naming one, when the files in `tree` are not exactly those of `commit`.
+fn same_files(commit: &str, tree: &Result<String>) -> Result {
+    let tree = tree.as_ref().map_err(Clone::clone)?;
+    let differ = git(&["diff-tree", "-r", "--name-only", commit, tree])?;
+    match differ.lines().next() {
+        None => Ok(()),
+        Some(file) => Err(format!("{file} is not as committed")),
     }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-}
-
-/// The first file that keeps the working tree from being exactly HEAD, untracked ones included.
-fn dirty() -> Result<Option<String>> {
-    let status = git(&[
-        "status",
-        "--porcelain",
-        "--untracked-files=all",
-        "--ignore-submodules=none",
-    ])?;
-    Ok(status.lines().next().map(|l| l.trim().to_owned()))
 }
 
 /// `owner/name`: the last two parts of origin's URL, however it is written.
@@ -80,58 +67,62 @@ fn short(sha: &str) -> &str {
     sha.get(..10).unwrap_or(sha)
 }
 
-/// What a run of `just ci` is about to check: HEAD, or `dirty` when the tree is more than that commit.
-pub fn snapshot() -> Result {
-    match dirty()? {
-        Some(_) => println!("dirty"),
-        None => println!("{}", git(&["rev-parse", "HEAD"])?),
+/// The commit a run of `just ci` is about to check, `tree` being the files on disk, or why it checks no commit.
+pub fn start(tree: &Result<String>) -> Result<String> {
+    let head = git(&["rev-parse", "HEAD"])?;
+    match same_files(&head, tree) {
+        Ok(()) => Ok(head),
+        Err(why) => Err(format!(
+            "when the run began, {why} (commit, push, run `just ci` again)"
+        )),
     }
-    Ok(())
+}
+
+/// What a run of `just ci` that passed did.
+pub struct Passed<'a> {
+    pub base: &'a str,
+    /// What `start` said before the checks.
+    pub start: Result<String>,
+    /// Whether the files on disk were the same before and after every check.
+    pub steady: bool,
+    pub seconds: u64,
+    /// The checks that ran, and those not run again since they had passed on the same inputs.
+    pub ran: Vec<&'a str>,
+    pub earlier: Vec<&'a str>,
 }
 
 /// After a pass: record it, or say in one line why not. Never an error: the checks passed either way.
-pub fn record(base: &str, start: &str, seconds: u64, ran: &str) -> Result {
-    match post(base, start, seconds, ran) {
+pub fn record(run: &Passed) {
+    match post(run) {
         Ok(head) => println!("ci: recorded {CONTEXT} on {}", short(&head)),
         Err(why) => println!("ci: not recorded: {why}"),
     }
-    Ok(())
 }
 
-fn post(base: &str, start: &str, seconds: u64, ran: &str) -> Result<String> {
-    if base != BASE {
-        return Err(format!("the base was {base}, not {BASE}"));
+fn post(run: &Passed) -> Result<String> {
+    if run.base != BASE {
+        return Err(format!("the base was {}, not {BASE}", run.base));
     }
-    match start {
-        "" => return Err("the commit couldn't be read when the run began".into()),
-        "dirty" => {
-            return Err(
-                "there were uncommitted or untracked files when the run began (commit, push, \
-                 run `just ci` again)"
-                    .into(),
-            );
-        }
-        _ => {}
-    }
+    let start = run.start.clone()?;
     let head = git(&["rev-parse", "HEAD"])?;
     if head != start {
         return Err(format!(
             "HEAD moved during the run, from {} to {}",
-            short(start),
+            short(&start),
             short(&head)
         ));
     }
-    if let Some(file) = dirty()? {
-        return Err(format!("the run left or found changes in the tree: {file}"));
+    same_files(&head, &tree()).map_err(|why| format!("when the run ended, {why}"))?;
+    if !run.steady {
+        return Err("files changed during the run (run `just ci` again)".into());
     }
-    let description = description(seconds, ran);
     api(
         "POST",
         &format!("statuses/{head}"),
         &[
             ("state", "success"),
             ("context", CONTEXT),
-            ("description", &description),
+            ("description", &description(run)),
         ],
     )
     .map_err(|why| {
@@ -147,19 +138,33 @@ fn post(base: &str, start: &str, seconds: u64, ran: &str) -> Result<String> {
     Ok(head)
 }
 
-/// What ran and how long, within the 140 characters GitHub keeps. `ran` is the plan, one command a line.
-fn description(seconds: u64, ran: &str) -> String {
-    let checks: Vec<&str> = ran
-        .lines()
-        .filter_map(|l| l.strip_prefix("just "))
-        .map(|l| l.strip_suffix(" check").unwrap_or(l))
-        .collect();
-    let what = if checks.is_empty() {
-        format!("nothing to check since {BASE}")
-    } else {
-        checks.join(", ")
+/// What ran and how long, then what had passed before, within the 140 characters GitHub keeps.
+fn description(run: &Passed) -> String {
+    let names = |checks: &[&str]| -> Vec<String> {
+        checks
+            .iter()
+            .filter_map(|c| c.strip_prefix("just "))
+            .map(|c| c.strip_suffix(" check").unwrap_or(c).to_owned())
+            .collect()
     };
-    let all = format!("passed in {}m{:02}s: {what}", seconds / 60, seconds % 60);
+    let (ran, earlier) = (names(&run.ran), names(&run.earlier));
+    let mut what = Vec::new();
+    if !ran.is_empty() {
+        what.push(ran.join(", "));
+    }
+    if !earlier.is_empty() {
+        // The count first: a long list is cut.
+        what.push(format!(
+            "{} not run again, passed before on the same inputs: {}",
+            earlier.len(),
+            earlier.join(", ")
+        ));
+    }
+    if what.is_empty() {
+        what.push(format!("nothing to check since {BASE}"));
+    }
+    let (minutes, seconds) = (run.seconds / 60, run.seconds % 60);
+    let all = format!("passed in {minutes}m{seconds:02}s: {}", what.join("; "));
     all.chars().take(140).collect()
 }
 
@@ -274,17 +279,48 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_description_says_what_ran_and_fits() {
-        let plan = "cargo fmt --all --check\njust deps\njust check-cli\njust imageworks check";
+    fn the_description_tells_what_ran_from_what_passed_before_and_fits() {
+        let say = |seconds, ran: &[&'static str], earlier: &[&'static str]| {
+            description(&Passed {
+                base: BASE,
+                start: Ok(String::new()),
+                steady: true,
+                seconds,
+                ran: ran.to_vec(),
+                earlier: earlier.to_vec(),
+            })
+        };
+        let format = "cargo fmt --all --check";
         assert_eq!(
-            description(65, plan),
+            say(
+                65,
+                &[
+                    format,
+                    "just deps",
+                    "just check-cli",
+                    "just imageworks check"
+                ],
+                &[]
+            ),
             "passed in 1m05s: deps, check-cli, imageworks"
         );
         assert_eq!(
-            description(0, ""),
+            say(
+                65,
+                &[format, "just a check"],
+                &["just check-cli", "just b check"]
+            ),
+            "passed in 1m05s: a; 2 not run again, passed before on the same inputs: check-cli, b"
+        );
+        assert_eq!(
+            say(3, &[format], &["just b check"]),
+            "passed in 0m03s: 1 not run again, passed before on the same inputs: b"
+        );
+        assert_eq!(
+            say(0, &[], &[]),
             "passed in 0m00s: nothing to check since origin/main"
         );
-        let long = "just a-rather-long-tool-name check\n".repeat(20);
-        assert_eq!(description(1, &long).chars().count(), 140);
+        let long = ["just a-rather-long-tool-name check"; 20];
+        assert_eq!(say(1, &long, &[]).chars().count(), 140);
     }
 }

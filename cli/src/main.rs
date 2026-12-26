@@ -1,7 +1,9 @@
 //! `jw`: the just-works command line. The root justfile calls it; agents call it with `--json`.
 
+mod ci;
 mod doctor;
 mod gate;
+mod passes;
 mod tools;
 
 use clap::{Parser, Subcommand};
@@ -46,21 +48,15 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Print what a run of `just ci` is about to check: HEAD's commit, or `dirty`.
-    Snapshot,
-    /// Record a passing `just ci` on GitHub as the `ci/local` status of HEAD, or say why it was not.
-    Record {
-        /// What the run checked against.
-        #[arg(long)]
+    /// Run the checks a change since BASE needs, stopping at the first that fails. One that already passed on this
+    /// machine is not run again until something it depends on changes. A pass is recorded on GitHub as the `ci/local`
+    /// status of HEAD, or it says why not.
+    Ci {
+        #[arg(default_value = "origin/main")]
         base: String,
-        /// What `jw snapshot` printed before the checks.
+        /// Run every one of them, whatever passed before.
         #[arg(long)]
-        start: String,
-        #[arg(long)]
-        seconds: u64,
-        /// The commands that ran, one a line.
-        #[arg(long)]
-        ran: String,
+        fresh: bool,
     },
     /// Merge a pull request with a merge commit: only when it is open, ready and targets main, and its head contains
     /// main and passed `just ci` (the `ci/local` status, or Actions' `ci` check).
@@ -136,14 +132,10 @@ fn main() -> ExitCode {
         Cmd::List { json } => list(&root, json),
         Cmd::Doctor { json } => doctor::doctor(&root, json),
         Cmd::Setup => setup(&root),
-        Cmd::Affected { base, all, json } => affected(&root, &base, all, json),
-        Cmd::Snapshot => gate::snapshot(),
-        Cmd::Record {
-            base,
-            start,
-            seconds,
-            ran,
-        } => gate::record(&base, &start, seconds, &ran),
+        Cmd::Affected { base, all, json } => {
+            enter_repository().and_then(|()| ci::affected(&base, all, json))
+        }
+        Cmd::Ci { base, fresh } => enter_repository().and_then(|()| ci::ci(&base, fresh)),
         Cmd::Merge { pr, check } => gate::merge(pr, check),
         Cmd::RunAll { recipe } => run_all(&root, &recipe),
         Cmd::Site => site(&root),
@@ -166,6 +158,25 @@ fn repo_root() -> PathBuf {
         .parent()
         .expect("cli/ sits in the repo root")
         .to_path_buf()
+}
+
+/// Git in the folder this runs in: what it printed.
+fn git(args: &[&str]) -> Result<String> {
+    let out = Command::new("git")
+        .args(args)
+        .output()
+        .map_err(|e| format!("git: {e}"))?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("git {}: {}", args.join(" "), why.trim()));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+/// Go to the top of the repository this runs in, where planning reads its files.
+fn enter_repository() -> Result {
+    let top = git(&["rev-parse", "--show-toplevel"])?;
+    std::env::set_current_dir(&top).map_err(|e| format!("{top}: {e}"))
 }
 
 fn list(root: &Path, json: bool) -> Result {
@@ -245,105 +256,6 @@ fn setup(root: &Path) -> Result {
 
 fn install(package: &str, version: &str) -> Result {
     run(Command::new("cargo").args(["install", "--locked", package, "--version", version]))
-}
-
-fn affected(root: &Path, base: &str, all: bool, json: bool) -> Result {
-    let tools = tools::load(root)?;
-    let git = |args: &[&str]| -> Option<String> {
-        let out = Command::new("git")
-            .current_dir(root)
-            .args(args)
-            .output()
-            .ok()?;
-        out.status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
-    };
-    // An unknown base (first push, force-push, a typo) checks everything, and says so.
-    let fork = git(&["merge-base", base, "HEAD"]);
-    if fork.is_none() && !all {
-        eprintln!("jw: no commit in common with {base}, so every check is listed");
-    }
-    let a = match fork.as_deref().map(str::trim) {
-        Some(fork) if !all => {
-            // Committed or not, and new files too: what CI sees once this is pushed.
-            // A moved file counts where it was as well as where it is.
-            let diff =
-                git(&["diff", "--name-only", "--no-renames", fork]).ok_or("git diff failed")?;
-            let new = git(&["ls-files", "--others", "--exclude-standard"])
-                .ok_or("git ls-files failed")?;
-            let changed: Vec<String> = diff.lines().chain(new.lines()).map(str::to_owned).collect();
-            let head = tools::parse_lock(
-                &std::fs::read_to_string(root.join("Cargo.lock")).map_err(|e| e.to_string())?,
-            )?;
-            // A base with no Cargo.lock locked nothing: every package in the new one has changed.
-            let before = match git(&["show", &format!("{fork}:Cargo.lock")]) {
-                Some(text) => tools::parse_lock(&text)?,
-                None => Default::default(),
-            };
-            let crates = tools::Crates::new(workspace_crates(root)?, &head);
-            tools::affected(
-                &tools,
-                &crates,
-                Some(&changed),
-                &tools::lock_changes(&before, &head),
-            )
-        }
-        _ => tools::Affected::all(&tools),
-    };
-    if json {
-        println!("{}", serde_json::to_string(&a).map_err(|e| e.to_string())?);
-    } else {
-        if a.privacy {
-            println!("just privacy");
-        }
-        if a.deps {
-            println!("just deps");
-        }
-        if a.core {
-            println!("just check-cli");
-        }
-        for t in a.tools {
-            println!("just {t} check");
-        }
-    }
-    Ok(())
-}
-
-/// Each workspace crate's folder, relative to the root, by package name.
-fn workspace_crates(root: &Path) -> Result<std::collections::BTreeMap<String, String>> {
-    #[derive(serde::Deserialize)]
-    struct Metadata {
-        packages: Vec<Package>,
-    }
-    #[derive(serde::Deserialize)]
-    struct Package {
-        name: String,
-        manifest_path: PathBuf,
-    }
-    let out = Command::new("cargo")
-        .current_dir(root)
-        .args(["metadata", "--no-deps", "--format-version", "1", "--locked"])
-        .output()
-        .map_err(|e| format!("cargo metadata: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "cargo metadata failed: {}",
-            String::from_utf8_lossy(&out.stderr)
-        ));
-    }
-    let meta: Metadata = serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())?;
-    let root = root.canonicalize().map_err(|e| e.to_string())?;
-    meta.packages
-        .into_iter()
-        .map(|p| {
-            let dir = p.manifest_path.parent().unwrap_or(&p.manifest_path);
-            let rel = dir
-                .strip_prefix(&root)
-                .map_err(|_| format!("{} is outside the repository", dir.display()))?;
-            Ok((p.name, rel.to_string_lossy().into_owned()))
-        })
-        .collect()
 }
 
 fn store(cmd: StoreCmd) -> Result {

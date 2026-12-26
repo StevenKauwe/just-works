@@ -77,6 +77,22 @@ impl Affected {
             tools: tools.iter().map(|t| t.name.clone()).collect(),
         }
     }
+
+    /// The commands to run, in order.
+    pub fn checks(&self) -> Vec<String> {
+        let mut checks = Vec::new();
+        for (wanted, check) in [
+            (self.privacy, "just privacy"),
+            (self.deps, "just deps"),
+            (self.core, "just check-cli"),
+        ] {
+            if wanted {
+                checks.push(check.to_owned());
+            }
+        }
+        checks.extend(self.tools.iter().map(|t| format!("just {t} check")));
+        checks
+    }
 }
 
 /// The workspace's crates: the folder each lives in (relative to the root) and, from Cargo.lock, the packages each
@@ -156,7 +172,7 @@ fn is_privacy_file(path: &str) -> bool {
 /// `lock_changed` the packages whose Cargo.lock entries changed. A changed file inside a crate changes that crate,
 /// and a changed crate or locked package checks every workspace crate that uses it, directly or not, and so the
 /// tools (or the CLI and shared crates) those live in. Any other file in tools/<tool>/ checks that tool. Docs check
-/// nothing, the root justfile and .github/ check the CLI, deny.toml checks only the dependencies, the privacy check's
+/// nothing, the root justfile, .github/ and any crate's Cargo.toml check the CLI, deny.toml checks only the dependencies, the privacy check's
 /// own files only run `just privacy`, and every other file (the root Cargo.toml, the toolchain, .gitignore, the
 /// scripts tools share) checks everything. Cargo.lock, any Cargo.toml and deny.toml also run `just deps`.
 pub fn affected(
@@ -179,6 +195,8 @@ pub fn affected(
             .max_by_key(|(_, dir)| dir.len());
         if let Some((name, _)) = owner {
             seeds.insert(name.clone());
+            // cli/tests/pages.rs reads every crate's targets.
+            core |= path.ends_with("/Cargo.toml");
         } else if let Some((tool, _)) = path.strip_prefix("tools/").and_then(|p| p.split_once('/'))
         {
             hit.insert(tool.to_owned());
@@ -366,6 +384,11 @@ checksum = "aa"
             (true, vec!["a".into(), "b".into(), "d".into()])
         );
         assert_eq!(check(&["cli/src/main.rs"], &[]), (true, vec![]));
+        // The CLI's tests read every crate's manifest.
+        assert_eq!(
+            check(&["tools/b/crates/b/Cargo.toml"], &[]),
+            (true, vec!["a".into(), "b".into(), "d".into()])
+        );
     }
 
     #[test]
