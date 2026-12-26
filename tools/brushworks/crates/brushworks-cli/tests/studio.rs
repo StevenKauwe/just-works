@@ -269,6 +269,98 @@ fn studio_rejects_bad_passes_crops_and_other_kinds() {
 }
 
 #[test]
+fn studio_does_not_replay_or_reuse_a_replaced_snapshot() {
+    let t = Test::new();
+    let first = t.start(&["--name", "study"]);
+    let (_, before) = t.render("@study", "before.png", &["--no-store"]);
+    let snapshot = t.program_file(id(&first));
+    let original = fs::read(&snapshot).unwrap();
+    let metadata = snapshot.with_file_name("artifact.json");
+    let recorded = fs::read(&metadata).unwrap();
+    fs::write(t.root.join("original.json"), &original).unwrap();
+    fs::write(t.root.join("pass.json"), marks().to_string()).unwrap();
+
+    // A backup restored the wrong, otherwise valid program into this revision.
+    let mut other = blank();
+    other["canvas"]["ground"] = json!("#eabe8b");
+    let restored = t.root.join("restored.json");
+    fs::write(&restored, other.to_string()).unwrap();
+    let (_, other_png) = t.render("restored.json", "ordinary.png", &["--no-store"]);
+    assert_ne!(before, other_png);
+    fs::copy(&restored, &snapshot).unwrap();
+
+    let attempts: &[&[&str]] = &[
+        &[
+            "render",
+            "@study",
+            "--device",
+            "cpu",
+            "--no-store",
+            "--out",
+            "unverified.png",
+        ],
+        &["expand", id(&first)],
+        &[
+            "studio",
+            "apply",
+            "@study",
+            "pass.json",
+            "--name",
+            "study",
+            "--json",
+        ],
+        &[
+            "studio",
+            "branch",
+            id(&first),
+            "alternative",
+            "--name",
+            "other",
+            "--json",
+        ],
+        &[
+            "studio",
+            "start",
+            "original.json",
+            "--name",
+            "reused",
+            "--keep",
+            "--json",
+        ],
+    ];
+    for args in attempts {
+        t.error(
+            args,
+            None,
+            "Studio program does not match its revision hash",
+        );
+    }
+    assert!(!t.root.join("unverified.png").exists());
+    assert!(!t.root.join("store/names/brushworks/other").exists());
+    assert!(!t.root.join("store/names/brushworks/reused").exists());
+    assert_eq!(
+        fs::read_to_string(t.root.join("store/names/brushworks/study"))
+            .unwrap()
+            .trim(),
+        id(&first),
+    );
+    assert_eq!(
+        fs::read_dir(t.root.join("store/artifacts"))
+            .unwrap()
+            .count(),
+        1
+    );
+    assert_eq!(fs::read(&metadata).unwrap(), recorded);
+    assert_eq!(fs::read(&snapshot).unwrap(), fs::read(restored).unwrap());
+
+    fs::write(snapshot, original).unwrap();
+    assert_eq!(
+        t.render("@study", "recovered.png", &["--no-store"]).1,
+        before
+    );
+}
+
+#[test]
 fn studio_current_snapshot_does_not_need_ancestor_file_to_replay() {
     let t = Test::new();
     let first = t.start(&[]);
@@ -282,4 +374,70 @@ fn studio_current_snapshot_does_not_need_ancestor_file_to_replay() {
     assert!(removal.status.success(), "{removal:?}");
     assert!(!Path::exists(&t.program_file(id(&first))));
     assert_eq!(t.render(id(&child), "after.png", &[]).1, before);
+}
+
+#[test]
+fn studio_rejects_duplicate_pass_fields_like_normal_render() {
+    let t = Test::new();
+    let first = t.start(&["--name", "ambiguous"]);
+    let before = fs::read(t.program_file(id(&first))).unwrap();
+    let ground = blank().to_string();
+
+    // Write raw JSON. Constructing a Value here would discard the duplicate before either command saw it.
+    for (field, pass) in [
+        (
+            "items",
+            r##"{"name":"sweep","items":[{"stroke":{"seed":33,"tool":"flat","path":[[9,58],[91,25]],"width":15,"color":"#a0cbb6"}}],"items":[]}"##,
+        ),
+        (
+            "dry",
+            r#"{"name":"dry layer","dry":true,"dry":false,"items":[]}"#,
+        ),
+    ] {
+        fs::write(t.root.join("pass.json"), pass).unwrap();
+        let full = ground.replace(r#""passes":[]"#, &format!(r#""passes":[{pass}]"#));
+        assert_ne!(ground, full);
+        fs::write(t.root.join("painting.json"), full).unwrap();
+        let error = format!("duplicate field \x60{field}\x60");
+        t.error(
+            &[
+                "render",
+                "painting.json",
+                "--device",
+                "cpu",
+                "--no-store",
+                "--out",
+                "invalid.png",
+            ],
+            None,
+            &error,
+        );
+        t.error(
+            &[
+                "studio",
+                "apply",
+                "@ambiguous",
+                "pass.json",
+                "--name",
+                "ambiguous",
+                "--json",
+            ],
+            None,
+            &error,
+        );
+        assert!(!t.root.join("invalid.png").exists());
+        assert_eq!(
+            fs::read_dir(t.root.join("store/artifacts"))
+                .unwrap()
+                .count(),
+            1
+        );
+        assert_eq!(
+            fs::read_to_string(t.root.join("store/names/brushworks/ambiguous"))
+                .unwrap()
+                .trim(),
+            id(&first),
+        );
+        assert_eq!(fs::read(t.program_file(id(&first))).unwrap(), before);
+    }
 }
