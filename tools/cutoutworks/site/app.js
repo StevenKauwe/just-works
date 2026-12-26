@@ -2,6 +2,7 @@
 
 const at = (id) => document.getElementById(id);
 const [drop, picker, status, summary, bar, result] = ['drop', 'picker', 'status', 'summary', 'bar', 'result'].map(at);
+const [first, agree] = ['first', 'fetch'].map(at);
 const [photo, cutout, behind, save, saveMask] = ['photo', 'cutout', 'behind', 'save', 'save-mask'].map(at);
 
 let run = 0; // Raised on every new file. Answers for an older file are dropped.
@@ -15,6 +16,9 @@ function say(message, problem = false) {
   status.classList.toggle('problem', problem);
 }
 
+// What it is waiting for with a photo chosen.
+let waiting = 'Loading the network…';
+
 const cutting = () => say(`Cutting out ${file.name || 'the photo'}…`);
 
 function fail(message) {
@@ -27,8 +31,19 @@ const worker = new Worker(`./worker.js${location.search}`, { type: 'module' });
 worker.addEventListener('error', (event) => fail(event.message || 'the worker failed'));
 worker.addEventListener('message', ({ data }) => {
   if (data.fatal) return fail(data.fatal);
+  if (data.fetches) {
+    first.hidden = false;
+    waiting = 'The network has to be fetched first: see below.';
+    if (file) say(waiting);
+    return;
+  }
+  if (data.percent !== undefined) {
+    waiting = `Fetching the network, once: ${data.percent}%`;
+    return say(waiting);
+  }
   if (data.ready) {
     loaded = true;
+    if (!file) say('Ready.');
     if (file) cutting();
     return;
   }
@@ -55,7 +70,7 @@ async function load(next) {
   bar.hidden = true;
   result.hidden = true;
   if (loaded) cutting();
-  else say('Loading the network (182 MB, once)…');
+  else say(waiting);
   try {
     const bytes = await next.arrayBuffer();
     if (id === run) worker.postMessage({ id, bytes }, [bytes]);
@@ -63,6 +78,11 @@ async function load(next) {
     if (id === run) say(`Could not open this file: ${error.message}`, true);
   }
 }
+
+agree.addEventListener('click', () => {
+  first.hidden = true;
+  worker.postMessage({ fetch: true });
+});
 
 behind.addEventListener('change', () => {
   cutout.className = behind.value;

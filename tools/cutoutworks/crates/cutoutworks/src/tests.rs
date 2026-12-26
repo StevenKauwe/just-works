@@ -5,7 +5,7 @@ use pollster::block_on;
 use std::sync::LazyLock;
 
 static ENGINE: LazyLock<Engine> =
-    LazyLock::new(|| block_on(Engine::load(weights(), Choice::Cpu)).unwrap());
+    LazyLock::new(|| block_on(Engine::load(weights(), Choice::Cpu, None)).unwrap());
 
 fn weights() -> Vec<u8> {
     let path = jw_store::Store::open().cache_path(WEIGHTS.sha256);
@@ -71,7 +71,7 @@ fn off(mask: &[u8], truth: &[f32]) -> f32 {
 /// they are the same cutout.
 #[test]
 fn the_gpu_agrees() {
-    let engine = match block_on(Engine::load(weights(), Choice::Gpu)) {
+    let engine = match block_on(Engine::load(weights(), Choice::Gpu, None)) {
         Ok(engine) => engine,
         Err(why) => return eprintln!("skipped: {why}"),
     };
@@ -243,7 +243,7 @@ fn refuses_pixels_that_do_not_fit() {
 
 #[test]
 fn refuses_other_weights() {
-    let refused = |data| match block_on(Engine::load(data, Choice::Cpu)) {
+    let refused = |data| match block_on(Engine::load(data, Choice::Cpu, None)) {
         Err(Error::Weights(why)) => why,
         Err(e) => panic!("{e}"),
         Ok(_) => panic!("loaded"),
@@ -265,6 +265,18 @@ fn colours() {
     ] {
         assert!(colour(wrong).is_err(), "{wrong}");
     }
+}
+
+#[test]
+fn a_smaller_picture_for_the_network() {
+    let engine = block_on(Engine::load(weights(), Choice::Cpu, Some(Size::Small))).unwrap();
+    let (photo, truth) = ball(900, 600, PLAIN);
+    let small = block_on(engine.cut(&photo, None)).unwrap();
+    assert_eq!((small.seen, cut(&photo, None).unwrap().seen), (512, 1024));
+    let wrong = off(&small.mask, &truth);
+    println!("mask off by {wrong}");
+    assert!(wrong < 0.004, "{wrong}");
+    assert!("640".parse::<Size>().is_err());
 }
 
 /// Strands three pixels wide, which the network's mask can only blur: the photo's own pixels must sharpen the mask,
@@ -295,6 +307,7 @@ fn refines_fine_edges() {
         })
         .collect();
     // The network's mask at its best: the true one, averaged down to its size.
+    const SMALL: usize = 512;
     let n = w / SMALL;
     let mask: Vec<f32> = (0..SMALL * SMALL)
         .map(|i| {

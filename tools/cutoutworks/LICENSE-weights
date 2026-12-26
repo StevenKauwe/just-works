@@ -4,7 +4,8 @@ birefnet-v2-fp4.safetensors is that file with its large matrices rounded to 4-bi
 was changed. The authors publish theirs under the MIT licence, and what comes from DINOv3 stays under the DINOv3
 License. Both are below.
 
-The network is not in this repository: `cutoutworks weights` downloads the authors' file and packs it on your machine.
+The network is not in this repository: `cutoutworks weights`, or the page in your browser, downloads the authors' file
+and packs it on your machine.
 Keep this notice with any copy you serve or ship. The DINOv3 License requires it, and it also rules out some uses,
 military and weapons ones among them (section 1.b.v).
 

@@ -22,11 +22,14 @@ huge.writeUInt32BE(crc32(huge.subarray(12, 29)), 29);
 
 let first;
 
-async function check({ Engine, weights }, threads, memory) {
-  assert.equal(weights().bytes, network.length);
+async function check({ Engine, Packer, weights }, threads, memory) {
+  assert.equal(weights().packed.bytes, network.length);
+  assert.throws(() => new Packer().push(Buffer.from("<!doctype html>")), /not a safetensors file/);
+  assert.throws(() => new Packer().finish(), /0 bytes, not the pinned/);
   await assert.rejects(Engine.load(new Uint8Array(3)), /3 bytes, not the pinned/);
   await assert.rejects(Engine.load(network, "gpu"), /no GPU adapter/);
   await assert.rejects(Engine.load(network, "tpu"), /is not a device/);
+  await assert.rejects(Engine.load(network, "cpu", 640), /512 or 1024/);
   const engine = await Engine.load(network);
   const started = performance.now();
   const cutout = await engine.cut(photo);

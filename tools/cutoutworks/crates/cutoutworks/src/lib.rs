@@ -5,15 +5,16 @@
 //! against the photo's own pixels and the old background's colour is taken out of the edges.
 //!
 //! The network's weights are not part of the crate. Fetch its authors' file, pinned by URL, size and SHA-256
-//! ([`ORIGINAL`]), and [`pack`] it once into 4 bits a weight; the result ([`WEIGHTS`]) goes to [`Engine::load`], which
-//! checks it against its own pin.
+//! ([`ORIGINAL`]), and pack it once into 4 bits a weight with a [`Packer`], as it arrives; the result ([`WEIGHTS`]) goes to
+//! [`Engine::load`], which checks it against its own pin.
 //!
 //! ```no_run
 //! # async fn cut() -> Result<(), Box<dyn std::error::Error>> {
-//! use cutoutworks::{Choice, Engine, Format, Picture, Quality};
+//! use cutoutworks::{Choice, Engine, Format, Packer, Picture, Quality};
 //!
-//! let packed = cutoutworks::pack(&std::fs::read("model.safetensors")?)?;
-//! let engine = Engine::load(packed, Choice::Auto).await?;
+//! let mut packer = Packer::default();
+//! packer.push(&std::fs::read("model.safetensors")?)?;
+//! let engine = Engine::load(packer.finish()?, Choice::Auto, None).await?;
 //! let photo = Picture::decode(&std::fs::read("photo.jpg")?)?;
 //! let cutout = engine.cut(&photo, None).await?;
 //! std::fs::write("cutout.png", cutout.picture.encode(Format::Png, Quality::Fixed(80))?)?;
@@ -36,6 +37,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::fmt;
+use std::str::FromStr;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// A pinned file: its name, its size in bytes and its SHA-256.
@@ -56,17 +58,41 @@ pub const ORIGINAL: Pin = Pin {
 /// Where to fetch [`ORIGINAL`]: a fixed revision, so the file there never changes.
 pub const URL: &str = "https://huggingface.co/ZhengPeng7/BiRefNet-V2-DIS5K/resolve/aac41a2f9b42a1a43b6b386f938c8dfbad41e91f/model.safetensors";
 
-/// What [`pack`] makes of [`ORIGINAL`], the same bytes on every machine.
+/// What a [`Packer`] makes of [`ORIGINAL`], the same bytes on every machine.
 pub const WEIGHTS: Pin = Pin {
     file: "birefnet-v2-fp4.safetensors",
     bytes: 182_157_958,
     sha256: "baa3f081498343e9b646a1851a285c1669eaeef571841cd7c282dbe5319ee839",
 };
 
-/// Side of the square picture the network sees, the one it was trained at.
-const SIDE: usize = 1024;
-/// The same in a browser that has no GPU for it, where [`SIDE`] would take most of a minute on one thread.
-const SMALL: usize = 512;
+/// Side of the square picture the network is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Size {
+    /// 512: about five times as fast, and it misses more of what is thin or small.
+    Small,
+    /// 1024, the one it was trained at.
+    Full,
+}
+
+impl Size {
+    pub fn side(self) -> usize {
+        match self {
+            Size::Small => 512,
+            Size::Full => 1024,
+        }
+    }
+}
+
+impl FromStr for Size {
+    type Err = String;
+    fn from_str(side: &str) -> Result<Self, String> {
+        match side {
+            "512" => Ok(Size::Small),
+            "1024" => Ok(Size::Full),
+            _ => Err(format!("{side} is not a size: 512 or 1024")),
+        }
+    }
+}
 
 /// The least of a picture that must be subject, by the network's mask: one part in 2,000. With less there is none.
 const LEAST: f64 = 1. / 2000.;
@@ -103,36 +129,55 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl Pin {
-    /// Check `data` against this pin: its size and SHA-256.
-    fn check(&self, data: &[u8]) -> Result<(), String> {
-        let Pin {
-            file,
-            bytes,
-            sha256,
-        } = self;
-        if data.len() as u64 != *bytes {
-            return Err(format!(
-                "{file} is {} bytes, not the pinned {bytes}",
-                data.len()
-            ));
+    /// Check a file of `bytes` bytes and this SHA-256 against this pin.
+    fn check(&self, bytes: u64, sha256: Sha256) -> Result<(), Error> {
+        if bytes != self.bytes {
+            return Err(Error::Weights(format!(
+                "{} is {bytes} bytes, not the pinned {}",
+                self.file, self.bytes
+            )));
         }
-        let sha: String = Sha256::digest(data)
+        let sha: String = sha256
+            .finalize()
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
-        if sha != *sha256 {
-            return Err(format!("{file} has SHA-256 {sha}, not the pinned {sha256}"));
+        if sha != self.sha256 {
+            return Err(Error::Weights(format!(
+                "{} has SHA-256 {sha}, not the pinned {}",
+                self.file, self.sha256
+            )));
         }
         Ok(())
     }
+
+    fn check_all(&self, data: &[u8]) -> Result<(), Error> {
+        self.check(data.len() as u64, Sha256::new_with_prefix(data))
+    }
 }
 
-/// Turn [`ORIGINAL`]'s bytes into [`WEIGHTS`]'s, checking both.
-pub fn pack(original: &[u8]) -> Result<Vec<u8>, Error> {
-    ORIGINAL.check(original).map_err(Error::Weights)?;
-    let packed = birefnet::pack(original).map_err(Error::Weights)?;
-    WEIGHTS.check(&packed).map_err(Error::Weights)?;
-    Ok(packed)
+/// Turns [`ORIGINAL`]'s bytes into [`WEIGHTS`]'s, checking both. Give it the file in pieces of any size, as they are
+/// read or downloaded: it never holds all of it.
+#[derive(Default)]
+pub struct Packer {
+    packer: birefnet::Packer,
+    sha256: Sha256,
+    bytes: u64,
+}
+
+impl Packer {
+    pub fn push(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        self.sha256.update(bytes);
+        self.bytes += bytes.len() as u64;
+        self.packer.push(bytes).map_err(Error::Weights)
+    }
+
+    pub fn finish(self) -> Result<Vec<u8>, Error> {
+        ORIGINAL.check(self.bytes, self.sha256)?;
+        let packed = self.packer.finish().map_err(Error::Weights)?;
+        WEIGHTS.check_all(&packed)?;
+        Ok(packed)
+    }
 }
 
 /// A background colour from six hexadecimal digits (`ffffff`, or `#ffffff`).
@@ -157,8 +202,8 @@ pub struct Cutout {
     pub mask: Vec<u8>,
     /// How much of the picture is subject, 0 to 1.
     pub coverage: f64,
-    /// Side of the square picture the network saw: 1024, or 512 on the CPU in a browser. Where it saw the photo smaller
-    /// than it is, the edges were sharpened on the photo itself.
+    /// Side of the square picture the network saw ([`Size`]). Where it saw the photo smaller than it is, the edges were
+    /// sharpened on the photo itself.
     pub seen: usize,
 }
 
@@ -173,6 +218,7 @@ impl Cutout {
 pub struct Engine {
     runs: Mutex<Runs>,
     choice: Choice,
+    size: Option<Size>,
 }
 
 /// Where the network is.
@@ -192,20 +238,26 @@ impl Runs {
         ))
     }
 
-    /// Side of the square picture the network is shown there.
-    fn side(&self) -> usize {
+    /// What the network is shown there unless told: in a browser without a GPU, [`Size::Full`] would take most of a
+    /// minute on one thread.
+    fn size(&self) -> Size {
         match self {
-            Runs::Cpu(..) if cfg!(target_arch = "wasm32") => SMALL,
-            _ => SIDE,
+            Runs::Cpu(..) if cfg!(target_arch = "wasm32") => Size::Small,
+            _ => Size::Full,
         }
     }
 }
 
 impl Engine {
     /// Load the network from [`WEIGHTS`]'s bytes, checked against that pin, onto what `choice` says: under `auto` the
-    /// GPU if there is a real one, else every core.
-    pub async fn load(weights: Vec<u8>, choice: Choice) -> Result<Engine, Error> {
-        WEIGHTS.check(&weights).map_err(Error::Weights)?;
+    /// GPU if there is a real one, else every core. Without a `size` it is [`Size::Full`], or [`Size::Small`] on the
+    /// CPU in a browser.
+    pub async fn load(
+        weights: Vec<u8>,
+        choice: Choice,
+        size: Option<Size>,
+    ) -> Result<Engine, Error> {
+        WEIGHTS.check_all(&weights)?;
         let runs = match choice.pick().await.map_err(Error::Network)? {
             Pick::Cpu(why) => Runs::cpu(&weights, why)?,
             Pick::Gpu(adapter) => {
@@ -219,6 +271,7 @@ impl Engine {
         Ok(Engine {
             runs: Mutex::new(runs),
             choice,
+            size,
         })
     }
 
@@ -334,11 +387,13 @@ impl Engine {
         width: usize,
         height: usize,
     ) -> Result<(Vec<f32>, usize), Error> {
+        let side = |runs: &Runs| self.size.unwrap_or(runs.size()).side();
         let see = |side| normalised(rgb, (width, height), side);
         let mut runs = self.runs();
         if let Runs::Gpu(network, weights, _) = &runs {
-            match network.run(&see(SIDE), SIDE, SIDE).await {
-                Ok(logits) => return Ok((sigmoid(&logits), SIDE)),
+            let side = side(&runs);
+            match network.run(&see(side), side, side).await {
+                Ok(logits) => return Ok((sigmoid(&logits), side)),
                 Err(e) => {
                     let why = self.choice.fall_back(e).map_err(Error::Network)?;
                     runs = Runs::cpu(weights, why)?;
@@ -346,7 +401,7 @@ impl Engine {
                 }
             }
         }
-        let side = runs.side();
+        let side = side(&runs);
         let Runs::Cpu(network, _) = runs else {
             unreachable!("a GPU that failed gave way to the CPU")
         };

@@ -1,10 +1,11 @@
 //! cutoutworks on the command line: a photo's subject on a transparent or plain background, or its mask.
 use clap::{Parser, Subcommand};
-use cutoutworks::{Engine, Format, ORIGINAL, Picture, Quality, URL, WEIGHTS};
+use cutoutworks::{Engine, Format, ORIGINAL, Packer, Picture, Quality, Size, URL, WEIGHTS};
 use jw_store::cli::Save;
 use jw_store::{Spec, Store};
 use serde_json::json;
 use std::fs;
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -37,6 +38,10 @@ enum Command {
         /// Write the mask instead: a grey PNG, white where the subject is.
         #[arg(long, conflicts_with_all = ["format", "quality", "background"])]
         mask: bool,
+        /// Side of the square picture the network is shown: 1024, or 512, which is about five times as fast and misses
+        /// more of what is thin or small.
+        #[arg(long, default_value = "1024")]
+        size: Size,
         /// Print the report as JSON.
         #[arg(long)]
         json: bool,
@@ -56,6 +61,9 @@ fn main() {
     }
 }
 
+const LICENCE: &str =
+    "https://github.com/StevenKauwe/just-works/blob/main/tools/cutoutworks/LICENSE-weights";
+
 /// Where the packed network is: made on the first call, from its authors' file, which is not kept.
 fn weights() -> Result<PathBuf, String> {
     let store = Store::open();
@@ -64,10 +72,26 @@ fn weights() -> Result<PathBuf, String> {
         return Ok(path);
     }
     let failed = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
+    eprintln!(
+        "cutoutworks: fetching BiRefNet-V2 from its authors, once. It has licences of its own, MIT and the DINOv3 \
+         License, which rules out military, weapons and some other uses: {LICENCE}"
+    );
     let original = store.fetch_pinned(URL, ORIGINAL.bytes, ORIGINAL.sha256)?;
     eprintln!("cutoutworks: packing the network to 4 bits a weight");
-    let packed = cutoutworks::pack(&fs::read(&original).map_err(|e| failed(&original, e))?)
-        .map_err(|e| e.to_string())?;
+    let mut file = fs::File::open(&original)
+        .map(|file| std::io::BufReader::with_capacity(1 << 20, file))
+        .map_err(|e| failed(&original, e))?;
+    let mut packer = Packer::default();
+    loop {
+        let bytes = file.fill_buf().map_err(|e| failed(&original, e))?;
+        if bytes.is_empty() {
+            break;
+        }
+        packer.push(bytes).map_err(|e| e.to_string())?;
+        let used = bytes.len();
+        file.consume(used);
+    }
+    let packed = packer.finish().map_err(|e| e.to_string())?;
     // Beside the original, then into its place as the store takes any pinned file.
     let made = original.with_extension(format!("packed-{}", std::process::id()));
     fs::write(&made, packed).map_err(|e| failed(&made, e))?;
@@ -96,6 +120,7 @@ fn run(cli: Cli) -> Result<(), String> {
             quality,
             background,
             mask,
+            size,
             json,
             save,
         } => {
@@ -112,9 +137,13 @@ fn run(cli: Cli) -> Result<(), String> {
             let read =
                 |p: &std::path::Path| fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
             let (kind, file, params) = if mask {
-                ("cutoutworks.mask", "mask.png".into(), json!({}))
+                (
+                    "cutoutworks.mask",
+                    "mask.png".into(),
+                    json!({ "size": size.side() }),
+                )
             } else {
-                let mut params = json!({ "format": format.as_str() });
+                let mut params = json!({ "format": format.as_str(), "size": size.side() });
                 if format.lossy() {
                     params["quality"] = quality.into();
                 }
@@ -134,7 +163,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     let weights = weights()?;
                     let started = Instant::now();
                     let network = read(&weights)?;
-                    let engine = Engine::load(network, cli.device.device);
+                    let engine = Engine::load(network, cli.device.device, Some(size));
                     let engine = pollster::block_on(engine).map_err(|e| e.to_string())?;
                     let loaded = started.elapsed();
                     let cutout = pollster::block_on(engine.cut(&photo, background));

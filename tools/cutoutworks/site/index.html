@@ -131,7 +131,7 @@
 <div class="page">
   <header>
     <h1>CutoutWorks</h1>
-    <p>Cut the subject of a photo out of its background: a person, an animal, a thing. It all runs in your browser, in WebAssembly: your photo never leaves this device. The first time, it loads a neural network of 182 MB.</p>
+    <p>Cut the subject of a photo out of its background: a person, an animal, a thing. It all runs in your browser, in WebAssembly: your photo never leaves this device.</p>
   </header>
 
   <main>
@@ -142,6 +142,11 @@
     </label>
 
     <p id="status" role="status" aria-live="polite"></p>
+
+    <section id="first" hidden>
+      <p>The first time, it fetches a neural network, BiRefNet-V2, from <a href="https://huggingface.co/ZhengPeng7/BiRefNet-V2-DIS5K">its authors</a>: 625 MB, of which it keeps 182 MB in this browser. It comes <a href="LICENSE-weights">under licences of its own</a>, MIT and Meta's DINOv3 License, which rules out military, weapons and some other uses.</p>
+      <button class="button" id="fetch" type="button">Fetch the network (625 MB)</button>
+    </section>
 
     <div class="bar" id="bar" hidden>
       <p id="summary"></p>
@@ -168,7 +173,7 @@
   </main>
 
   <footer>
-    <p>Free to copy: MIT or Apache-2.0. Source: just-works/tools/cutoutworks. The network is BiRefNet-V2 with DINOv3 inside, <a href="weights/LICENSE-weights">under their licences</a>.</p>
+    <p>Free to copy: MIT or Apache-2.0. Source: just-works/tools/cutoutworks. The network is BiRefNet-V2 with DINOv3 inside, <a href="LICENSE-weights">under their licences</a>.</p>
   </footer>
 </div>
 <script type="module" src="app.js"></script>

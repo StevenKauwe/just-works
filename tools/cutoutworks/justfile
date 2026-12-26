@@ -39,19 +39,16 @@ wasm:
 threads:
     ../../scripts/wasm-threaded.sh cutoutworks-wasm wasm-threads plain pkg-threaded cutoutworks_wasm
 
-# The page in dist/: site/ with both engines and the packed network beside it. Serve dist/ from any static
-# host; with the two cross-origin isolation headers it runs on every core.
+# The page in dist/: site/ with both engines. The network is not in it: the page fetches that from its authors. Serve
+# dist/ from any static host; with the two cross-origin isolation headers it runs on every core.
 web: wasm threads
     #!/usr/bin/env bash
     set -euo pipefail
-    cargo build -p cutoutworks-cli --release --locked
     rm -rf dist
-    mkdir -p dist/pkg dist/weights
-    cp site/index.html site/app.js site/worker.js dist/
+    mkdir -p dist/pkg
+    cp site/index.html site/app.js site/worker.js site/weights.js LICENSE-weights dist/
     cp pkg/web/cutoutworks_wasm.js pkg/web/cutoutworks_wasm_bg.wasm dist/pkg/
     cp -R pkg-threaded dist/pkg-threaded
-    cp "$("{{target}}/release/cutoutworks" weights)" dist/weights/birefnet-v2-fp4.safetensors
-    cp LICENSE-weights dist/weights/
     du -ah dist
 
 # The page in a real Chrome or Chromium, on one thread and on many (not part of `check`, which needs no browser).
