@@ -1,6 +1,8 @@
-//! `jw snapshot`, `jw record` and `jw merge` (cli/src/gate.rs) on made-up repositories, with the stand-in `gh` in
-//! tests/stub. No network. The stand-in is a committed script, so no test writes a file it then runs.
+//! `jw merge` (cli/src/gate.rs), and in ci.rs `jw ci`, on made-up repositories, with the stand-ins in tests/stub. No
+//! network. The stand-ins are committed scripts, so no test writes a file it then runs.
 #![cfg(unix)]
+
+mod ci;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -84,133 +86,24 @@ impl Scene {
         std::fs::read_to_string(self.gh.join("calls")).unwrap_or_default()
     }
 
-    fn jw(&self, path: &str, args: &[&str]) -> Output {
-        isolated(Command::new(env!("CARGO_BIN_EXE_jw")).current_dir(&self.repo))
+    /// `jw` with only what is in `path` to run.
+    fn jw(&self, path: &str, args: &[&str]) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_jw"));
+        isolated(cmd.current_dir(&self.repo))
             .args(args)
             .env("PATH", path)
-            .env("GH_STUB", &self.gh)
-            .output()
-            .unwrap()
+            .env("GH_STUB", &self.gh);
+        cmd
     }
 
     fn run(&self, args: &[&str]) -> Output {
-        let stub = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stub");
-        let path = std::env::var("PATH").unwrap();
-        self.jw(&format!("{}:{path}", stub.display()), args)
-    }
-
-    fn snapshot(&self) -> String {
-        let out = self.run(&["snapshot"]);
-        assert!(out.status.success(), "{}", said(&out));
-        said(&out).trim().to_owned()
-    }
-
-    /// `jw record` as `just ci` runs it; it never fails.
-    fn record(&self, base: &str, start: &str) -> String {
-        let out = self.run(&record_args(base, start));
-        assert!(out.status.success(), "{}", said(&out));
-        said(&out)
+        self.jw(&with_stubs(), args).output().unwrap()
     }
 }
 
-fn record_args<'a>(base: &'a str, start: &'a str) -> [&'a str; 9] {
-    [
-        "record",
-        "--base",
-        base,
-        "--start",
-        start,
-        "--seconds",
-        "75",
-        "--ran",
-        "just check-cli",
-    ]
-}
-
-#[test]
-fn a_pass_is_recorded_on_the_commit_that_was_checked() {
-    let s = Scene::new("recorded");
-    let head = s.snapshot();
-    assert_eq!(head, s.git(&["rev-parse", "HEAD"]));
-    s.answer("POST", &format!("statuses/{head}"), "{}");
-    let text = s.record("origin/main", &head);
-    assert_eq!(text, format!("ci: recorded ci/local on {}\n", &head[..10]));
-    let calls = s.calls();
-    for part in [
-        "-f state=success",
-        "-f context=ci/local",
-        "-f description=passed in 1m15s: check-cli",
-    ] {
-        assert!(calls.contains(part), "{calls}");
-    }
-}
-
-#[test]
-fn what_is_not_exactly_the_commit_is_not_recorded() {
-    let s = Scene::new("not-recorded");
-    let not_recorded = |base: &str, start: &str, why: &str| {
-        let text = s.record(base, start);
-        assert!(text.starts_with("ci: not recorded: "), "{text}");
-        assert!(text.contains(why), "{text}");
-        assert!(!text.contains("ci: recorded"), "{text}");
-        assert_eq!(text.lines().count(), 1, "{text}");
-    };
-    let head = s.snapshot();
-    // It would post, were GitHub asked.
-    s.answer("POST", &format!("statuses/{head}"), "{}");
-
-    not_recorded("HEAD~1", &head, "the base was HEAD~1");
-    not_recorded("origin/main", "", "couldn't be read");
-    not_recorded("origin/main", "dirty", "when the run began");
-
-    std::fs::write(s.repo.join("new"), "").unwrap();
-    assert_eq!(s.snapshot(), "dirty");
-    not_recorded("origin/main", &head, "?? new");
-
-    s.git(&["add", "new"]);
-    assert_eq!(s.snapshot(), "dirty");
-    not_recorded("origin/main", &head, "A  new");
-
-    s.commit();
-    not_recorded("origin/main", &head, "HEAD moved during the run");
-    assert_eq!(s.calls(), "");
-}
-
-#[test]
-fn a_commit_github_does_not_take_is_not_recorded() {
-    let s = Scene::new("refused");
-    let head = s.snapshot();
-    for (code, message, why) in [
-        (
-            1,
-            "gh: No commit found for SHA: abc (HTTP 422)",
-            "is not on GitHub (push it",
-        ),
-        (4, "To get started, run: gh auth login", "not signed in"),
-        (1, "gh: Forbidden (HTTP 403)", "HTTP 403"),
-    ] {
-        s.fail(code, message);
-        let text = s.record("origin/main", &head);
-        assert!(text.starts_with("ci: not recorded: "), "{text}");
-        assert!(text.contains(why), "{text}");
-    }
-
-    // No gh at all: only git on PATH.
-    let bin = s.dir.join("bin");
-    std::fs::create_dir(&bin).unwrap();
-    let path = std::env::var_os("PATH").unwrap();
-    let git = std::env::split_paths(&path)
-        .map(|d| d.join("git"))
-        .find(|p| p.is_file())
-        .unwrap();
-    std::os::unix::fs::symlink(git, bin.join("git")).unwrap();
-    let out = s.jw(bin.to_str().unwrap(), &record_args("origin/main", &head));
-    assert!(out.status.success(), "{}", said(&out));
-    assert!(
-        said(&out).starts_with("ci: not recorded: gh is not installed"),
-        "{}",
-        said(&out)
-    );
+fn with_stubs() -> String {
+    let stub = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stub");
+    format!("{}:{}", stub.display(), std::env::var("PATH").unwrap())
 }
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
