@@ -12,7 +12,9 @@ repository, not here.
 - `just setup` once per clone: it turns on the hooks. The privacy hook refuses secrets, personal data, home-folder
   paths, private names and meta-documents (handoffs, session notes); never bypass it with `--no-verify`.
 - `just ci` before you merge: it runs `just <tool> check` for every tool the change reaches and `just check-cli`
-  when it touches `cli/`, `shared/` or `.github/`.
+  when it touches `cli/`, `shared/` or `.github/`. Once you have fixed a failure, run it again: checks that passed
+  are not repeated until something they depend on changes (`just ci --fresh` repeats them all). So whatever a check
+  reads must be something `jw affected` (`cli/src/tools.rs`) knows it depends on.
 - Library tools only: a library crate, a thin CLI and a thin WASM binding. Apps live in their own repositories.
 - Rust and WebAssembly first. A tool that needs a server is not done: find the client-side way.
 - Keep it simple: one way to do each thing, no compatibility paths, delete what a change replaces.

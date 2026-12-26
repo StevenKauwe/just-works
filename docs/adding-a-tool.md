@@ -66,7 +66,8 @@ Rules:
   that asks for more than that gets its own line there, saying why it is fine to ship.
 - A tool uses another tool's crates by path. CI follows those dependencies through Cargo.lock by itself
   (`jw affected`); `needs` lists only what Cargo can't see, such as another tool's command line that this one's tests
-  run.
+  run. When a check reads a file that neither covers, changing that file doesn't run the check: `jw affected` can't
+  list it, and once it has passed it isn't repeated.
 - Big files (models, rendered output) are not committed: they are downloaded pinned by URL, size and SHA-256
   (`jw_store::fetch_pinned`, or a recipe), and rendered output goes to the store.
 - A tool that moves in from its own repository keeps its history: `git subtree add --prefix=tools/<tool>` of a

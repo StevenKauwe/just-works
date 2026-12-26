@@ -37,36 +37,13 @@ list:
 affected base="origin/main":
     cargo run -q -p jw -- affected --base {{base}}
 
-# Run every check a change since BASE needs, here: what to pass before merging to main. Formatting goes first,
-# since it takes seconds and most tools' checks start with a WebAssembly build. Stops at the first check that fails.
-# A pass is recorded on GitHub (`ci/local` on HEAD) when what was checked is exactly a pushed commit (cli/src/gate.rs).
-ci base="origin/main":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    at=$(cargo run -q -p jw -- snapshot) || at=
-    record() {
-        cargo run -q -p jw -- record --base "{{base}}" --start "$at" --seconds "$SECONDS" --ran "$1" ||
-            echo "ci: not recorded: jw record failed"
-    }
-    # Assigned on its own line, so a plan that can't be made stops here instead of reading as nothing to check.
-    plan=$(cargo run -q -p jw -- affected --base {{base}})
-    [ -n "$plan" ] || { echo "ci: nothing to check since {{base}}"; record ""; exit 0; }
-    plan="cargo fmt --all --check"$'\n'"$plan"
-    printf 'ci: to run\n%s\n' "$plan"
-    checks=() times=()
-    while IFS= read -r check; do checks+=("$check"); done <<<"$plan"
-    for i in "${!checks[@]}"; do
-        check=${checks[i]} start=$SECONDS
-        echo "== $check"
-        $check || {
-            [ $((i + 1)) -eq ${#checks[@]} ] || printf 'ci: not run: %s\n' "${checks[@]:i+1}" >&2
-            echo "ci: failed; to run just this check again: $check" >&2
-            exit 1
-        }
-        times+=("$((SECONDS - start))s  $check")
-    done
-    printf '%s\n' "ci: passed" "${times[@]}"
-    record "$plan"
+# Run every check a change since BASE (default origin/main) needs, here: what to pass before merging to main. Stops at
+# the first that fails. One that already passed on this machine is not run again until something it depends on changes;
+# `just ci --fresh` runs them all. A pass is recorded on GitHub (`ci/local` on HEAD) when what was checked is exactly a
+# pushed commit (cli/src/ci.rs, gate.rs).
+[positional-arguments]
+ci *args:
+    @cargo run -q -p jw -- ci "$@"
 
 # Merge pull request PR into main, if its head contains main and passed `just ci` (--check: only say whether it may).
 [positional-arguments]
