@@ -117,6 +117,12 @@ fn checks(root: &Path, tools: &[Tool]) -> Vec<Check> {
             "list them, one per line, in .git/info/privacy-terms (untracked)",
         ),
     ]);
+    checks.push(Check::new(
+        installed("gh"),
+        State::Optional,
+        "gh, signed in (records `just ci` and runs `just merge`)",
+        "brew install gh, then gh auth login",
+    ));
     checks.extend(programs(tools).into_iter().map(|(program, users)| {
         Check::new(
             installed(program),

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Stands in for gh in cli/tests/gate.rs. `gh api -X METHOD PATH ...` prints the file in $GH_STUB named for METHOD and
+# PATH; without one it fails as gh does, with the message in $GH_STUB/error and the exit code in $GH_STUB/code.
+echo "$*" >>"$GH_STUB/calls"
+answer="$GH_STUB/$(printf '%s %s' "$3" "$4" | tr '/?&= ' '_____')"
+[ -f "$answer" ] && exec cat "$answer"
+cat "$GH_STUB/error" >&2 2>/dev/null || echo "gh: Not Found (HTTP 404)" >&2
+exit "$(cat "$GH_STUB/code" 2>/dev/null || echo 1)"
