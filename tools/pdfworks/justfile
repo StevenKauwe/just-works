@@ -1,4 +1,4 @@
-# pdfworks: PDF page text, thumbnails and redaction, natively and in the browser. Recipes run in tools/pdfworks.
+# pdfworks: PDF page text, thumbnails, shrinking and redaction, natively and in the browser. Recipes run in tools/pdfworks.
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 crates := "-p pdfworks -p pdfworks-cli -p pdfworks-wasm"
@@ -26,7 +26,7 @@ check: web threads
 cli *args:
     cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/pdfworks-cli/Cargo.toml" -- "$@"
 
-# Timings of opening, text, thumbnails and redaction for the PDFs given, run where you are.
+# Timings of opening, text, thumbnails, shrinking and redaction for the PDFs given, run where you are.
 [no-cd]
 [positional-arguments]
 bench *pdfs:

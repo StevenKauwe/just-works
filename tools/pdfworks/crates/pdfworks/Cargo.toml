@@ -16,6 +16,7 @@ flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 unicode-normalization = "0.1.26"
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
+imageworks = { path = "../../../imageworks/crates/imageworks" }
 jw-device = { path = "../../../../shared/jw-device" }
 
 [lints]

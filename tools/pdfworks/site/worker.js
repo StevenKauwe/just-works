@@ -1,6 +1,6 @@
 // PDFWorks worker: runs the wasm engine off the page's thread. It keeps the current PDF open and sends each
 // page back as soon as it is ready. A newer file stops the older run. A message with `redact` asks for a new PDF
-// without what it names.
+// without what it names, and one with `shrink` for a smaller one.
 import init, { Pdf } from './pkg/pdfworks_wasm.js';
 
 const MAX_PAGES = 200;
@@ -53,14 +53,15 @@ function page(id, index) {
   self.postMessage(out, transfer);
 }
 
-function redact(id, what) {
+// A new PDF, sent as `done`, or why there is none, as `failed`.
+function make(id, job, done, failed) {
   let made;
   try {
-    made = pdf.redact(what, 'auto');
+    made = job();
     const bytes = made.pdf;
-    self.postMessage({ id, redacted: bytes.buffer, report: made.report, device: made.device }, [bytes.buffer]);
+    self.postMessage({ id, [done]: bytes.buffer, report: made.report, device: made.device }, [bytes.buffer]);
   } catch (error) {
-    self.postMessage({ id, redactError: words(error) });
+    self.postMessage({ id, [failed]: words(error) });
   } finally {
     made?.free();
   }
@@ -68,8 +69,10 @@ function redact(id, what) {
 
 self.addEventListener('message', async ({ data }) => {
   const { id, bytes } = data;
-  if (data.redact) {
-    if (id === current && pdf) redact(id, data.redact);
+  if (data.redact || data.shrink) {
+    if (id !== current || !pdf) return;
+    if (data.redact) make(id, () => pdf.redact(data.redact, 'auto'), 'redacted', 'redactError');
+    else make(id, () => pdf.shrink(data.shrink, 'auto'), 'shrunk', 'shrinkError');
     return;
   }
   current = id;

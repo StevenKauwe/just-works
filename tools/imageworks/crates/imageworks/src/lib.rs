@@ -16,12 +16,15 @@ mod auto;
 mod bands;
 mod baseline;
 mod jpeg;
+mod pixels;
 mod png;
 mod score;
 #[cfg(test)]
 mod tests;
 mod vp8;
 mod webp;
+
+pub use pixels::{Coded, Pixels};
 
 pub const MAX_PIXELS: u64 = 50_000_000;
 pub const MAX_SIDE: u32 = 16_384;
@@ -95,6 +98,17 @@ pub const TARGETS: [(&str, f64); 4] = [
     ("visually-lossless", 90.),
 ];
 impl Quality {
+    fn check(self) -> Result<(), Error> {
+        match self {
+            Self::Fixed(q) if !(1..=100).contains(&q) => {
+                Err(Error::Options("quality must be between 1 and 100".into()))
+            }
+            Self::Target(t) if !(0. ..=100.).contains(&t) => {
+                Err(Error::Options("a target must be between 0 and 100".into()))
+            }
+            _ => Ok(()),
+        }
+    }
     /// A target by its name in [`TARGETS`] or as a score.
     pub fn target(s: &str) -> Result<Self, String> {
         let named = TARGETS.iter().find(|t| t.0 == s).map(|t| t.1);
@@ -325,15 +339,7 @@ pub fn fit(bytes: &[u8], options: &Options) -> Result<Fitted, Error> {
             "width and height must each be between 1 and {MAX_SIDE}"
         )));
     }
-    match quality {
-        Quality::Fixed(q) if !(1..=100).contains(&q) => {
-            return Err(Error::Options("quality must be between 1 and 100".into()));
-        }
-        Quality::Target(t) if !(0. ..=100.).contains(&t) => {
-            return Err(Error::Options("a target must be between 0 and 100".into()));
-        }
-        _ => {}
-    }
+    quality.check()?;
 
     let kind = preflight(bytes)?;
     let (mut picture, orientation, icc, (w, h), (tw, th)) = if matches!(kind, Input::Jpeg) {
@@ -452,14 +458,15 @@ fn threads() -> usize {
     rayon::current_num_threads()
 }
 
-/// Lanczos3 from `picture` (RGB8 or RGBA8, straight alpha) to `w`×`h`.
+/// Lanczos3 from `picture` (grey, RGB8 or RGBA8, straight alpha) to `w`×`h`.
 fn resize(picture: DynamicImage, w: u32, h: u32) -> Result<DynamicImage, Error> {
     let failed = |e: &dyn fmt::Display| Error::Encode(format!("resizing: {e}"));
-    let (pixel, sw, sh) = match &picture {
-        DynamicImage::ImageRgba8(_) => (PixelType::U8x4, picture.width(), picture.height()),
-        _ => (PixelType::U8x3, picture.width(), picture.height()),
+    let (sw, sh) = (picture.width(), picture.height());
+    let pixel = match &picture {
+        DynamicImage::ImageLuma8(_) => PixelType::U8,
+        DynamicImage::ImageRgba8(_) => PixelType::U8x4,
+        _ => PixelType::U8x3,
     };
-    let rgba = pixel == PixelType::U8x4;
     let source = Image::from_vec_u8(sw, sh, picture.into_bytes(), pixel).map_err(|e| failed(&e))?;
     let mut small = Image::new(w, h, pixel);
     let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
@@ -467,10 +474,10 @@ fn resize(picture: DynamicImage, w: u32, h: u32) -> Result<DynamicImage, Error> 
         .resize(&source, &mut small, &options)
         .map_err(|e| failed(&e))?;
     let bytes = small.into_vec();
-    Ok(if rgba {
-        image::RgbaImage::from_raw(w, h, bytes).map(DynamicImage::from)
-    } else {
-        image::RgbImage::from_raw(w, h, bytes).map(DynamicImage::from)
+    Ok(match pixel {
+        PixelType::U8 => image::GrayImage::from_raw(w, h, bytes).map(DynamicImage::from),
+        PixelType::U8x4 => image::RgbaImage::from_raw(w, h, bytes).map(DynamicImage::from),
+        _ => image::RgbImage::from_raw(w, h, bytes).map(DynamicImage::from),
     }
     .expect("the resizer fills w×h pixels"))
 }
