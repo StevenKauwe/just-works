@@ -252,7 +252,7 @@ impl Plan {
                 return Err(format!("{name} is not a matrix"));
             };
             let [from, to] = entry.data_offsets;
-            let count = rows.checked_mul(inputs).unwrap_or(usize::MAX);
+            let count = rows.saturating_mul(inputs);
             if count > to - from || !inputs.is_multiple_of(fp4::BLOCK) {
                 return Err(format!("{name} is not {rows} × {inputs} numbers"));
             }
@@ -281,8 +281,8 @@ impl Plan {
 
         let place = |name: &str| places[name].iter().map(|at| start + at).collect();
         let mut left: Vec<Task> = entries
-            .iter()
-            .map(|(name, _)| (name.clone(), place(name)))
+            .keys()
+            .map(|name| (name.clone(), place(name)))
             .collect::<Vec<_>>()
             .into_iter()
             .zip(entries.into_values())
