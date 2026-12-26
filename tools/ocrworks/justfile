@@ -41,6 +41,10 @@ wasm:
 threads:
     ../../scripts/wasm-threaded.sh ocrworks-wasm wasm-threads plain pkg-threaded ocrworks_wasm
 
+# The page in Chromium: what it shows and says when a picture doesn't go to plan. Needs Playwright (see the script).
+browser: web
+    node scripts/test-browser.mjs
+
 # The page in dist/: site/ with the engine and the networks' pinned weights beside it. Serve dist/ from any static
 # host.
 web: wasm

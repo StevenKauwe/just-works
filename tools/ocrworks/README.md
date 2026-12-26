@@ -21,10 +21,13 @@ await init();
 const get = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
 const engine = new Engine(await get('weights/text-detection.onnx'), await get('weights/text-recognition.onnx'));
 
-const page = engine.read(new Uint8Array(await file.arrayBuffer())); // throws an Error saying why it can't be read
+const page = engine.read(new Uint8Array(await file.arrayBuffer())); // throws when it can't be read
 console.log(page.text);
 for (const { text, bbox, words } of page.lines) console.log(text, bbox.x, bbox.y, bbox.width, bbox.height, words);
 ```
+
+A picture that can't be read throws an Error whose `kind` says why, to word as you like: `not-image` (not a PNG, JPEG or
+WebP), `damaged`, or `bytes` or `size` (over `limits()`, which gives `{bytes, pixels, side}`).
 
 `readRgba(width, height, pixels)` reads a canvas's pixels instead of a file. Reading takes seconds on a full page, so
 run it in a Web Worker, as [site/worker.js](site/worker.js) does.
@@ -33,6 +36,8 @@ run it in a Web Worker, as [site/worker.js](site/worker.js) does.
 browser has had since 2023). Serve the two weight files yourself, beside the page: `just ocrworks cli weights`
 downloads them pinned and prints where they are, and `new Engine` refuses any other bytes. `just ocrworks web` builds
 a demo page with everything in `dist/`: choose, drop or paste a picture, see the lines found, copy the text.
+`just ocrworks browser` tests that page in Chromium; it needs Playwright
+([scripts/test-browser.mjs](scripts/test-browser.mjs) says how it is found).
 
 ### On every core
 
