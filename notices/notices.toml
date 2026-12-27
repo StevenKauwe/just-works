@@ -1,0 +1,80 @@
+# Reviewed license texts for shipped crates whose package holds none (`jw notices`, cli/src/notices.rs). Each file
+# is the upstream repository's own, unless it says otherwise at its top. An entry that nothing needs any more fails
+# `just deps`, so the list only holds what is still true.
+
+[[text]]
+file = "LICENSE-buck2"
+crates = ["allocative", "lock_free_hashtable", "static_interner", "strong_hash"]
+
+[[text]]
+file = "LICENSE-clipboard-win"
+crates = ["clipboard-win"]
+
+[[text]]
+file = "LICENSE-debugserver-types"
+crates = ["debugserver-types"]
+
+[[text]]
+file = "LICENSE-fxhash"
+crates = ["fxhash"]
+
+[[text]]
+file = "LICENSE-gazebo"
+crates = ["display_container"]
+
+[[text]]
+file = "LICENSE-objc2"
+crates = [
+    "block2",
+    "objc2",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-encode",
+    "objc2-foundation",
+    "objc2-metal",
+    "objc2-quartz-core",
+]
+
+[[text]]
+file = "LICENSE-ocrs"
+crates = ["ocrs"]
+
+[[text]]
+file = "LICENSE-profiling"
+crates = ["profiling"]
+
+[[text]]
+file = "LICENSE-pulp"
+crates = ["pulp-wasm-simd-flag"]
+
+[[text]]
+file = "LICENSE-rspirv"
+crates = ["spirv"]
+
+[[text]]
+file = "LICENSE-rten"
+crates = [
+    "rten",
+    "rten-base",
+    "rten-gemm",
+    "rten-imageproc",
+    "rten-onnx",
+    "rten-parallel",
+    "rten-sequence",
+    "rten-shape-inference",
+    "rten-simd",
+    "rten-tensor",
+    "rten-vecmath",
+]
+
+[[text]]
+file = "LICENSE-rust-alloc-no-stdlib"
+crates = ["alloc-stdlib"]
+
+[[text]]
+file = "LICENSE-rust-shed"
+crates = ["sorted_vector_map"]
+
+[[text]]
+file = "LICENSE-starlark-rust"
+crates = ["pagable", "starlark", "starlark_map", "starlark_syntax"]

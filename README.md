@@ -77,9 +77,9 @@ Monorepo, not mono-deploy: a change checks only what it touches, with `just ci`.
 to crates, follows Cargo.lock to every crate that uses them (so a change to a shared crate checks its users, and a
 dependency bump checks only what uses that dependency), and runs `just <tool> check` for those tools and `just
 check-cli` for the CLI and `shared/`. Docs check nothing; `just check-all` checks every tool. A change to Cargo.lock,
-a Cargo.toml or [deny.toml](deny.toml) also runs `just deps`: the licences, sources and banned crates of everything
-locked. A change to the privacy check itself (`scripts/privacy-check.py`, `.privacy-allow`, `.githooks/`) only runs
-`just privacy`. `just advisories` looks for known vulnerabilities, which appear without any change here, so it is run
+a Cargo.toml, a tool.toml, [deny.toml](deny.toml) or `notices/` also runs `just deps`: the licences, sources and banned
+crates of everything locked, and a licence text for every crate shipped. A change to the privacy check itself
+(`scripts/privacy-check.py`, `.privacy-allow`, `.githooks/`) only runs `just privacy`. `just advisories` looks for known vulnerabilities, which appear without any change here, so it is run
 on its own and nightly.
 
 `just ci` stops at the first check that fails, and remembers the ones that passed, so the next run goes on from there:
@@ -107,3 +107,8 @@ can't pin what a merge goes into, so `just merge` looks afterwards and fails lou
 
 MIT OR Apache-2.0, at your option ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)). Third-party code
 and model weights keep their own licences, kept beside them in each tool.
+
+The Rust crates compiled into a tool bring their own notices, which are generated, never committed: `just site` writes
+them beside each page as `THIRD_PARTY_NOTICES.txt`, and `just notices <tool> --target <triple>` prints those to ship
+with a command line. The texts are the files each crate's package holds; for a package with none, the text its authors
+publish is kept in [notices/](notices/notices.toml).
