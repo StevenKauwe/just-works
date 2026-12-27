@@ -92,6 +92,28 @@ fn the_exit_code_says_how_it_went() {
 }
 
 #[test]
+fn notes_of_one_kind_are_one_line() {
+    let here = Place::new("notes");
+    // Two short bridges, and one that is too long.
+    let mut part = bridge(4.0);
+    for (gap, at) in [(6.0, 20.0), (16.0, 40.0)] {
+        part.extend(bridge(gap).iter().map(|p| [p[0], p[1] + at, p[2]]));
+    }
+    here.part("three.stl", part);
+    let said = String::from_utf8(here.run(&["check", "three.stl"]).stderr).unwrap();
+    let bridges: Vec<&str> = said.lines().filter(|l| l.contains(" bridge ")).collect();
+    assert_eq!(bridges.len(), 2, "{said}");
+    assert!(bridges[0].contains("Spans a gap of 16.0 mm"), "{said}");
+    assert!(
+        bridges[1].contains("2 gaps short enough to print; span 4.00 to 6.00 mm, 10.0 to 10.2 mm up [x 2.0 to 8.0, y 0.0 to 30.0]"),
+        "{said}"
+    );
+    let report = here.json(&["check", "three.stl", "--json"], 0);
+    let all = report["findings"].as_array().unwrap();
+    assert_eq!(all.iter().filter(|f| f["kind"] == "bridge").count(), 3);
+}
+
+#[test]
 fn a_report_is_kept_and_found_again() {
     let here = Place::new("kept");
     here.part("long.stl", bridge(16.0));

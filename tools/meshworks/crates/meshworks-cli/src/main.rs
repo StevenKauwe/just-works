@@ -4,11 +4,12 @@ use jw_store::cli::Save;
 use jw_store::{Spec, Store};
 use meshworks::{Mesh, Options};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::fs;
 use std::process::ExitCode;
 
 const TOOL: &str = "meshworks";
-/// How many findings are printed for a person; --json has them all.
+/// How many errors and warnings are printed for a person; --json has them all.
 const SHOWN: usize = 20;
 
 #[derive(Parser)]
@@ -140,23 +141,73 @@ fn tell(report: &Value) {
         report["layers"]
     );
     let findings = report["findings"].as_array().map_or(&[][..], Vec::as_slice);
-    for f in findings.iter().take(SHOWN) {
-        let at = |end: &str, k: usize| f["box"][end][k].as_f64().unwrap_or(0.0);
+    let line = |f: &Value, message: &str, bounds: [[f64; 2]; 2]| {
+        let [[x, to_x], [y, to_y]] = bounds;
         eprintln!(
-            "{:<8} {:<13} {} [x {:.1} to {:.1}, y {:.1} to {:.1}]",
+            "{:<8} {:<13} {message} [x {x:.1} to {to_x:.1}, y {y:.1} to {to_y:.1}]",
             f["severity"].as_str().unwrap_or_default(),
             f["kind"].as_str().unwrap_or_default(),
-            f["message"].as_str().unwrap_or_default(),
-            at("min", 0),
-            at("max", 0),
-            at("min", 1),
-            at("max", 1)
         );
+    };
+    // From the least to the most of some number of theirs.
+    let range = |of: &[&Value], number: &dyn Fn(&Value) -> &Value| {
+        of.iter()
+            .filter_map(|f| number(f).as_f64())
+            .fold([f64::INFINITY, f64::NEG_INFINITY], |r, n| {
+                [r[0].min(n), r[1].max(n)]
+            })
+    };
+    let bounds = |of: &[&Value]| {
+        [0, 1].map(|k| {
+            [
+                range(of, &|f| &f["box"]["min"][k])[0],
+                range(of, &|f| &f["box"]["max"][k])[1],
+            ]
+        })
+    };
+    // The worst come first. Notes are told by kind: there can be one for every rib.
+    let (notes, faults): (Vec<&Value>, Vec<&Value>) =
+        findings.iter().partition(|f| f["severity"] == "note");
+    for f in faults.iter().take(SHOWN) {
+        line(f, f["message"].as_str().unwrap_or_default(), bounds(&[f]));
     }
-    let more =
-        findings.len().saturating_sub(SHOWN) as u64 + report["omitted"].as_u64().unwrap_or(0);
-    if more > 0 {
-        eprintln!("and {more} more (--json lists them)");
+    if faults.len() > SHOWN {
+        eprintln!("and {} more (--json lists them)", faults.len() - SHOWN);
+    }
+    let kinds: BTreeSet<&str> = notes.iter().filter_map(|f| f["kind"].as_str()).collect();
+    for kind in kinds {
+        let same: Vec<&Value> = notes
+            .iter()
+            .filter(|f| f["kind"] == kind)
+            .copied()
+            .collect();
+        if let [f] = same[..] {
+            line(f, f["message"].as_str().unwrap_or_default(), bounds(&same));
+            continue;
+        }
+        let (what, number) = match kind {
+            "bridge" => ("gaps short enough to print", "span"),
+            "thin" => ("ridges or tips narrower than a line", "width"),
+            _ => (
+                "runs of edges where more than two triangles meet: slicers cope",
+                "length",
+            ),
+        };
+        let [least, most] = range(&same, &|f| &f[number]);
+        let up = [
+            range(&same, &|f| &f["height"][0])[0],
+            range(&same, &|f| &f["height"][1])[1],
+        ];
+        let message = format!(
+            "{} {what}; {number} {least:.2} to {most:.2} mm, {:.1} to {:.1} mm up",
+            same.len(),
+            up[0],
+            up[1]
+        );
+        line(same[0], &message, bounds(&same));
+    }
+    if let Some(omitted) = report["omitted"].as_u64().filter(|&n| n > 0) {
+        eprintln!("and {omitted} more, no worse, that are only counted");
     }
     eprintln!(
         "{}",

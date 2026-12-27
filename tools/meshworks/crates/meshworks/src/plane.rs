@@ -7,6 +7,7 @@ use i_overlay::i_float::int::point::IntPoint;
 use i_overlay::i_shape::int::shape::{IntShape, IntShapes};
 use i_overlay::mesh::int::outline::offset::IntOutlineOffset;
 use i_overlay::mesh::int::style::{IntLineJoin, IntOutlineStyle};
+use rayon::prelude::*;
 
 pub(crate) type Point = IntPoint<i32>;
 /// An outline, counterclockwise, and its holes, clockwise.
@@ -19,6 +20,8 @@ pub(crate) const STEP: f64 = 1e-4;
 const SMOOTH: f64 = 0.0015;
 /// Shapes smaller than this (mm²) are what rounding leaves behind.
 const SPECK: f64 = 1e-4;
+/// Half of the widest slit (steps) that is closed. More than [`SMOOTH`], so that what is apart stays apart.
+const SLIT: i32 = 20;
 
 /// Millimetres to grid steps.
 pub(crate) fn steps(mm: f64) -> i32 {
@@ -233,6 +236,32 @@ impl Region {
             .map(|same| same[0] as usize)
     }
 
+    /// Without the slits that rounding leaves between parts that touch: they would come and go from layer to layer.
+    pub fn without_slits(self) -> Region {
+        let all = &self.sides;
+        let slit = (0..all.each.len()).into_par_iter().any(|i| {
+            let (a, b) = all.each[i];
+            let [ax, ay] = [f64::from(b.x - a.x), f64::from(b.y - a.y)];
+            let (_, start, count) = all.of[i];
+            all.boxes.near(Rect::of(&[a, b]), 2 * SLIT).any(|j| {
+                let apart = (i as u32).abs_diff(j as u32);
+                if j <= i || all.of[j].1 == start && (apart == 1 || apart == count - 1) {
+                    return false;
+                }
+                let (c, d) = all.each[j];
+                let [bx, by] = [f64::from(d.x - c.x), f64::from(d.y - c.y)];
+                let against = ax * bx + ay * by < -0.99 * ax.hypot(ay) * bx.hypot(by);
+                let near = |p, side| from_side(exact(p), side) <= f64::from(4 * SLIT * SLIT);
+                against
+                    && (near(a, (c, d)) || near(b, (c, d)) || near(c, (a, b)) || near(d, (a, b)))
+            })
+        });
+        match slit {
+            true => Region::new(smooth(outset(&outset(&self.shapes, SLIT), -SLIT))),
+            false => self,
+        }
+    }
+
     pub fn area(&self) -> f64 {
         self.shapes.iter().map(area).sum()
     }
@@ -307,10 +336,14 @@ fn combine(a: &[Shape], b: &[Shape], rule: OverlayRule) -> IntShapes<i32> {
 
 /// The shapes grown by a distance (shrunk by a negative one), corners kept sharp down to 30 degrees.
 pub(crate) fn grown(shapes: &[Shape], by: i32) -> IntShapes<i32> {
+    smooth(outset(shapes, by))
+}
+
+fn outset(shapes: &[Shape], by: i32) -> IntShapes<i32> {
     let sharpest = Angle::from_radians(std::f64::consts::PI / 6.0).unwrap_or(Angle::ZERO);
     let style = IntOutlineStyle::new(by).line_join(IntLineJoin::Miter(sharpest));
     // It fails only on numbers out of range, which the model's size rules out.
-    smooth(shapes.outline(&style).unwrap_or_default())
+    shapes.outline(&style).unwrap_or_default()
 }
 
 /// In mm².

@@ -209,14 +209,16 @@ fn a_table_top_hangs_between_its_legs() {
             (over.kind, over.severity),
             (Kind::Overhang, Severity::Error)
         );
-        // From the bridges along two of the sides to halfway between them, to a scan line.
-        near(over.reach.unwrap(), 8.0, 0.4);
+        // Bridges run along the sides, 2 mm wide, and from corner to corner, 2.83 mm wide. Between them are four triangles
+        // with sides of 12, 8.49 and 8.49 mm, and in the middle of one it is 2.49 mm to its sides.
+        near(over.reach.unwrap(), 2.485, 0.3);
+        // From corner to corner, more than twice the longest bridge.
         assert_eq!(
             (bridge.kind, bridge.severity),
-            (Kind::Bridge, Severity::Warning)
+            (Kind::Bridge, Severity::Error)
         );
-        near(bridge.span.unwrap(), 16.0, 0.01);
-        near(bridge.area.unwrap(), 64.0, 2.0);
+        near(bridge.span.unwrap(), 512f64.sqrt(), 0.02);
+        near(over.area.unwrap(), 4.0 * 36.0, 15.0);
         near(over.area.unwrap() + bridge.area.unwrap(), 400.0 - 16.0, 0.5);
         heights(over, 10.0, 10.2);
     });
@@ -253,6 +255,220 @@ fn a_lip_beside_a_bridge_hangs_off_the_bridge() {
         );
         near(lip.reach.unwrap(), 0.5f64.sqrt(), 0.01); // The corners: half a millimetre both ways.
     });
+}
+
+/// Pillars under one slab, `nx` by `ny` of them and `gap` apart, that sticks out `rim` around them.
+fn pillars(outline: &[[f64; 2]], wide: f64, gap: f64, [nx, ny]: [usize; 2], rim: f64) -> Part {
+    let one = upright(extrude(outline, 5.0));
+    let low = one.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+    let size = |n: usize| n as f64 * (wide + gap) - gap;
+    let mut part = block([-rim, -rim, 5.0], [size(nx) + rim, size(ny) + rim, 7.0]);
+    for i in 0..nx * ny {
+        let at = [i % nx, i / nx].map(|k| k as f64 * (wide + gap));
+        // Seen from above, a side view is mirrored.
+        part.extend(
+            one.iter()
+                .map(|[x, y, z]| [x + at[0], y + wide + at[1], z - low]),
+        );
+    }
+    part
+}
+
+/// A rectangle seen from above, its corners rounded, from 0 to `wide` each way.
+fn rounded(wide: [f64; 2], radius: f64, steps: u32) -> Vec<[f64; 2]> {
+    let mut out = Vec::new();
+    for (corner, [x, y]) in [[1.0, 0.0], [1.0, 1.0], [0.0, 1.0], [0.0, 0.0]]
+        .into_iter()
+        .enumerate()
+    {
+        let middle = |at: f64, wide: f64| radius + at * (wide - 2.0 * radius);
+        for i in 0..=steps {
+            let a = (corner as f64 - 1.0 + f64::from(i) / f64::from(steps))
+                * std::f64::consts::FRAC_PI_2;
+            let p = [
+                middle(x, wide[0]) + radius * a.cos(),
+                middle(y, wide[1]) + radius * a.sin(),
+            ];
+            if radius * 2.0 < wide[0] || i < steps {
+                out.push(p);
+            }
+        }
+    }
+    out
+}
+
+/// Only a bridge, and as wide as it should be: from `least` to `most`.
+fn only_bridges(r: &Report, least: f64, most: f64) {
+    let found = printed(r);
+    assert!(!found.is_empty());
+    for f in found {
+        assert_eq!(
+            (f.kind, f.severity),
+            (Kind::Bridge, Severity::Note),
+            "{f:#?}"
+        );
+        let span = f.span.unwrap();
+        assert!(least - 0.02 <= span && span <= most + 0.02, "{span}");
+    }
+}
+
+#[test]
+fn where_gaps_cross_each_place_is_judged_by_itself() {
+    // Along the gaps they are as wide as they are, and where they cross at most what is between the pillars' corners.
+    for (wide, gap) in [(30.0, 4.0), (20.0, 6.0)] {
+        let square = [[0.0, 0.0], [wide, 0.0], [wide, wide], [0.0, wide]];
+        for n in [[2, 1], [2, 2], [3, 2], [3, 3], [4, 2], [5, 3], [6, 3]] {
+            let most = if n[1] == 1 { gap } else { gap * 2f64.sqrt() };
+            each(pillars(&square, wide, gap, n, 0.0), |r| {
+                only_bridges(r, gap, most)
+            });
+        }
+        // A slab that sticks out by a hair is no overhang; by 3 mm it is, 4.24 mm at the corners.
+        each(pillars(&square, wide, gap, [3, 2], 0.05), |r| {
+            only_bridges(r, gap, gap * 2f64.sqrt())
+        });
+        each(pillars(&square, wide, gap, [3, 2], 3.0), |r| {
+            let found = printed(r);
+            assert_eq!(found.len(), 2, "{found:#?}");
+            assert_eq!(
+                (found[0].kind, found[0].severity),
+                (Kind::Overhang, Severity::Error)
+            );
+            near(found[0].reach.unwrap(), 18f64.sqrt(), 0.02);
+            only_bridges(
+                &Report {
+                    findings: vec![found[1].clone()],
+                    ..r.clone()
+                },
+                gap,
+                gap * 2f64.sqrt(),
+            );
+        });
+        // Rounded corners, 4 mm: farther apart at the crossings.
+        let corner = (gap + 8.0) * 2f64.sqrt() - 8.0;
+        if corner < 10.0 {
+            each(
+                pillars(&rounded([wide; 2], 4.0, 8), wide, gap, [3, 3], 0.0),
+                |r| {
+                    let bridges: Vec<_> = printed(r)
+                        .into_iter()
+                        .filter(|f| f.kind == Kind::Bridge)
+                        .collect();
+                    assert_eq!(bridges.len(), 1);
+                    // At the slab's own edge, the rounded corners are up to 8 mm farther apart than the gap is wide.
+                    let span = bridges[0].span.unwrap();
+                    assert!((corner - 0.02..=gap + 8.0).contains(&span), "{span}");
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn a_gap_that_turns_or_meets_another_is_still_as_wide() {
+    let slab = |x: f64, y: f64| block([0.0, 0.0, 5.0], [x, y, 7.0]);
+    let on = |x: [f64; 2], y: [f64; 2]| block([x[0], y[0], 0.0], [x[1], y[1], 5.0]);
+    // All the way round: a frame, and a block in the middle, 5 mm apart; 7.07 mm at the corners.
+    let ring = [
+        on([0.0, 3.0], [0.0, 40.0]),
+        on([37.0, 40.0], [0.0, 40.0]),
+        on([3.0, 37.0], [0.0, 3.0]),
+        on([3.0, 37.0], [37.0, 40.0]),
+        on([8.0, 32.0], [8.0, 32.0]),
+        slab(40.0, 40.0),
+    ];
+    each(ring.concat(), |r| only_bridges(r, 5.0, 50f64.sqrt()));
+    // A T: a circle that touches the far wall and both corners is 5 mm across.
+    let tee = [
+        on([0.0, 44.0], [24.0, 40.0]),
+        on([0.0, 20.0], [0.0, 20.0]),
+        on([24.0, 44.0], [0.0, 20.0]),
+        slab(44.0, 40.0),
+    ];
+    each(tee.concat(), |r| only_bridges(r, 5.0, 5.0));
+    // A plus that does not reach the edges.
+    let plus = [
+        on([0.0, 18.0], [0.0, 18.0]),
+        on([22.0, 40.0], [0.0, 18.0]),
+        on([0.0, 18.0], [22.0, 40.0]),
+        on([22.0, 40.0], [22.0, 40.0]),
+        on([0.0, 5.0], [17.0, 23.0]),
+        on([35.0, 40.0], [17.0, 23.0]),
+        on([17.0, 23.0], [0.0, 5.0]),
+        on([17.0, 23.0], [35.0, 40.0]),
+        slab(40.0, 40.0),
+    ];
+    each(plus.concat(), |r| {
+        only_bridges(r, 32f64.sqrt() - 0.02, 32f64.sqrt())
+    });
+}
+
+#[test]
+fn a_shelf_open_in_front_is_as_long_as_its_ends_are_apart() {
+    // 5 mm deep, held at the back and at both ends, 40 mm apart.
+    let part = [
+        block([0.0, 5.0, 0.0], [44.0, 8.0, 20.0]),
+        block([0.0, 0.0, 0.0], [2.0, 5.0, 20.0]),
+        block([42.0, 0.0, 0.0], [44.0, 5.0, 20.0]),
+        block([0.0, 0.0, 15.0], [44.0, 8.0, 17.0]),
+    ];
+    each(part.concat(), |r| {
+        let f = only(r);
+        assert_eq!((f.kind, f.severity), (Kind::Bridge, Severity::Error));
+        near(f.span.unwrap(), 40.0, 0.01);
+    });
+}
+
+#[test]
+fn round_pillars_are_bridged_between_and_overhung_around() {
+    // 20 mm across and 6 mm apart. Inside, the widest circle is between four of them: 26 √2 - 20 = 16.77 mm.
+    let round = rounded([20.0; 2], 10.0, 24);
+    for n in [[2, 2], [3, 3], [4, 2]] {
+        each(pillars(&round, 20.0, 6.0, n, 0.0), |r| {
+            let bridges: Vec<_> = printed(r)
+                .into_iter()
+                .filter(|f| f.kind == Kind::Bridge)
+                .collect();
+            assert_eq!(bridges.len(), 1);
+            // At the slab's own edge the pillars are farther apart: up to 26 mm.
+            let span = bridges[0].span.unwrap();
+            assert!((16.7..=26.0).contains(&span), "{span}");
+        });
+    }
+}
+
+#[test]
+fn feet_are_judged_alike_at_every_layer_height() {
+    let feet = rounded([30.0; 2], 3.0, 8);
+    let square = [[0.0, 0.0], [30.0, 0.0], [30.0, 30.0], [0.0, 30.0]];
+    for n in [[1, 2], [2, 2], [3, 2], [5, 3]] {
+        for height in [0.1, 0.16, 0.2, 0.28] {
+            let options = Options {
+                layer_height: height,
+                ..Options::default()
+            };
+            let of = |outline: &[[f64; 2]], rim| {
+                check_with(&pillars(outline, 30.0, 4.0, n, rim), &options)
+            };
+            for rim in [0.0, 0.05] {
+                only_bridges(&of(&square, rim), 4.0, 32f64.sqrt());
+            }
+            assert_eq!(of(&square, 3.0).verdict, Verdict::Errors);
+            // Rounded feet, 3 mm, under a slab rounded like them, as under a storage bin. In between the feet it is
+            // 10 mm wide at most, at the very edge.
+            let mut bin = pillars(&feet, 30.0, 4.0, n, 0.0).split_off(36);
+            let size = n.map(|n| n as f64 * 34.0 - 4.0);
+            let slab = upright(extrude(&rounded(size, 3.0, 8), 2.0));
+            let low = slab.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+            bin.extend(
+                slab.iter()
+                    .map(|[x, y, z]| [*x, y + size[1], z - low + 5.0]),
+            );
+            for part in placed(&bin) {
+                only_bridges(&check_with(&part, &options), 4.0, 10.0);
+            }
+        }
+    }
 }
 
 #[test]

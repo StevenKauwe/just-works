@@ -292,7 +292,7 @@ impl<'a> Slicer<'a> {
 impl Outlines {
     pub fn fill(self) -> Layer {
         Layer {
-            region: Region::new(solid(&self.lines)),
+            region: Region::new(solid(&self.lines)).without_slits(),
             guessed: self.guessed,
         }
     }

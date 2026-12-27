@@ -15,7 +15,9 @@ use std::sync::Arc;
 /// parts.
 const SLACK: f64 = 0.005;
 /// Scan lines across one piece, at most.
-const MOST_LINES: usize = 64;
+const MOST_LINES: usize = 512;
+/// How often the lines at one angle may cross what is there, about: with more sides to it there are fewer lines.
+const MOST_CUTS: f64 = 300_000.0;
 /// How far past its end a scan line looks for what holds it up (mm).
 const TOUCH: f64 = 0.01;
 /// Two sides that close in on each other at this angle or more (degrees) make a corner or a tip, not a wall: what is
@@ -349,7 +351,8 @@ impl Scan {
         }
         let wide = high - low;
         let lines = (wide * STEP / about.options.line_width).ceil() as usize;
-        let lines = lines.clamp(1, MOST_LINES);
+        let most = (MOST_CUTS * wide / about.length) as usize;
+        let lines = lines.clamp(1, most.clamp(16, MOST_LINES));
         let mut scan = Scan {
             turn,
             start: low,
@@ -445,15 +448,6 @@ impl Scan {
         long * self.spacing * STEP * STEP
     }
 
-    fn span(&self, of: impl Fn(&Stretch) -> bool) -> f64 {
-        let gaps = self
-            .stretches
-            .iter()
-            .filter(|s| of(s))
-            .filter_map(|s| s.gap);
-        gaps.fold(0.0, f64::max) * STEP
-    }
-
     /// A place along a line, `up` (0 to 1) of the way through its width, back in steps.
     fn place(&self, line: usize, up: f64, along: f64) -> [f64; 2] {
         let across = self.start + (line as f64 + up) * self.spacing;
@@ -461,18 +455,33 @@ impl Scan {
         [along * c - across * s, along * s + across * c]
     }
 
-    fn rect(&self, of: impl Fn(&Stretch) -> bool, within: &Rect) -> Rect {
-        let mut r = Rect::EMPTY;
-        for s in self.stretches.iter().filter(|s| of(s)) {
-            for p in [(0.0, s.from), (0.0, s.to), (1.0, s.from), (1.0, s.to)] {
-                let [x, y] = self.place(s.line, p.0, p.1);
-                r.add(Point::new(
-                    (x.round() as i32).clamp(within.min[0], within.max[0]),
-                    (y.round() as i32).clamp(within.min[1], within.max[1]),
-                ));
+    /// The held stretch a place is on.
+    fn held(&self, p: [f64; 2]) -> Option<&Stretch> {
+        let [along, across] = Scan::turned(self.turn, p);
+        let line = (((across - self.start) / self.spacing) as usize).min(self.lines - 1);
+        let on = self.on(line);
+        let next = on.partition_point(|s| s.to + 1.0 < along);
+        on.get(next)
+            .filter(|s| s.gap.is_some() && s.from - 1.0 <= along)
+    }
+
+    /// A band no wider than two lines holds nothing, unless it is all there is.
+    fn drop_slivers(&mut self, whole: f64, options: &Options) {
+        if self.area(|s| s.gap.is_some()) >= 0.9 * whole {
+            return;
+        }
+        let mut held = vec![false; self.lines];
+        for s in self.stretches.iter().filter(|s| s.gap.is_some()) {
+            held[s.line] = true;
+        }
+        for run in held.chunk_by_mut(|a, b| a == b) {
+            if run.len() as f64 * self.spacing * STEP < 2.0 * options.line_width {
+                run.fill(false);
             }
         }
-        r
+        for s in self.stretches.iter_mut().filter(|s| !held[s.line]) {
+            s.gap = None;
+        }
     }
 }
 
@@ -485,6 +494,8 @@ struct About<'a> {
     /// The sides near the piece, of its part and of what that stands on.
     part: Vec<(Point, Point)>,
     under: Vec<(Point, Point)>,
+    /// How long all these sides are together.
+    length: f64,
     allowed: i32,
     options: &'a Options,
 }
@@ -499,199 +510,260 @@ impl<'a> About<'a> {
     ) -> About<'a> {
         // The piece ends where the part does, or what is below begins, or no farther from that than the angle allows.
         let gap = allowed.saturating_mul(2).max(steps(options.line_width));
-        let near = |region: &Region, want: &dyn Fn(usize) -> bool| {
+        let near = |region: &Region, want: &dyn Fn(usize) -> bool| -> Vec<(Point, Point)> {
             let all = &region.sides;
             let near = all.boxes.near(Rect::of(&piece[0]), gap);
             near.filter(|&i| want(all.of[i].0 as usize))
                 .map(|i| all.each[i])
                 .collect()
         };
+        let part = near(now, &|i| i == part);
+        let under = near(below, &|i| stands.contains(&i));
+        let own = piece.iter().flat_map(|l| sides(l));
+        let length = own
+            .chain(part.iter().chain(&under).copied())
+            .map(|(a, b)| f64::from(b.x - a.x).hypot(f64::from(b.y - a.y)))
+            .sum();
         About {
             piece,
             below,
             stands,
-            part: near(now, &|i| i == part),
-            under: near(below, &|i| stands.contains(&i)),
+            part,
+            under,
+            length,
             allowed,
             options,
         }
     }
 
-    /// Sort a piece over nothing into what spans a gap between two sides and what only sticks out. The lines of a bridge
-    /// all run one way: the way that has the widest band of them held at both ends, and among equals the shortest gap.
-    fn hang(&self) -> Vec<Piece> {
-        let (piece, allowed, options) = (self.piece, self.allowed, self.options);
-        let mut angles: Vec<f64> = (0..12).map(|i| f64::from(i) * 15.0).collect();
-        let mut longest: Vec<(f64, f64)> = piece
+    /// The ways to lay lines over a piece: every 15 degrees from its longest side, and along and across its other long
+    /// sides.
+    fn ways(&self) -> Vec<f64> {
+        let mut longest: Vec<(f64, f64)> = self
+            .piece
             .iter()
             .flat_map(|l| sides(l))
             .map(|(a, b)| (f64::from(b.x - a.x), f64::from(b.y - a.y)))
             .map(|(x, y)| (x.hypot(y), y.atan2(x).to_degrees().rem_euclid(180.0)))
             .collect();
         longest.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let first = longest.first().map_or(0.0, |l| l.1);
+        let mut ways: Vec<f64> = (0..12)
+            .map(|i| (first + f64::from(i) * 15.0) % 180.0)
+            .collect();
         for (_, angle) in longest.into_iter().take(12) {
             for angle in [angle, (angle + 90.0) % 180.0] {
-                if angles.iter().all(|a| (a - angle).abs() > 0.5) || angles.len() < 13 {
-                    angles.push(angle);
+                let apart = |a: &f64| (a - angle).abs().min(180.0 - (a - angle).abs());
+                if ways.len() < 20 && ways.iter().all(|a| apart(a) > 0.5) {
+                    ways.push(angle);
                 }
             }
-            if angles.len() >= 20 {
-                break;
+        }
+        ways
+    }
+
+    /// How far a place is from what is below, squared.
+    fn to_below(&self, p: [f64; 2]) -> f64 {
+        self.below.sides.boxes.nearest(p, |i| {
+            match self.stands.contains(&(self.below.sides.of[i].0 as usize)) {
+                true => from_side(p, self.below.sides.each[i]),
+                false => f64::INFINITY,
+            }
+        })
+    }
+
+    /// How wide the gap is where a bridge's line is: as long as the line, or as the widest circle that fits there, if
+    /// that is less. Where grooves cross, a line may run on slantwise, but no place is far from what holds it up. A
+    /// circle that would only slip out at an open side says nothing.
+    fn across(&self, line: ([f64; 2], [f64; 2]), gap: f64, over: impl Fn([f64; 2]) -> bool) -> f64 {
+        let ([a, b], [c, d]) = line;
+        let mut at = [(a + c) / 2.0, (b + d) / 2.0];
+        let mut far = self.to_below(at);
+        let mut stride = gap / 8.0;
+        while stride > 5.0 {
+            let around = (0..16).map(|i| {
+                let (y, x) = (f64::from(i) * std::f64::consts::TAU / 16.0).sin_cos();
+                [at[0] + x * stride, at[1] + y * stride]
+            });
+            let best = around
+                .map(|p| (self.to_below(p), p))
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+            match best {
+                Some((d, p)) if d.sqrt() > far.sqrt() + stride / 100.0 => (far, at) = (d, p),
+                _ => stride /= 2.0,
+            }
+            if 4.0 * far >= gap * gap || !over(at) {
+                return gap;
             }
         }
+        2.0 * far.sqrt()
+    }
+
+    /// Sort a piece over nothing into what spans a gap between two sides and what only sticks out. Every place is judged
+    /// by itself: by the shortest line through it that is held at both ends, whichever way that runs.
+    fn hang(&self) -> Vec<Piece> {
+        let (piece, options) = (self.piece, self.options);
         let whole = area(piece);
-        let scan = angles
+        let scans: Vec<Scan> = self
+            .ways()
             .into_iter()
-            .map(|a| {
-                let scan = Scan::new(a.to_radians(), self);
-                let held: f64 = scan
-                    .stretches
-                    .iter()
-                    .filter_map(|s| Some((s.to - s.from) / s.gap?))
-                    .sum();
-                let all = scan.area(|s| s.gap.is_some()) >= 0.98 * whole;
-                (all, held * scan.spacing, scan.span(|_| true), scan)
+            .map(|angle| {
+                let mut scan = Scan::new(angle.to_radians(), self);
+                scan.drop_slivers(whole, options);
+                scan
             })
-            // Where lines one way hold all of it, the way with the shortest gap. Else the widest band, and within a
-            // fiftieth is equal.
-            .reduce(|a, b| {
-                let equal = (a.1 - b.1).abs() <= 0.02 * a.1.max(b.1);
-                let better = match (a.0, b.0) {
-                    (true, true) => b.2 < a.2,
-                    (false, false) if equal => b.2 < a.2,
-                    (false, false) => b.1 > a.1,
-                    (_, b) => b,
-                };
-                if better { b } else { a }
-            });
-        let Some((.., scan)) = scan else {
-            return Vec::new();
+            .collect();
+        let held = |p: [f64; 2]| {
+            let on = scans
+                .iter()
+                .enumerate()
+                .filter_map(|(i, s)| Some((i, s.held(p)?)));
+            on.min_by(|a, b| a.1.gap.partial_cmp(&b.1.gap).expect("a gap is a number"))
         };
 
-        // Lines held at both ends make a bridge where enough of them lie side by side.
-        let mut bridged = vec![false; scan.lines];
-        scan.stretches
+        // The places: along the lines of the first scan, a line width apart.
+        let first = &scans[0];
+        let places: Vec<(&Stretch, f64, f64)> = first
+            .stretches
             .iter()
-            .filter(|s| s.gap.is_some())
-            .for_each(|s| bridged[s.line] = true);
-        if scan.area(|s| s.gap.is_some()) < 0.9 * whole {
-            let least = 2.0 * options.line_width / STEP;
-            for run in bridged.chunk_by_mut(|a, b| a == b) {
-                if (run.len() as f64) * scan.spacing < least {
-                    run.fill(false);
-                }
-            }
-        }
-        let spans = |s: &Stretch| s.gap.is_some() && bridged[s.line];
+            .flat_map(|s| {
+                let long = s.to - s.from;
+                let n = ((long * STEP / options.line_width).ceil() as usize).clamp(1, MOST_LINES);
+                let step = long / n as f64;
+                (0..n).map(move |i| (s, s.from + step * i as f64, step))
+            })
+            .collect();
+        let middle =
+            |&(s, from, step): &(&Stretch, f64, f64)| first.place(s.line, 0.5, from + step / 2.0);
+        let on: Vec<_> = places.par_iter().map(|p| held(middle(p))).collect();
+
         let rect = Rect::of(&piece[0]);
-        let blank = |kind, area, rect| Piece {
+        let blank = |kind| Piece {
             kind,
             shape: piece.clone(),
             rect,
-            area,
+            area: whole,
             reach: 0.0,
             span: 0.0,
             width: 0.0,
             rise: 0.0,
             part: 0,
         };
-        let mut found = Vec::new();
-        let over = scan.area(spans);
-        if over > 0.0 {
-            let mut p = blank(Kind::Bridge, over, scan.rect(spans, &rect));
-            p.span = scan.span(spans);
-            found.push(p);
-        }
-        let rest = |s: &Stretch| !spans(s);
-        let left = scan.area(rest);
-        if found.is_empty() || left > options.line_width * options.line_width {
-            // The farthest place from what holds it up, the bridge beside it too: along the lines, and at the corners.
-            let on_bridge = |p: [f64; 2]| {
-                let [along, across] = Scan::turned(scan.turn, p);
-                let line = (((across - scan.start) / scan.spacing) as usize).min(scan.lines - 1);
-                let on = scan.on(line);
-                let next = on.partition_point(|s| s.to + 1.0 < along);
-                on.get(next)
-                    .is_some_and(|s| spans(s) && s.from - 1.0 <= along)
-            };
-            let mut places: Vec<[f64; 2]> = Vec::new();
-            for s in scan.stretches.iter().filter(|s| rest(s)) {
-                let long = s.to - s.from;
-                let n = ((long * STEP / options.line_width).ceil() as usize).clamp(1, MOST_LINES);
-                places.extend(
-                    (0..=n).map(|i| scan.place(s.line, 0.5, s.from + long * i as f64 / n as f64)),
-                );
+        // What part of the piece is held, or is not: its area and its box.
+        let part = |kind, bridged: bool| {
+            let mut p = blank(kind);
+            if on.iter().all(|o| o.is_some() == bridged) {
+                return p;
             }
-            places.extend(
-                piece
-                    .iter()
-                    .flatten()
-                    .map(|p| exact(*p))
-                    .filter(|&p| !on_bridge(p)),
-            );
-            // What holds it up: the sides of what is below, and those of the bridge's stretches.
-            let stretches = scan.stretches.iter().filter(|s| spans(s));
-            let bridge: Vec<(Point, Point)> = stretches
-                .flat_map(|s| {
-                    [0.0, 1.0].map(|up| {
-                        let end = |along| {
-                            let [x, y] = scan.place(s.line, up, along);
-                            Point::new(x.round() as i32, y.round() as i32)
-                        };
-                        (end(s.from), end(s.to))
-                    })
-                })
-                .collect();
-            let bridge_boxes = Boxes::new(bridge.iter().map(|&(a, b)| Rect::of(&[a, b])).collect());
-            let from_held = |p: [f64; 2]| {
-                let below = self.below.sides.boxes.nearest(p, |i| {
-                    match self.stands.contains(&(self.below.sides.of[i].0 as usize)) {
-                        true => from_side(p, self.below.sides.each[i]),
-                        false => f64::INFINITY,
-                    }
-                });
-                below.min(bridge_boxes.nearest(p, |i| from_side(p, bridge[i])))
-            };
-            let farthest = places
-                .into_par_iter()
-                .map(|p| (from_held(p), p))
-                .filter(|f| f.0.is_finite())
-                .max_by(|a, b| a.0.total_cmp(&b.0));
-            let (mut reach, mut at) = farthest.unwrap_or((0.0, [0.0; 2]));
-            // Far out, the farthest place may lie between the lines: walk there, in ever smaller steps along the lines and
-            // across them, which is also along most edges.
-            let far = 2.0 * options.line_width / STEP;
-            let mut stride = scan.spacing.max(options.line_width / STEP);
-            while reach > far * far && stride > 10.0 {
-                let around = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)]
-                    .map(|(x, y)| (x * stride, y * stride))
-                    .map(|(x, y)| {
-                        (
-                            x * scan.turn[0] - y * scan.turn[1],
-                            x * scan.turn[1] + y * scan.turn[0],
-                        )
-                    })
-                    .map(|(x, y)| [at[0] + x, at[1] + y]);
-                let better = around
-                    .into_iter()
-                    .map(|p| (from_held(p), p))
-                    .find(|&(d, p)| d > reach && holds(piece, p) && !on_bridge(p));
-                match better {
-                    Some(better) => (reach, at) = better,
-                    None => stride /= 2.0,
+            let (mut all, mut some) = (0.0, 0.0);
+            p.rect = Rect::EMPTY;
+            for (&(s, from, step), on) in places.iter().zip(&on) {
+                all += step;
+                if on.is_some() != bridged {
+                    continue;
+                }
+                some += step;
+                for (up, along) in [
+                    (0.0, from),
+                    (1.0, from),
+                    (0.0, from + step),
+                    (1.0, from + step),
+                ] {
+                    let [x, y] = first.place(s.line, up, along);
+                    p.rect.add(Point::new(
+                        (x.round() as i32).clamp(rect.min[0], rect.max[0]),
+                        (y.round() as i32).clamp(rect.min[1], rect.max[1]),
+                    ));
                 }
             }
-            // The rim of a bridge that is within the angle is fine by itself; the lines tell its edge to half their spacing.
-            if !found.is_empty() && reach.sqrt() <= f64::from(allowed) + scan.spacing / 2.0 {
-                return found;
+            p.area = whole * some / all;
+            p
+        };
+
+        let mut found = Vec::new();
+        // The lines the bridge is made of, the longest first.
+        let mut lines: Vec<(usize, &Stretch)> = on.iter().flatten().copied().collect();
+        lines.sort_by(|a, b| {
+            let gaps = b.1.gap.partial_cmp(&a.1.gap).expect("a gap is a number");
+            let lines = (a.0, a.1.line).cmp(&(b.0, b.1.line));
+            gaps.then(lines).then(a.1.from.total_cmp(&b.1.from))
+        });
+        lines.dedup_by_key(|l| (l.0, l.1.line, l.1.from.to_bits()));
+        if !lines.is_empty() {
+            let mut p = part(Kind::Bridge, true);
+            let mut span = 0.0f64;
+            for &(i, s) in &lines {
+                let gap = s.gap.unwrap_or(0.0);
+                if gap <= span {
+                    break;
+                }
+                let ends = [s.from, s.to].map(|along| scans[i].place(s.line, 0.5, along));
+                span = span.max(self.across((ends[0], ends[1]), gap, |p| held(p).is_some()));
             }
-            let mut p = blank(Kind::Overhang, left, scan.rect(rest, &rect));
-            if found.is_empty() {
-                (p.area, p.rect) = (whole, rect);
-            }
-            p.reach = reach.sqrt() * STEP;
+            p.span = span * STEP;
             found.push(p);
         }
+
+        let mut over = part(Kind::Overhang, false);
+        if on.iter().all(Option::is_some) && !lines.is_empty() {
+            return found;
+        }
+        if !found.is_empty() && over.area <= options.line_width * options.line_width {
+            return found;
+        }
+        // What holds it up: the sides of what is below, and those of the bridge's lines.
+        let bridge: Vec<(Point, Point)> = lines
+            .iter()
+            .flat_map(|&(i, s)| {
+                [0.0, 1.0].map(|up| {
+                    let [a, b] = [s.from, s.to].map(|along| {
+                        let [x, y] = scans[i].place(s.line, up, along);
+                        Point::new(x.round() as i32, y.round() as i32)
+                    });
+                    (a, b)
+                })
+            })
+            .collect();
+        let boxes = Boxes::new(bridge.iter().map(|&(a, b)| Rect::of(&[a, b])).collect());
+        let from_held = |p: [f64; 2]| {
+            let from_bridge = boxes.nearest(p, |i| from_side(p, bridge[i]));
+            self.to_below(p).min(from_bridge)
+        };
+        // The farthest place from that: along the lines, and at the corners.
+        let mut out: Vec<[f64; 2]> = Vec::new();
+        for (&(s, from, step), _) in places.iter().zip(&on).filter(|(_, on)| on.is_none()) {
+            out.extend([0.0, 0.5, 1.0].map(|i| first.place(s.line, 0.5, from + step * i)));
+        }
+        out.extend(piece.iter().flatten().map(|p| exact(*p)));
+        let farthest = out
+            .into_par_iter()
+            .filter(|&p| held(p).is_none())
+            .map(|p| (from_held(p), p))
+            .filter(|f| f.0.is_finite())
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        let (mut reach, mut at) = farthest.unwrap_or((0.0, [0.0; 2]));
+        // Far out, the farthest place may lie between the lines: walk there, in ever smaller steps along the lines and
+        // across them, which is also along most edges.
+        let far = 2.0 * options.line_width / STEP;
+        let [c, s] = first.turn;
+        let mut stride = first.spacing.max(options.line_width / STEP);
+        while reach > far * far && stride > 10.0 {
+            let better = [[c, s], [-s, c], [-c, -s], [s, -c]]
+                .map(|[x, y]| [at[0] + x * stride, at[1] + y * stride])
+                .into_iter()
+                .map(|p| (from_held(p), p))
+                .find(|&(d, p)| d > reach && holds(piece, p) && held(p).is_none());
+            match better {
+                Some(better) => (reach, at) = better,
+                None => stride /= 2.0,
+            }
+        }
+        // The rim of a bridge that is within the angle is fine by itself; the lines tell its edge to half their spacing.
+        if !found.is_empty() && reach.sqrt() <= f64::from(self.allowed) + first.spacing / 2.0 {
+            return found;
+        }
+        over.reach = reach.sqrt() * STEP;
+        found.push(over);
         found
     }
 }

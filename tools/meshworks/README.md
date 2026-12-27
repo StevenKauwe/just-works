@@ -23,7 +23,7 @@ for (const f of report.findings) console.log(f.severity, f.kind, f.message, f.bo
 model.free();
 ```
 
-`just meshworks wasm` builds it into `pkg/web/` (925 KB, 342 KB gzipped) and `pkg/node/` for Node. Run it in a Web
+`just meshworks wasm` builds it into `pkg/web/` (956 KB, 352 KB gzipped) and `pkg/node/` for Node. Run it in a Web
 Worker, as a big model takes seconds: [site/worker.js](site/worker.js) is one to copy. `model.positions()` gives the
 triangles to draw, and [site/viewer.js](site/viewer.js) draws them with the findings marked, in plain WebGL 2.
 `just meshworks threads` builds `pkg-threaded/`, which uses several cores on a cross-origin-isolated page: call
@@ -44,6 +44,9 @@ error    island        Starts in mid-air 12.0 mm up, and meets the rest only at 
 warning  bridge        Spans a gap of 18.0 mm, 18.0 mm up: longer than the longest bridge [x 9.0 to 27.0, y 4.9 to 25.1]
 will not print well as it stands
 ```
+
+This summary goes to standard error; standard output has only the report's id, or with `--json` the whole report, for a
+pipe. Notes of one kind share a line here, and are each in the JSON.
 
 The exit code is 0 when nothing is an error, 3 when something is (with `--strict`, a warning too), 1 when the file can't
 be checked and 2 for a mistake in the command. The report goes into the [store](../../docs/store.md) as
@@ -87,14 +90,16 @@ turned and degenerate triangles.
 
 1. **Read.** Binary and text STL (a binary one may begin with "solid"), and 3MF with its units, components, build items
    and their transforms. An STL has no units: they are taken as millimetres. Corners within 0.00005 mm
-   of each other are joined.
+   of each other are joined, and slits up to 0.004 mm between parts that touch are closed.
 2. **Cut.** One plane halfway up each layer, so a face that lies exactly between two layers makes no ghost of
    itself. The outlines are filled by the nonzero rule: shells that overlap are one solid, not a fault. An outline with
    a gap is closed to the nearest end, and `guessed_layers` counts the layers where that happened.
 3. **Compare** each layer with the one below, as polygons on a grid of 0.0001 mm ([i_overlay](https://github.com/iShape-Rust/iOverlay)).
    A shape that shares nothing with the layer below is an island. What lies further out than the angle allows is
-   measured along lines at some twenty angles: where lines side by side are held at both ends it is a bridge, and the
-   rest is an overhang, measured from the nearest edge below or the bridge beside it.
+   looked at place by place, about a line width apart: if one of twelve to twenty lines through it, each another way, is
+   held at both ends, it is a bridge, and the shortest such line counts. So gaps that cross or turn are each as wide as
+   they are. Where they cross, the span is no more than the widest circle that fits there. What no line holds is an
+   overhang, measured from the nearest edge below or the bridge beside it.
 4. **Thin** is what disappears when a layer is shrunk by half a line and grown back, measured straight across from side
    to side. Sharp corners are left out: two sides that meet at 8° or more only end a little blunter.
 
@@ -109,6 +114,8 @@ where the outlines of one layer cross one another (some 700 bars by 700 through 
 - **Supports.** It says where the part as drawn has nothing under it, not whether your slicer's supports will do.
 - **The bed.** Sticking, warping, tipping over and the first layer's squash (elephant foot) are not judged. `bed_area`
   is what touches.
+- **Slender pieces.** A tall, thin finger or post may wobble under the nozzle or snap off, though every layer of it
+  rests on the one below. Height against width is not judged.
 - **What your slicer does.** Seams, thin-wall modes and automatic bridging differ. Some slicers print a wall narrower
   than a line by laying a narrower line.
 - **Holes and turned triangles.** What is inside an open mesh is a guess; mend it first.
@@ -138,11 +145,11 @@ checking:
 
 | | 1 thread | 4 | 12 | Memory |
 |---|---|---|---|---|
-| Native (best of 5, load average 6) | 3.9 s | 1.1 s | 0.51 s | 0.4 to 0.5 GB |
-| WebAssembly in Chromium (one run, load average 7) | 5.5 s | 2.2 s | | 0.2 GB |
+| Native (best of 5, load average 3 to 6) | 4.1 s | 1.1 s | 0.54 s | 0.5 to 0.7 GB |
+| WebAssembly in Chromium (one run, load average 3) | 5.7 s | 2.2 s | | 0.2 GB |
 
 A small part takes milliseconds. Many small features take longer and more memory: a plate with 6,400 round pits (1.2
-million triangles) takes 3.3 s and 1.3 GB natively. Small parts gain less from threads in WebAssembly.
+million triangles) takes 3.3 s and 1.2 GB natively. Small parts gain less from threads in WebAssembly.
 
 There is no GPU path (`--device gpu` says so): a profile has nearly all of the time in sweeping along outlines, one
 crossing after another, which a GPU is no faster at. Every CPU core is used instead. The WebAssembly gives the same
@@ -150,8 +157,8 @@ report as the native build, to a millionth (`scripts/test-wasm.mjs`).
 
 ## Tests
 
-`just meshworks check` runs parts whose answers were worked out by hand (tables, bridges, mushrooms, cones, walls, a
-hollow box, open meshes), each also turned and shifted; damaged and hostile files; and the WebAssembly in Node. `just
+`just meshworks check` runs parts whose answers were worked out by hand (tables, bridges, grids of pillars, mushrooms,
+cones, walls, a hollow box, open meshes), each also turned and shifted; damaged and hostile files; and the WebAssembly in Node. `just
 meshworks browser` runs the page and both engines in Chromium. No findings have been checked against a real print yet.
 
 ## Licences
