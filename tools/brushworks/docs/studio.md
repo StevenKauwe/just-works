@@ -49,8 +49,11 @@ Revisions are [jw-store](../../../docs/store.md) artifacts with a complete `prog
 its hash, and the prior artifact as a provenance input. You can use the usual
 `brushworks list`, `show`, `export`, `name` and `keep` commands. A name or `--keep`
 also protects that revision’s inputs under the normal store policy. A saved revision
-does not need its parent file to render. Inputs and complete program snapshots are each
-limited to 1 MiB; the standard program limits still apply.
+does not need its parent file to render. Before using a saved revision as a
+program or reusing it in Studio, BrushWorks checks its recorded hash. A mismatch
+is an error; restore an intact copy. Studio does not overwrite the saved revision.
+Inputs and complete program snapshots are each limited to 1 MiB; the standard
+program limits still apply.
 
 Replaying with the same CPU build gives the same pixels. The program stays readable
 after a rebuild, but check the PNG hash rather than assuming byte identity across
