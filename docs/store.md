@@ -51,6 +51,7 @@ and manages only its own kinds; it makes another tool's kind only through that t
 | CueWorks | `analyze`, `render` | `cueworks.timing` (timing.json), `cueworks.frames` (the frames) |
 | CutoutWorks | `cut` | `cutoutworks.cutout` (cutout.png, .webp or .jpg), `cutoutworks.mask` (mask.png) |
 | InverseDesignWorks | `run` | `inversedesignworks.run` (result.json, workbook.xlsx), with a `priorworks.model` per outcome |
+| MeshWorks | `check` | `meshworks.report` (report.json) |
 | PriorWorks | `convert`, `fit` | `priorworks.weights` (weights.tirs), `priorworks.model` (model.tirs) |
 | SpeechWorks | `transcribe` | `speechworks.transcript` (transcript.json) |
 
