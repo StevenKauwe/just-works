@@ -14,6 +14,7 @@ just                        # every recipe, tool by tool
 just <tool> check           # every check for that tool
 just ci                     # every check a change since origin/main needs and hasn't passed yet
 just merge <pr>             # merge a pull request that passed them
+just new <tool> "<summary>" # start a tool that passes its check
 just <tool> cli ...         # the tool's own command line, on files in the folder you are in
 ```
 
@@ -76,11 +77,11 @@ Each tool lives in `tools/<tool>/`, with a `tool.toml`, a `justfile` and its cra
 Monorepo, not mono-deploy: a change checks only what it touches, with `just ci`. `jw affected` maps the changed files
 to crates, follows Cargo.lock to every crate that uses them (so a change to a shared crate checks its users, and a
 dependency bump checks only what uses that dependency), and runs `just <tool> check` for those tools and `just
-check-cli` for the CLI and `shared/`. Docs check nothing; `just check-all` checks every tool. A change to Cargo.lock,
-a Cargo.toml or [deny.toml](deny.toml) also runs `just deps`: the licences, sources and banned crates of everything
-locked. A change to the privacy check itself (`scripts/privacy-check.py`, `.privacy-allow`, `.githooks/`) only runs
-`just privacy`. `just advisories` looks for known vulnerabilities, which appear without any change here, so it is run
-on its own and nightly.
+check-cli` for the CLI and `shared/`. Docs check nothing, except this page and docs/adding-a-tool.md, which check the
+CLI; `just check-all` checks every tool. A change to Cargo.lock, a Cargo.toml or [deny.toml](deny.toml) also runs `just
+deps`: the licences, sources and banned crates of everything locked. A change to the privacy check itself
+(`scripts/privacy-check.py`, `.privacy-allow`, `.githooks/`) only runs `just privacy`. `just advisories` looks for known
+vulnerabilities, which appear without any change here, so it is run on its own and nightly.
 
 `just ci` stops at the first check that fails, and remembers the ones that passed, so the next run goes on from there:
 a tool's check or `just check-cli` that passed on this machine is not run again until `jw affected` says that
@@ -89,6 +90,11 @@ out and when they passed. `just ci --fresh` runs them all. A pass is remembered 
 check ran, and counts only on the same setup: system, compiler, the programs checks run, the variables that alter a
 build and cargo's own settings (`cli/src/passes.rs`). The passes are in `jw-ci/` in the clone's git folder, shared by
 its worktrees; deleting that folder forgets them.
+
+A new worktree compiles everything once. [sccache](https://github.com/mozilla/sccache), if cargo is set up to use it
+(`rustc-wrapper` in your own `~/.cargo/config.toml`), brings the dependencies over from other worktrees; nothing here
+needs it. It counts every `CARGO_` variable, so a recipe gives cargo a folder with `--target-dir`, never
+`CARGO_TARGET_DIR`. Don't share a target folder between worktrees: cargo can take one's build for the other's.
 
 For now the checks run locally: the GitHub Actions workflows (`ci`, with a nightly full run, and `pages`, which
 publishes each tool's web page at `/<tool>/`) are in `.github/workflows/` but disabled. A passing `just ci` records

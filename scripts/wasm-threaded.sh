@@ -31,13 +31,14 @@ if [ "$(wasm-bindgen --version 2>/dev/null || true)" != "wasm-bindgen $version" 
   exit 1
 fi
 
-CARGO_TARGET_DIR=${JW_THREADS_TARGET:-$repo/target/wasm-threaded}
-case "$CARGO_TARGET_DIR" in /*) ;; *) CARGO_TARGET_DIR="$repo/$CARGO_TARGET_DIR" ;; esac
-export CARGO_TARGET_DIR
+# Given to cargo as an option: a compiler cache (sccache) counts every CARGO_ variable, so with this worktree's path in
+# one it would find nothing another worktree compiled.
+target=${JW_THREADS_TARGET:-$repo/target/wasm-threaded}
+case "$target" in /*) ;; *) target="$repo/$target" ;; esac
 export RUSTFLAGS="${RUSTFLAGS:-} -C target-feature=+simd128,$relaxed,+atomics,+bulk-memory,+mutable-globals -C link-arg=--shared-memory -C link-arg=--max-memory=2147483648 -C link-arg=--import-memory -C link-arg=--export=__wasm_init_tls -C link-arg=--export=__tls_size -C link-arg=--export=__tls_align -C link-arg=--export=__tls_base"
-cargo +"$nightly" build --locked --release --target wasm32-unknown-unknown -p "$package" --features "$feature" -Z build-std=panic_abort,std
+cargo +"$nightly" build --locked --release --target-dir "$target" --target wasm32-unknown-unknown -p "$package" --features "$feature" -Z build-std=panic_abort,std
 mkdir -p "$out"
-wasm-bindgen "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/$(printf '%s' "$package" | tr '-' '_').wasm" --target web --out-dir "$out" --out-name "$name"
+wasm-bindgen "$target/wasm32-unknown-unknown/release/$(printf '%s' "$package" | tr '-' '_').wasm" --target web --out-dir "$out" --out-name "$name"
 
 set -- "$out"/snippets/wasm-bindgen-rayon-*/src/workerHelpers.no-bundler.js
 if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
