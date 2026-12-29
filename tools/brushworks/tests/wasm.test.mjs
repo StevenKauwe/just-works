@@ -26,6 +26,13 @@ test("paint_program paints a program to RGBA", () => {
   assert.throws(() => paint_program("{}"), /missing field/);
 });
 
+test("paint_program rejects a second passes array and duplicate pass fields", () => {
+  const start = '{"format":"brushworks-program/1","canvas":{"width":48,"height":32,"ground":"#336699"},"passes":';
+  const pass = '{"name":"sky","items":[]}';
+  assert.throws(() => paint_program(start + '[' + pass + '],"pa\\u0073ses":[]}'), /duplicate field .passes./);
+  assert.throws(() => paint_program(start + '[{"name":"sky","items":[],"items":[]}]}'), /duplicate field .items./);
+});
+
 test("paint_shapes paints flat shapes, showing its steps", async () => {
   // one shape: r g b flags id n x0 y0 ... (see brushworks_wasm::scene::encode), a square in the middle of 64 x 36
   const marks = new Float32Array([200, 120, 60, 1, 1, 4, 16, 6, 48, 6, 48, 30, 16, 30]);

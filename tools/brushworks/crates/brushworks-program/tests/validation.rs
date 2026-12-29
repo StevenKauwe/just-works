@@ -19,6 +19,27 @@ fn invalid_scatter(key: &str, value: Value, field_path: &str) {
 }
 
 #[test]
+fn both_program_decoders_reject_repeated_top_level_fields() {
+    let source = example().to_string();
+    for key in ["passes", r"pa\u0073ses", "canvas"] {
+        let duplicate = format!(r#"{{"{key}":null,{}"#, &source[1..]);
+        let message = if key == "canvas" {
+            "duplicate field `canvas`"
+        } else {
+            "duplicate field `passes`"
+        };
+        for error in [
+            Program::from_json(&duplicate).unwrap_err().to_string(),
+            serde_json::from_str::<Program>(&duplicate)
+                .unwrap_err()
+                .to_string(),
+        ] {
+            assert!(error.contains(message), "{error}");
+        }
+    }
+}
+
+#[test]
 fn unknown_fields_name_their_object_and_key() {
     for (pointer, path) in [
         ("", "bogus"),

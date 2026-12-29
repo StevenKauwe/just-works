@@ -7,6 +7,7 @@ use std::{
 };
 
 use image::imageops;
+use jw_store::{Input, Options, Spec, Store};
 use serde_json::{Value, json};
 
 struct Test {
@@ -269,6 +270,287 @@ fn studio_rejects_bad_passes_crops_and_other_kinds() {
 }
 
 #[test]
+fn restored_revision_ignores_unverified_renders_and_reuses_verified_ones() {
+    let t = Test::new();
+    let first = t.start(&["--name", "study"]);
+    let (_, expected) = t.render("@study", "expected.png", &["--no-store"]);
+    let mut substituted = blank();
+    substituted["canvas"]["ground"] = json!("#eabe8b");
+    fs::write(t.root.join("other.json"), substituted.to_string()).unwrap();
+    let (_, wrong) = t.render("other.json", "other.png", &["--no-store"]);
+    assert_ne!(expected, wrong);
+
+    // A build without snapshot checks rendered the wrong ground under this ID.
+    // Restoring program.json leaves that render in the store.
+    let old = Spec::new(
+        "brushworks.render",
+        env!("CARGO_PKG_VERSION"),
+        json!({"at":null,"passes":false,"reveal":null,"view":"full"}),
+    )
+    .input(Input::artifact("program", id(&first)));
+    let old = Store::at(&t.root.join("store"))
+        .put(old, &Options::default(), |dir| {
+            fs::write(dir.join("render.png"), &wrong).map_err(|e| e.to_string())
+        })
+        .unwrap();
+    let (fresh, pixels) = t.render("@study", "restored.png", &[]);
+    assert_eq!(fresh["reused"], false);
+    assert_ne!(id(&fresh), old.artifact.meta.id);
+    assert_eq!(pixels, expected);
+    let (again, pixels) = t.render(id(&first), "again.png", &[]);
+    assert_eq!(again["reused"], true);
+    assert_eq!(id(&again), id(&fresh));
+    assert_eq!(pixels, expected);
+}
+
+#[test]
+fn studio_replays_a_revision_using_its_recorded_tool_version() {
+    let t = Test::new();
+    let first = t.start(&[]);
+    let (_, expected) = t.render(id(&first), "expected.png", &["--no-store"]);
+    let store = Store::at(&t.root.join("store"));
+    let meta = store.get(id(&first)).unwrap().meta;
+    let older = Spec::new(&meta.kind, "0.6.1", meta.params);
+    let saved = store
+        .put(older, &Options::default(), |dir| {
+            fs::copy(t.program_file(id(&first)), dir.join("program.json"))
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        })
+        .unwrap();
+    let legacy = &saved.artifact.meta.id;
+    assert_ne!(legacy, id(&first));
+    assert_eq!(t.render(legacy, "older.png", &[]).1, expected);
+}
+
+#[test]
+fn studio_checks_manifest_identity_before_replay_or_moving_a_name() {
+    let t = Test::new();
+    let first = t.start(&[]);
+    let other = t.result(
+        &[
+            "studio",
+            "branch",
+            id(&first),
+            "other",
+            "--name",
+            "study",
+            "--json",
+        ],
+        None,
+    );
+    let apply = ["studio", "apply", id(&first), "-", "--json"];
+    let child = t.result(&apply, Some(&marks()));
+    let metadata = t.program_file(id(&child)).with_file_name("artifact.json");
+    let original = fs::read(&metadata).unwrap();
+    let mut retry = apply.to_vec();
+    retry.extend(["--name", "study", "--keep"]);
+    let name = t.root.join("store/names/brushworks/study");
+    let out = t.root.join("protected.png");
+    fs::write(&out, b"existing").unwrap();
+    for (pointer, value) in [
+        ("/inputs/0/id", json!(id(&other))),
+        ("/inputs/0/role", json!("other")),
+        ("/tool", json!("other")),
+        ("/tool_version", json!("0.0.1")),
+        ("/params/branch", json!("different")),
+        ("/inputs/0", json!({"role":"parent", "path":"missing.json"})),
+        (
+            "/inputs/0",
+            json!({"role":"parent", "id":id(&first), "path":"extra.json"}),
+        ),
+    ] {
+        let mut changed: Value = serde_json::from_slice(&original).unwrap();
+        *changed.pointer_mut(pointer).unwrap() = value;
+        let bytes = serde_json::to_vec(&changed).unwrap();
+        fs::write(&metadata, &bytes).unwrap();
+        t.error(
+            &[
+                "render",
+                id(&child),
+                "--device",
+                "cpu",
+                "--out",
+                "protected.png",
+            ],
+            None,
+            "invalid metadata",
+        );
+        t.error(&retry, Some(&marks()), "invalid metadata");
+        assert_eq!(fs::read(&out).unwrap(), b"existing");
+        assert_eq!(fs::read(&metadata).unwrap(), bytes);
+        assert_eq!(fs::read_to_string(&name).unwrap().trim(), id(&other));
+        assert!(!t.root.join("store/names/other/study").exists());
+    }
+    fs::write(&metadata, original).unwrap();
+    let ok = t.result(&retry, Some(&marks()));
+    assert_eq!(ok["reused"], true);
+    assert_eq!(id(&ok), id(&child));
+    assert_eq!(fs::read_to_string(name).unwrap().trim(), id(&child));
+}
+
+#[test]
+fn studio_rejects_a_program_and_matching_digest_from_another_revision() {
+    let t = Test::new();
+    let first = t.start(&["--name", "study"]);
+    let child = t.result(
+        &["studio", "apply", "@study", "-", "--json"],
+        Some(&marks()),
+    );
+    let file = t.program_file(id(&first));
+    let manifest = file.with_file_name("artifact.json");
+    let mut meta: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    meta["params"]["program_sha256"] = child["program_sha256"].clone();
+    fs::write(manifest, meta.to_string()).unwrap();
+    fs::copy(t.program_file(id(&child)), file).unwrap();
+    t.error(
+        &["render", "@study", "--no-store", "--out", "swapped.png"],
+        None,
+        "invalid metadata",
+    );
+    assert!(!t.root.join("swapped.png").exists());
+}
+
+#[test]
+fn duplicate_program_passes_cannot_replace_a_named_painting() {
+    let t = Test::new();
+    let mut painted = blank();
+    painted["passes"] = json!([marks()]);
+    let first = t.result(
+        &["studio", "start", "-", "--name", "study", "--json"],
+        Some(&painted),
+    );
+    let (_, original) = t.render("@study", "study.png", &[]);
+    let ambiguous = format!(
+        r#"{}, "pa\u0073ses":[]}}"#,
+        painted.to_string().strip_suffix('}').unwrap()
+    );
+    fs::write(t.root.join("painting.json"), ambiguous).unwrap();
+    t.error(
+        &[
+            "studio",
+            "start",
+            "painting.json",
+            "--name",
+            "study",
+            "--json",
+        ],
+        None,
+        "duplicate field `passes`",
+    );
+    t.error(
+        &["render", "painting.json", "--out", "study.png"],
+        None,
+        "duplicate field `passes`",
+    );
+    assert_eq!(
+        fs::read_to_string(t.root.join("store/names/brushworks/study"))
+            .unwrap()
+            .trim(),
+        id(&first)
+    );
+    assert_eq!(fs::read(t.root.join("study.png")).unwrap(), original);
+    assert_eq!(
+        fs::read_dir(t.root.join("store/artifacts"))
+            .unwrap()
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn studio_does_not_replay_or_reuse_a_replaced_snapshot() {
+    let t = Test::new();
+    let first = t.start(&["--name", "study"]);
+    let (_, before) = t.render("@study", "before.png", &["--no-store"]);
+    let snapshot = t.program_file(id(&first));
+    let original = fs::read(&snapshot).unwrap();
+    let metadata = snapshot.with_file_name("artifact.json");
+    let recorded = fs::read(&metadata).unwrap();
+    fs::write(t.root.join("original.json"), &original).unwrap();
+    fs::write(t.root.join("pass.json"), marks().to_string()).unwrap();
+
+    // A backup restored the wrong, otherwise valid program into this revision.
+    let mut other = blank();
+    other["canvas"]["ground"] = json!("#eabe8b");
+    let restored = t.root.join("restored.json");
+    fs::write(&restored, other.to_string()).unwrap();
+    let (_, other_png) = t.render("restored.json", "ordinary.png", &["--no-store"]);
+    assert_ne!(before, other_png);
+    fs::copy(&restored, &snapshot).unwrap();
+
+    let attempts: &[&[&str]] = &[
+        &[
+            "render",
+            "@study",
+            "--device",
+            "cpu",
+            "--no-store",
+            "--out",
+            "unverified.png",
+        ],
+        &["expand", id(&first)],
+        &[
+            "studio",
+            "apply",
+            "@study",
+            "pass.json",
+            "--name",
+            "study",
+            "--json",
+        ],
+        &[
+            "studio",
+            "branch",
+            id(&first),
+            "alternative",
+            "--name",
+            "other",
+            "--json",
+        ],
+        &[
+            "studio",
+            "start",
+            "original.json",
+            "--name",
+            "reused",
+            "--keep",
+            "--json",
+        ],
+    ];
+    for args in attempts {
+        t.error(
+            args,
+            None,
+            "Studio program does not match its revision hash",
+        );
+    }
+    assert!(!t.root.join("unverified.png").exists());
+    assert!(!t.root.join("store/names/brushworks/other").exists());
+    assert!(!t.root.join("store/names/brushworks/reused").exists());
+    assert_eq!(
+        fs::read_to_string(t.root.join("store/names/brushworks/study"))
+            .unwrap()
+            .trim(),
+        id(&first),
+    );
+    assert_eq!(
+        fs::read_dir(t.root.join("store/artifacts"))
+            .unwrap()
+            .count(),
+        1
+    );
+    assert_eq!(fs::read(&metadata).unwrap(), recorded);
+    assert_eq!(fs::read(&snapshot).unwrap(), fs::read(restored).unwrap());
+
+    fs::write(snapshot, original).unwrap();
+    assert_eq!(
+        t.render("@study", "recovered.png", &["--no-store"]).1,
+        before
+    );
+}
+
+#[test]
 fn studio_current_snapshot_does_not_need_ancestor_file_to_replay() {
     let t = Test::new();
     let first = t.start(&[]);
@@ -282,4 +564,70 @@ fn studio_current_snapshot_does_not_need_ancestor_file_to_replay() {
     assert!(removal.status.success(), "{removal:?}");
     assert!(!Path::exists(&t.program_file(id(&first))));
     assert_eq!(t.render(id(&child), "after.png", &[]).1, before);
+}
+
+#[test]
+fn studio_rejects_duplicate_pass_fields_like_normal_render() {
+    let t = Test::new();
+    let first = t.start(&["--name", "ambiguous"]);
+    let before = fs::read(t.program_file(id(&first))).unwrap();
+    let ground = blank().to_string();
+
+    // Write raw JSON. Constructing a Value here would discard the duplicate before either command saw it.
+    for (field, pass) in [
+        (
+            "items",
+            r##"{"name":"sweep","items":[{"stroke":{"seed":33,"tool":"flat","path":[[9,58],[91,25]],"width":15,"color":"#a0cbb6"}}],"items":[]}"##,
+        ),
+        (
+            "dry",
+            r#"{"name":"dry layer","dry":true,"dry":false,"items":[]}"#,
+        ),
+    ] {
+        fs::write(t.root.join("pass.json"), pass).unwrap();
+        let full = ground.replace(r#""passes":[]"#, &format!(r#""passes":[{pass}]"#));
+        assert_ne!(ground, full);
+        fs::write(t.root.join("painting.json"), full).unwrap();
+        let error = format!("duplicate field \x60{field}\x60");
+        t.error(
+            &[
+                "render",
+                "painting.json",
+                "--device",
+                "cpu",
+                "--no-store",
+                "--out",
+                "invalid.png",
+            ],
+            None,
+            &error,
+        );
+        t.error(
+            &[
+                "studio",
+                "apply",
+                "@ambiguous",
+                "pass.json",
+                "--name",
+                "ambiguous",
+                "--json",
+            ],
+            None,
+            &error,
+        );
+        assert!(!t.root.join("invalid.png").exists());
+        assert_eq!(
+            fs::read_dir(t.root.join("store/artifacts"))
+                .unwrap()
+                .count(),
+            1
+        );
+        assert_eq!(
+            fs::read_to_string(t.root.join("store/names/brushworks/ambiguous"))
+                .unwrap()
+                .trim(),
+            id(&first),
+        );
+        assert_eq!(fs::read(t.program_file(id(&first))).unwrap(), before);
+    }
 }
