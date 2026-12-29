@@ -23,8 +23,9 @@ brushworks render @study --thumbnail --out preview.png
 `studio start` reads a whole [BrushWorks program](program-format.md). Start with no
 passes or start from a painting you already have. `studio apply` appends **one native
 pass**, with its name and items; it can use the painting’s palette, brushes and regions.
-The input can also be a JSON file. The tool validates the resulting program before it
-creates a revision. Each stroke or generator carries its own seed. Studio does not pick
+The input can also be a JSON file. Repeated top-level fields such as `passes` and
+repeated fields in a pass are errors. The tool validates the resulting program before
+it creates a revision. Each stroke or generator carries its own seed. Studio does not pick
 marks, fix a painting, or judge the result.
 
 Studio has no painter of its own: the ordinary `brushworks render` takes a revision's ID or
@@ -49,9 +50,12 @@ Revisions are [jw-store](../../../docs/store.md) artifacts with a complete `prog
 its hash, and the prior artifact as a provenance input. You can use the usual
 `brushworks list`, `show`, `export`, `name` and `keep` commands. A name or `--keep`
 also protects that revision’s inputs under the normal store policy. A saved revision
-does not need its parent file to render. Before using a saved revision as a
-program or reusing it in Studio, BrushWorks checks its recorded hash. A mismatch
-is an error; restore an intact copy. Studio does not overwrite the saved revision.
+does not need its parent file to render. Before replay or reuse, BrushWorks checks
+the revision ID against the recorded version, parameters and parent, then checks
+the program bytes against the recorded hash. On a mismatch, restore the intact
+revision, including its metadata. Studio keeps the saved revision unchanged.
+The first render after upgrading recomputes any Studio result cached without
+these checks. Later renders can reuse the verified result.
 Inputs and complete program snapshots are each limited to 1 MiB; the standard
 program limits still apply.
 

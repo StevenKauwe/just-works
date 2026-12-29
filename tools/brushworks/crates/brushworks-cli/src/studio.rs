@@ -9,8 +9,7 @@ use std::{
 
 use brushworks_program::Program;
 use clap::{Args, Subcommand};
-use jw_store::Artifact;
-use jw_store::{Input, Options, Spec, Store};
+use jw_store::{Artifact, Input, Options, Spec, Store};
 use serde_json::{
     json,
     value::{RawValue, to_raw_value},
@@ -121,17 +120,43 @@ fn read_input(path: &Path) -> Result<Vec<u8>> {
     }
 }
 
+pub(super) fn is_revision(id: &str) -> bool {
+    id.split_once(':').is_some_and(|(kind, _)| kind == KIND)
+}
+
 fn verified_snapshot(artifact: &Artifact, id: &str) -> Result<Vec<u8>> {
-    if artifact.meta.id != id
-        || artifact.meta.kind != KIND
-        || artifact.meta.params["format"].as_str() != Some(FORMAT)
+    let meta = &artifact.meta;
+    // Rebuild the store ID with the recording version. Studio has at most one
+    // parent reference. Never read a path supplied by a manifest or require
+    // the parent to still exist.
+    let parent_ok = match meta.inputs.as_slice() {
+        [] => true,
+        [parent] => {
+            parent.role == "parent"
+                && parent
+                    .id
+                    .as_deref()
+                    .is_some_and(|p| is_revision(p) && jw_store::is_id(p))
+                && parent.path.is_none()
+                && parent.sha256.is_none()
+        }
+        _ => false,
+    };
+    let mut spec = Spec::new(KIND, &meta.tool_version, meta.params.clone());
+    spec.inputs.clone_from(&meta.inputs);
+    if meta.id != id
+        || meta.tool != TOOL
+        || meta.kind != KIND
+        || meta.params["format"].as_str() != Some(FORMAT)
+        || !parent_ok
+        || spec.id()? != id
     {
         return Err(format!("invalid metadata for BrushWorks Studio revision {id}").into());
     }
     let path = artifact.dir.join(FILE);
     let bytes = read(fs::File::open(path).map_err(|error| format!("{id} {FILE}: {error}"))?)?;
     let actual = jw_store::sha256_hex(&bytes);
-    if artifact.meta.params["program_sha256"].as_str() != Some(actual.as_str()) {
+    if meta.params["program_sha256"].as_str() != Some(actual.as_str()) {
         return Err(format!("Studio program does not match its revision hash ({id})").into());
     }
     Ok(bytes)
@@ -145,8 +170,7 @@ fn read_document(artifact: &Artifact, id: &str) -> Result<Document> {
 
 /// Studio revisions are also accepted by the ordinary program verbs.
 pub(super) fn artifact_program(artifact: &Artifact, id: &str) -> Result<Option<Program>> {
-    let studio_id = id.split_once(':').is_some_and(|(kind, _)| kind == KIND);
-    if studio_id || artifact.meta.kind == KIND {
+    if is_revision(id) || artifact.meta.kind == KIND {
         Ok(Some(read_document(artifact, id)?.program))
     } else {
         Ok(None)

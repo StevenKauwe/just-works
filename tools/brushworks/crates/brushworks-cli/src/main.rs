@@ -190,12 +190,16 @@ fn run(cmd: Cmd, choice: Choice) -> CliResult {
                 None if thumbnail => View::Thumbnail,
                 None => View::Full,
             };
-            let spec = Spec::new(
-                "brushworks.render",
-                env!("CARGO_PKG_VERSION"),
-                json!({ "at": at, "passes": passes.is_some(), "reveal": frames, "view": view.param() }),
-            )
-            .input(input);
+            let mut params = json!({
+                "at": at, "passes": passes.is_some(), "reveal": frames, "view": view.param()
+            });
+            if input.id.as_deref().is_some_and(studio::is_revision) {
+                // The verified revision ID binds the program digest. Older
+                // renders used the same ID without checking the snapshot.
+                params["verified_studio"] = json!(true);
+            }
+            let spec =
+                Spec::new("brushworks.render", env!("CARGO_PKG_VERSION"), params).input(input);
             let mut stats = json!({});
             let mut paint =
                 |out: &Path, passes: Option<&Path>, reveal: Option<&Path>| -> Result<(), String> {

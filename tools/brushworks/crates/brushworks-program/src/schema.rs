@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, fmt, sync::Arc};
+use std::{collections::BTreeMap, fmt, marker::PhantomData, sync::Arc};
 
 use serde::{
     Deserialize, Deserializer, Serialize,
@@ -16,9 +16,37 @@ pub(crate) const FORMAT: &str = "brushworks-program/1";
 
 type Members = BTreeMap<String, Box<RawValue>>;
 
+// Keep raw fields for path-aware errors, but reject duplicates before a map
+// can silently discard a whole passes array. Both Program decoders use this.
+#[derive(Deserialize)]
+struct ProgramFields(#[serde(deserialize_with = "unique")] Members);
+
+pub(crate) fn unique<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+    de: D,
+) -> Result<BTreeMap<String, T>, D::Error> {
+    struct Entries<T>(PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> de::Visitor<'de> for Entries<T> {
+        type Value = BTreeMap<String, T>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("an object with unique names")
+        }
+        fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut entries = BTreeMap::new();
+            while let Some(name) = map.next_key::<String>()? {
+                if entries.contains_key(&name) {
+                    return Err(de::Error::custom(format!("duplicate field `{name}`")));
+                }
+                entries.insert(name, map.next_value()?);
+            }
+            Ok(entries)
+        }
+    }
+    de.deserialize_map(Entries(PhantomData))
+}
+
 /// A validated document. Both JSON entry points check references and expansion limits.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields, try_from = "Members")]
+#[serde(deny_unknown_fields, try_from = "ProgramFields")]
 pub struct Program {
     pub(crate) format: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -81,9 +109,9 @@ fn named_objects<T: DeserializeOwned>(
         .collect()
 }
 
-impl TryFrom<Members> for Program {
+impl TryFrom<ProgramFields> for Program {
     type Error = Error;
-    fn try_from(mut fields: Members) -> Result<Self, Error> {
+    fn try_from(ProgramFields(mut fields): ProgramFields) -> Result<Self, Error> {
         let raw_passes = required(&mut fields, "passes")?;
         let passes: Vec<&RawValue> = read(&raw_passes, "passes")?;
         let mut program = Program {
@@ -121,7 +149,7 @@ impl TryFrom<Members> for Program {
 
 impl Program {
     pub fn from_json(input: &str) -> Result<Self, Error> {
-        let fields: Members = serde_json::from_str(input).map_err(|e| Error::at("$", e))?;
+        let fields: ProgramFields = serde_json::from_str(input).map_err(|e| Error::at("$", e))?;
         Self::try_from(fields)
     }
 }
