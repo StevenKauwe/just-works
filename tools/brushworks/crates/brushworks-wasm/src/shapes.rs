@@ -735,8 +735,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn swatch_strokes_in_shadow_take_the_shadow() {
+    fn swatches_in_shadow_take_the_shadow(light: scene::Light) {
         // Three swatches on the form's shadow side, one row each, under three lights. The reference is the form
         // painted in the swatch: the frame's own light on it there. A frame shape keeps 22 % of its bristles in an
         // unlit, lighter alt colour (ALT_SHARE), which lifts its shadow side, so a stroke lit all through cannot
@@ -745,41 +744,51 @@ mod tests {
         // 8.47 / 51.07, 4.75 / 10.42, 10.11 / 24.30; moonlight 9.84 / 63.83, 4.37 / 12.52, 11.31 / 27.65. The largest
         // ratio is 0.456 (blue in daylight).
         const ROWS: [(u32, usize); 3] = [(0xD9663A, 440), (0x3E6E9E, 560), (0xF2EEDC, 680)];
-        for light in [
-            SUNSET,
-            scene::Light {
-                preset: 2,
-                from: 7,
-                shade: 0,
-            },
-            scene::Light {
-                preset: 0,
-                from: 7,
-                shade: 0,
-            },
-        ] {
-            let laid = |glint: bool| {
-                let strokes = ROWS.map(|(col, y)| {
-                    let stroke = probe_at(col, SHORT, y);
-                    if glint {
-                        Mark::Glint(stroke, false)
-                    } else {
-                        Mark::Stroke(stroke, false)
-                    }
-                });
-                probe_frame_with(SUBJECT, strokes.to_vec(), light)
-            };
-            let (lit, unlit) = (laid(false), laid(true));
-            for (col, y) in ROWS {
-                let reference = core_mean_at(&probe_frame(col, None, light), SHORT, y, 15, 85);
-                let lit_error = delta_e(core_mean_at(&lit, SHORT, y, 15, 85), reference);
-                let unlit_error = delta_e(core_mean_at(&unlit, SHORT, y, 15, 85), reference);
-                assert!(
-                    lit_error <= 0.5 * unlit_error,
-                    "{col:06X} under {light:?}: ΔE {lit_error} lit, {unlit_error} unlit"
-                );
-            }
+        let laid = |glint: bool| {
+            let strokes = ROWS.map(|(col, y)| {
+                let stroke = probe_at(col, SHORT, y);
+                if glint {
+                    Mark::Glint(stroke, false)
+                } else {
+                    Mark::Stroke(stroke, false)
+                }
+            });
+            probe_frame_with(SUBJECT, strokes.to_vec(), light)
+        };
+        let (lit, unlit) = (laid(false), laid(true));
+        for (col, y) in ROWS {
+            let reference = core_mean_at(&probe_frame(col, None, light), SHORT, y, 15, 85);
+            let lit_error = delta_e(core_mean_at(&lit, SHORT, y, 15, 85), reference);
+            let unlit_error = delta_e(core_mean_at(&unlit, SHORT, y, 15, 85), reference);
+            assert!(
+                lit_error <= 0.5 * unlit_error,
+                "{col:06X} under {light:?}: ΔE {lit_error} lit, {unlit_error} unlit"
+            );
         }
+    }
+
+    // One test for each light, so that they run side by side.
+    #[test]
+    fn swatch_strokes_in_shadow_take_the_shadow_at_sunset() {
+        swatches_in_shadow_take_the_shadow(SUNSET);
+    }
+
+    #[test]
+    fn swatch_strokes_in_shadow_take_the_shadow_in_daylight() {
+        swatches_in_shadow_take_the_shadow(scene::Light {
+            preset: 2,
+            from: 7,
+            shade: 0,
+        });
+    }
+
+    #[test]
+    fn swatch_strokes_in_shadow_take_the_shadow_in_moonlight() {
+        swatches_in_shadow_take_the_shadow(scene::Light {
+            preset: 0,
+            from: 7,
+            shade: 0,
+        });
     }
 
     #[test]

@@ -14,7 +14,7 @@ check: web threads
     cargo fmt {{crates}} --check
     cargo clippy {{crates}} --all-targets --locked -- -D warnings
     cargo clippy -p ocrworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
-    cargo test -p ocrworks -p ocrworks-cli --release --locked
+    cargo test -p ocrworks -p ocrworks-cli --profile release-test --locked
     RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
     node scripts/test-wasm.mjs
     node scripts/test-threads.mjs

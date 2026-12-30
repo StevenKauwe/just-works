@@ -1,0 +1,25 @@
+[package]
+name = "meshworks-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Will this 3D model print? Checks an STL or 3MF layer by layer"
+publish = false
+
+[[bin]]
+name = "meshworks"
+path = "src/main.rs"
+# The library of the same name owns these doc pages, and cargo would write both at once.
+doc = false
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+jw-store = { path = "../../../../shared/jw-store" }
+jw-device = { path = "../../../../shared/jw-device", features = ["cli"] }
+meshworks = { path = "../meshworks" }
+serde_json = "1"
+
+[lints]
+workspace = true

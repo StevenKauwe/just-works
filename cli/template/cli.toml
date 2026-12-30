@@ -1,0 +1,24 @@
+[package]
+name = "__tool__-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "The __tool__ command line"
+publish = false
+
+[[bin]]
+name = "__tool__"
+path = "src/main.rs"
+# The library of the same name owns these doc pages, and cargo would write both at once.
+doc = false
+
+[dependencies]
+__tool__ = { path = "../__tool__" }
+clap = { version = "4", features = ["derive"] }
+jw-store = { path = "../../../../shared/jw-store" }
+serde_json = "1"
+
+[lints]
+workspace = true
