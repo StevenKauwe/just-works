@@ -117,6 +117,14 @@ fn checks(root: &Path, tools: &[Tool]) -> Vec<Check> {
             "list them, one per line, in .git/info/privacy-terms (untracked)",
         ),
     ]);
+    // Only uv can say: it runs the rule.
+    if installed("uv") {
+        checks.push(need(
+            identity_is_public(root),
+            "a public commit address (author and committer)",
+            "git config user.email ID+LOGIN@users.noreply.github.com (your GitHub no-reply address)",
+        ));
+    }
     checks.push(Check::new(
         installed("gh"),
         State::Optional,
@@ -167,6 +175,16 @@ fn git_path(root: &Path, args: &[&str]) -> Option<PathBuf> {
 fn hooks_on(root: &Path) -> bool {
     let used = git_path(root, &["--git-path", "hooks"]).and_then(|p| p.canonicalize().ok());
     used.is_some() && used == root.join(".githooks").canonicalize().ok()
+}
+
+/// Whether the hooks would take the identity git commits with here (scripts/privacy-check.py has the rule).
+fn identity_is_public(root: &Path) -> bool {
+    Command::new("uv")
+        .current_dir(root)
+        .args(["run", "--no-project", "--python", "3.12", "python"])
+        .args(["scripts/privacy-check.py", "--identity"])
+        .output()
+        .is_ok_and(|o| o.status.success())
 }
 
 /// Whether `.git/info/privacy-terms` lists anything (scripts/privacy-check.py reads it, `#` starting a comment).

@@ -201,10 +201,24 @@ pub fn affected(base: &str, all: bool, json: bool) -> Result {
     Ok(())
 }
 
+/// `just commits`: who made the commits since `base`. It takes a second and reads history, not files, so it runs first
+/// and every time.
+fn check_commits(base: &str) -> Result {
+    let status = Command::new("just").args(["commits", base]).status();
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        Ok(_) => Err(format!(
+            "ci failed; to run just this check again: just commits {base}"
+        )),
+        Err(e) => Err(format!("ci: just commits {base}: {e}")),
+    }
+}
+
 /// `jw ci`: every check a change since `base` needs, stopping at the first that fails. One that already passed, with
 /// nothing it depends on changed since, is not run again, unless `fresh`. A pass is recorded on GitHub (gate.rs).
 pub fn ci(base: &str, fresh: bool) -> Result {
     let began = Instant::now();
+    check_commits(base)?;
     let mut now = tree();
     let start = gate::start(&now);
     let mut steady = true;

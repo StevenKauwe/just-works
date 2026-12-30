@@ -15,10 +15,16 @@ Three layers, all local:
      on a person's own machine, never in a cloud agent session (CLAUDE_CODE_REMOTE=true), where layers 1 and 2 still
      run.
 
+Who made a commit is published with it, so its author and committer addresses must pass the same email rule.
+
 A finding that is meant to be public goes in `.privacy-allow`: one regular expression per line, matched against the
 whole flagged text, case-insensitive.
 
-  privacy-check.py --staged        the staged diff's added lines and added file names (pre-commit hook)
+  privacy-check.py --staged        the identity git is about to commit with, then the staged diff's added lines and
+                                   added file names (pre-commit hook)
+  privacy-check.py --identity      only the identity (`just doctor`)
+  privacy-check.py --push          who made the commits being pushed that no remote has yet (pre-push hook)
+  privacy-check.py --commits BASE  who made the commits HEAD adds over BASE (`just ci`)
   privacy-check.py --message FILE  a commit message (commit-msg hook)
   privacy-check.py --tree          every tracked file, rules and private terms only (the model takes seconds per
                                    kilobyte on a CPU, far too long for a whole tree)
@@ -59,6 +65,59 @@ def allowed():
     if not path.exists():
         return []
     return [re.compile(p.strip(), re.I) for p in path.read_text().splitlines() if p.strip() and not p.startswith('#')]
+
+
+def public(email, allow):
+    return bool(PUBLIC_EMAIL.search(email)) or any(a.fullmatch(email) for a in allow)
+
+
+def refused_identity(allow):
+    """What is wrong with the identity git would commit with now: --author, variables and settings included."""
+    wrong = []
+    for role in ('author', 'committer'):
+        said = subprocess.run(['git', 'var', f'GIT_{role.upper()}_IDENT'], capture_output=True, text=True)
+        if said.returncode:
+            wrong.append(f'{role}: git has no identity to use')
+            continue
+        email = said.stdout[said.stdout.rindex('<') + 1:said.stdout.rindex('>')]
+        if not public(email, allow):
+            wrong.append(f'{role}: {email or "no address"}')
+    return wrong
+
+
+def refused_commits(revisions, allow):
+    """What is wrong with who made each commit that `git log` lists for these revisions."""
+    wrong = []
+    for line in git('log', '--no-show-signature', '--format=%h%x00%ae%x00%ce%x00%s', *revisions).splitlines():
+        commit, author, committer, subject = line.split('\0', 3)
+        for role, email in (('author', author), ('committer', committer)):
+            if not public(email, allow):
+                wrong.append(f'{commit} {role}: {email or "no address"} ({subject})')
+    return wrong
+
+
+def pushed(lines):
+    """The commits git's pre-push hook names, without the all-zero id of a deleted branch."""
+    return [sha for sha in (line.split()[1] for line in lines) if sha.strip('0')]
+
+
+def refuse(wrong, repair):
+    print('\n'.join(f'privacy-check: {w}' for w in wrong), file=sys.stderr)
+    print('privacy-check: a commit publishes its author and committer addresses, and these are not public ones. Use '
+          "your GitHub no-reply address (on GitHub: Settings, Emails):\n"
+          '  git config user.email ID+LOGIN@users.noreply.github.com\n'
+          f'{repair}\n'
+          'An address that is meant to be public goes in .privacy-allow.', file=sys.stderr)
+    return 1
+
+
+NEXT_COMMIT = ('--author, GIT_AUTHOR_EMAIL and GIT_COMMITTER_EMAIL override that setting, and an amend keeps the old '
+               'author unless you add --reset-author.')
+
+
+def made_commits(base):
+    return ('Then correct commits that are not pushed yet (this makes you the author of each one it replays):\n'
+            f"  git rebase -r {base} --exec 'git commit --amend --reset-author --no-edit'")
 
 
 def staged():
@@ -106,7 +165,7 @@ def check(files, terms, allow):
             for m in HOME_PATH.finditer(text):
                 add(path, n, 'home path', m.group(0))
             for m in EMAIL.finditer(text):
-                if not PUBLIC_EMAIL.search(m.group(0)):
+                if not public(m.group(0), allow):
                     add(path, n, 'email', m.group(0))
             for m in META_PHRASE.finditer(text):
                 add(path, n, 'meta-document', m.group(0))
@@ -148,7 +207,30 @@ def main():
     mode.add_argument('--staged', action='store_true')
     mode.add_argument('--message', type=Path)
     mode.add_argument('--tree', action='store_true')
+    mode.add_argument('--identity', action='store_true')
+    mode.add_argument('--push', action='store_true')
+    mode.add_argument('--commits', metavar='BASE')
     args = parser.parse_args()
+
+    allow = allowed()
+    if args.staged or args.identity:
+        if wrong := refused_identity(allow):
+            return refuse(wrong, NEXT_COMMIT)
+        if args.identity:
+            return 0
+    if args.push:
+        commits = pushed(sys.stdin.read().splitlines())
+        wrong = refused_commits([*commits, '--not', '--remotes'], allow) if commits else []
+        return refuse(wrong, made_commits('origin/main')) if wrong else 0
+    if args.commits:
+        found = subprocess.run(['git', 'rev-parse', '--verify', '--quiet', '--end-of-options',
+                                f'{args.commits}^{{commit}}'], capture_output=True, text=True)
+        if found.returncode:
+            print(f'privacy-check: {args.commits} is not here, so which commits are new cannot be told. Fetch it.',
+                  file=sys.stderr)
+            return 1
+        wrong = refused_commits([f'{found.stdout.strip()}..HEAD'], allow)
+        return refuse(wrong, made_commits(args.commits)) if wrong else 0
 
     if args.staged:
         files = staged()
@@ -157,7 +239,7 @@ def main():
         files = [('commit message', list(enumerate(body, 1)))]
     else:
         files = tree()
-    terms, allow = private_terms(), allowed()
+    terms = private_terms()
     findings = check(files, terms, allow) + ([] if args.tree else model_check(files, allow))
     if terms is None:
         print('privacy-check: no .git/info/privacy-terms, so private names are not checked', file=sys.stderr)
