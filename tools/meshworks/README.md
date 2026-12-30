@@ -24,7 +24,7 @@ for (const f of report.findings) console.log(f.severity, f.kind, f.message, f.bo
 model.free();
 ```
 
-`just meshworks wasm` builds it into `pkg/web/` (956 KB, 352 KB gzipped) and `pkg/node/` for Node. Run it in a Web
+`just meshworks wasm` builds it into `pkg/web/` (1.1 MB, 393 KB gzipped) and `pkg/node/` for Node. Run it in a Web
 Worker, as a big model takes seconds: [site/worker.js](site/worker.js) is one to copy. `model.positions()` gives the
 triangles to draw, and [site/viewer.js](site/viewer.js) draws them with the findings marked, in plain WebGL 2.
 `just meshworks threads` builds `pkg-threaded/`, which uses several cores on a cross-origin-isolated page: call

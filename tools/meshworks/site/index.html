@@ -68,6 +68,8 @@
   <div class="bar">
     <label class="button main file">Choose a model<input id="file" type="file" accept=".stl,.3mf,model/stl,model/3mf"></label>
     <button class="button" id="example" type="button">Example part</button>
+  </div>
+  <div class="bar">
     <label class="setting">Layer height (mm)<input id="layer_height" type="number" min="0.01" max="10" step="any" value="0.2" required></label>
     <label class="setting">Line width (mm)<input id="line_width" type="number" min="0.05" max="20" step="any" value="0.4" required></label>
     <label class="setting">Overhang (°)<input id="overhang" type="number" min="0" max="89" step="any" value="45" required></label>
@@ -75,7 +77,7 @@
     <label class="setting">Closest gap (mm)<input id="gap" type="number" min="0" max="10" step="any" value="0.3" required></label>
     <label class="setting">Bed width (mm)<input id="bed_width" type="number" min="1" max="10000" step="any" value="256" required></label>
     <label class="setting">Bed depth (mm)<input id="bed_depth" type="number" min="1" max="10000" step="any" value="256" required></label>
-    <label class="setting">Height (mm)<input id="max_height" type="number" min="1" max="10000" step="any" value="256" required></label>
+    <label class="setting">Print height (mm)<input id="max_height" type="number" min="1" max="10000" step="any" value="256" required></label>
   </div>
   <p id="status" role="status">Starting…</p>
   <main class="work">
