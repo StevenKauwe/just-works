@@ -52,9 +52,16 @@ ci *args:
 merge pr *flags:
     @cargo run -q -p jw -- merge "$@"
 
-# Licences, sources and bans of the crates in Cargo.lock (deny.toml): what `just ci` runs when they can have changed.
+# Licences, sources and bans of the crates in Cargo.lock (deny.toml), and a license text for every crate we ship
+# (notices/): what `just ci` runs when they can have changed.
 deps:
     cargo deny --locked check licenses bans sources
+    cargo run -q -p jw -- notices --check
+
+# A tool's third-party notices: `just notices speechworks` for its page, with `--target <triple>` for its command line.
+[positional-arguments]
+notices *args:
+    @cargo run -q -p jw -- notices "$@"
 
 # Known vulnerabilities and unmaintained, unsound or yanked crates in Cargo.lock (needs the network). They appear
 # without a commit, so `just ci` leaves them out; CI's nightly run includes them.

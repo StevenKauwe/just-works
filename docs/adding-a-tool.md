@@ -66,6 +66,10 @@ Rules:
   Crates two or more tools share live in `shared/` (`just check-cli` checks them).
 - Dependencies come from crates.io under a licence [deny.toml](../deny.toml) allows (`just deps`). A licence or crate
   that asks for more than that gets its own line there, saying why it is fine to ship.
+- Every crate shipped needs its licence text (`just notices <tool>`, checked by `just deps`). For one whose package
+  holds none, add the file its authors publish to `notices/` and name it in `notices/notices.toml`. A page built from
+  something other than `<tool>-wasm` with its default features says so under `[wasm]` in tool.toml. Code, weights,
+  fonts or data copied into a tool keep a hand-written notice beside them: Cargo can't see them.
 - A tool uses another tool's crates by path. CI follows those dependencies through Cargo.lock by itself
   (`jw affected`); `needs` lists only what Cargo can't see, such as another tool's command line that this one's tests
   run. When a check reads a file that neither covers, changing that file doesn't run the check: `jw affected` can't

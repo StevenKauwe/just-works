@@ -235,6 +235,7 @@ mod tests {
             needs: vec![],
             programs: programs.iter().map(|p| p.to_string()).collect(),
             web: None,
+            wasm: None,
         };
         let tools = [tool("a", &["x", "y"]), tool("b", &["y"]), tool("c", &[])];
         assert_eq!(
