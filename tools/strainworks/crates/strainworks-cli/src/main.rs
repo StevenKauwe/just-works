@@ -9,7 +9,8 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 use strainworks::{
-    Case, Choice, Clip, Material, Options, Pair, Part, Printed, Push, Region, Shrinkage, Size, What,
+    Case, Choice, Clip, Fill, Material, Options, Pair, Part, Printed, Push, Region, Shrinkage,
+    Size, What,
 };
 
 const TOOL: &str = "strainworks";
@@ -101,6 +102,15 @@ struct Bend {
     /// Push until it has moved so far, in mm.
     #[arg(long)]
     mm: Option<f64>,
+    /// How much of the inside is plastic, in percent, as in the slicer: 100 is solid.
+    #[arg(long, default_value_t = 15.0)]
+    infill: f64,
+    /// How thick the solid walls at its sides are, in mm: lines times their width.
+    #[arg(long, default_value_t = Fill::default().walls)]
+    walls: f64,
+    /// How thick the solid skins at its top and bottom are, in mm: layers times their height.
+    #[arg(long, default_value_t = Fill::default().skins)]
+    skins: f64,
     /// The size of the boxes the model is cut into, in mm. Two or more to the thinnest wall is best.
     #[arg(long)]
     cell: Option<f64>,
@@ -360,6 +370,11 @@ impl Bend {
             push: self.push,
             toward: self.toward,
             by,
+            fill: Fill {
+                infill: self.infill / 100.0,
+                walls: self.walls,
+                skins: self.skins,
+            },
         };
         let options = Options {
             cell: self.cell,

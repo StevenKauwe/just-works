@@ -26,6 +26,9 @@ pub struct Element {
     pub k: [[f64; 24]; 24],
     /// Strain (xx, yy, zz, and the doubled xy, yz, zx) at each of `PLACES` from the movements.
     pub strain: [[[f64; 24]; 6]; 6],
+    /// What sliding between layers counts for next to pulling them apart: their squares add up to the square of the
+    /// pull that is as hard on the bond.
+    pub slide: f64,
 }
 
 /// Strain from the gradient `g` of a shape, for a movement along `axis`.
@@ -107,6 +110,13 @@ impl Element {
                 })
             })
         });
-        Element { size, k, strain }
+        // A bond takes 1/√3 in shear of what it takes in tension (von Mises).
+        let slide = 3.0 * (c[4][4] / material.young.across).powi(2);
+        Element {
+            size,
+            k,
+            strain,
+            slide,
+        }
     }
 }

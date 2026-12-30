@@ -5,6 +5,7 @@
 //! and is stiff in its own turned frame (the "corotational" method): right for thin parts that bend by any angle, as
 //! long as the plastic itself is not stretched by more than some 10%.
 use crate::element::{Element, PLACES, side};
+use crate::fill::Fill;
 use crate::gpu::{Gpu, Loaded};
 use crate::grid::{Grid, NONE};
 use crate::parts::Triangle;
@@ -26,6 +27,8 @@ pub struct Case {
     /// Which way. The way stays the same however the part turns.
     pub toward: [f64; 3],
     pub by: Push,
+    /// What is inside it.
+    pub fill: Fill,
 }
 
 /// How hard, or how far.
@@ -109,8 +112,10 @@ pub struct Report {
     pub farthest: f64,
     /// How far any of it turns, in degrees.
     pub turned: f64,
-    /// The most it is stretched along any direction, and across its layers (which could pull apart).
+    /// The most it is stretched along any direction.
     pub stretched: Stretch,
+    /// The most its layers are pulled apart, with what slides them over one another counted as the pull that is as hard
+    /// on the bond between them.
     pub layers: Stretch,
     pub verdict: Verdict,
     /// How many times the push could grow before the plastic has all it takes once, if it all grew in step.
@@ -174,6 +179,7 @@ pub(crate) async fn bend(
     device: Choice,
 ) -> Result<Bent, Error> {
     material.check()?;
+    case.fill.check()?;
     let toward = unit(case.toward).ok_or_else(|| Error::new("the push needs a direction"))?;
     let (Push::Newtons(by) | Push::Millimetres(by)) = case.by;
     if !(by.is_finite() && by > 0.0) {
@@ -229,7 +235,7 @@ impl Model {
         toward: [f64; 3],
         cell: f64,
     ) -> Result<Model, Error> {
-        let mut voxels = Voxels::new(triangles, cell)?;
+        let mut voxels = Voxels::new(triangles, cell, &case.fill)?;
         let (min, max) = bounds(triangles);
         let slack = voxels.size.map(|s| s * 0.01);
         let place = |v: &Voxels, n: [u32; 3]| -> [f64; 3] {
@@ -269,6 +275,8 @@ impl Model {
             voxels.at.retain(|_| *each.next().expect("one for each"));
             let mut each = keep.iter();
             voxels.full.retain(|_| *each.next().expect("one for each"));
+            let mut each = keep.iter();
+            voxels.stiff.retain(|_| *each.next().expect("one for each"));
             grid = Grid::new(&voxels.at);
             still = held(&voxels, &grid);
         }
@@ -519,19 +527,20 @@ fn holding(model: &Model, element: &Element, u: &[f64], turns: &[Turn]) -> Vec<f
         .corners
         .par_iter()
         .zip(turns)
-        .zip(&model.voxels.full)
+        .zip(&model.voxels.stiff)
         .with_min_len(512)
-        .map(|((corners, turn), full)| {
+        .map(|((corners, turn), stiff)| {
             let d = own(&gather(corners, u), turn, element.size);
             let mut f = [0.0; 24];
             for (row, d) in element.k.iter().zip(d) {
                 (0..24).for_each(|i| f[i] += row[i] * d);
             }
-            let full = f64::from(*full);
+            let stiff = f64::from(*stiff);
             std::array::from_fn(|i| {
-                full * (0..3)
-                    .map(|m| turn[i % 3 * 3 + m] * f[i / 3 * 3 + m])
-                    .sum::<f64>()
+                stiff
+                    * (0..3)
+                        .map(|m| turn[i % 3 * 3 + m] * f[i / 3 * 3 + m])
+                        .sum::<f64>()
             })
         })
         .collect();
@@ -633,7 +642,7 @@ async fn attempt(
     let mut now = vec![STRAIGHT; grid.corners.len()];
     let mut force = 0.0;
     let mut built = now.clone();
-    let build = |turns: &[Turn]| Problem::new(grid, &voxels.full, element, turns, &model.free);
+    let build = |turns: &[Turn]| Problem::new(grid, &voxels.stiff, element, turns, &model.free);
     let mut ready = runner.ready(build(&now))?;
     let push = small(&model.push, &model.free);
     // The movements under one newton.
@@ -822,7 +831,8 @@ fn main_strain(e: &[f64; 6]) -> f64 {
 /// Boxes less full than this have no say in the most strain: they are only shavings.
 const HEARD: f32 = 0.4;
 
-/// For each box the most it is stretched any way, and across the layers, each with the face it is at.
+/// For each box the most it is stretched any way, and the most its layers are pulled apart or slid over one another,
+/// each with the face it is at.
 fn strains(model: &Model, element: &Element, u: &[f64], turns: &[Turn]) -> Vec<[(f64, usize); 2]> {
     model
         .grid
@@ -845,7 +855,9 @@ fn strains(model: &Model, element: &Element, u: &[f64], turns: &[Turn]) -> Vec<[
             for (place, strain) in element.strain.iter().enumerate() {
                 let e: [f64; 6] =
                     std::array::from_fn(|r| middle[r] + reach * (dot(&strain[r], &d) - middle[r]));
-                for (most, value) in most.iter_mut().zip([main_strain(&e), e[2]]) {
+                let slid = element.slide * (e[4] * e[4] + e[5] * e[5]);
+                let apart = (e[2].max(0.0).powi(2) + slid).sqrt();
+                for (most, value) in most.iter_mut().zip([main_strain(&e), apart]) {
                     if value > most.0 {
                         *most = (value, place);
                     }
@@ -899,16 +911,18 @@ fn tell(
                 + (f64::from(voxels.at[top.1][k]) + 0.5 + PLACES[top.2][k] * reach / 2.0)
                     * voxels.size[k]
         });
-        Stretch {
+        let infill = voxels.stiff[top.1] < 0.5 * voxels.full[top.1];
+        let most = Stretch {
             strain: top.0,
             at,
             often,
             once,
-        }
+        };
+        (most, infill)
     };
     let (often, once) = (material.strain_often, material.strain_once);
-    let stretched = most(0, often.along, once.along);
-    let layers = most(1, often.across, once.across);
+    let (stretched, core) = most(0, often.along, once.along);
+    let (layers, core_layers) = most(1, often.across, once.across);
     let part = |of: fn(&Stretch) -> f64| of(&stretched).max(of(&layers));
     let (use_often, use_once) = (part(|s| s.strain / s.often), part(|s| s.strain / s.once));
     let share = grid
@@ -937,6 +951,15 @@ fn tell(
             "{dropped} cells belong to pieces that nothing holds, and were left out: parts that only touch or push \
              on each other are not joined."
         ));
+    }
+    let core = match stretched.strain / stretched.once > layers.strain / layers.once {
+        true => core,
+        false => core_layers,
+    };
+    if core && use_often > 1.0 {
+        notes.push(
+            "It is the infill that gives way first: use more of it, or thicker walls.".into(),
+        );
     }
     if settled.share < 1.0 {
         notes.push(format!(

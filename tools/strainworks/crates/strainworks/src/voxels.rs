@@ -1,5 +1,6 @@
 //! A model as a block of equal boxes, each some share full of plastic.
 use crate::Error;
+use crate::fill::{self, Columns, Fill};
 use rayon::prelude::*;
 
 /// Lines through each box, along x and along y, that measure how full it is.
@@ -17,6 +18,8 @@ pub struct Voxels {
     /// Where the boxes with plastic in them are, by z, then y, then x, and how full each is, from 0 to 1.
     pub at: Vec<[u32; 3]>,
     pub full: Vec<f32>,
+    /// How stiff each is as a share of a solid box: as `full`, but for infill.
+    pub stiff: Vec<f32>,
 }
 
 pub fn bounds(triangles: &[[[f64; 3]; 3]]) -> ([f64; 3], [f64; 3]) {
@@ -33,7 +36,7 @@ pub fn bounds(triangles: &[[[f64; 3]; 3]]) -> ([f64; 3], [f64; 3]) {
 
 impl Voxels {
     /// Cut a model into boxes about `cell` mm a side. Shells that overlap are one solid.
-    pub fn new(triangles: &[[[f64; 3]; 3]], cell: f64) -> Result<Voxels, Error> {
+    pub fn new(triangles: &[[[f64; 3]; 3]], cell: f64, fill: &Fill) -> Result<Voxels, Error> {
         let (origin, max) = bounds(triangles);
         let extent: [f64; 3] = std::array::from_fn(|k| max[k] - origin[k]);
         if extent.iter().any(|&e| e.is_nan() || e <= 1e-6) {
@@ -59,12 +62,14 @@ impl Voxels {
                 row.push(t as u32);
             }
         }
-        let filled: Vec<Vec<([u32; 3], f32)>> = rows
+        type Row = (Vec<([u32; 3], f32)>, Vec<Vec<[f64; 2]>>);
+        let filled: Vec<Row> = rows
             .par_iter()
             .enumerate()
             .map(|(j, row)| {
                 let mut full = vec![0f32; nx * nz];
                 let mut hits: Vec<Vec<(f64, i32)>> = vec![Vec::new(); nx * LINES];
+                let mut spans: Vec<Vec<[f64; 2]>> = Vec::with_capacity(nx * LINES * LINES);
                 for line in 0..LINES {
                     let y = origin[1] + (j as f64 + place(line)) * size[1];
                     for &t in row {
@@ -84,6 +89,7 @@ impl Voxels {
                     for (i, hit) in hits.iter_mut().enumerate() {
                         hit.sort_by(|a, b| a.0.total_cmp(&b.0));
                         let mut inside = 0;
+                        let mut own: Vec<[f64; 2]> = Vec::new();
                         for pair in 0..hit.len().saturating_sub(1) {
                             inside += hit[pair].1;
                             if inside == 0 {
@@ -91,15 +97,21 @@ impl Voxels {
                             }
                             let [from, to] = [hit[pair].0, hit[pair + 1].0]
                                 .map(|z| ((z - origin[2]) / size[2]).clamp(0.0, nz as f64));
+                            match own.last_mut() {
+                                Some(last) if last[1] == from => last[1] = to,
+                                _ => own.push([from, to]),
+                            }
                             for k in from as usize..(to.ceil() as usize).min(nz) {
                                 let part = (to.min(k as f64 + 1.0) - from.max(k as f64)).max(0.0);
                                 full[k * nx + i / LINES] += part as f32;
                             }
                         }
                         hit.clear();
+                        spans.push(own);
                     }
                 }
-                full.iter()
+                let boxes = full
+                    .iter()
                     .enumerate()
                     .filter_map(|(n, &f)| {
                         let f = (f / (LINES * LINES) as f32).min(1.0);
@@ -107,24 +119,36 @@ impl Voxels {
                         let f = if f > 0.9999 { 1.0 } else { f };
                         (f >= LEAST).then_some(([(n % nx) as u32, j as u32, (n / nx) as u32], f))
                     })
-                    .collect()
+                    .collect();
+                (boxes, spans)
             })
             .collect();
-        let mut all: Vec<([u32; 3], f32)> = filled.into_iter().flatten().collect();
+        let (boxes, spans): (Vec<_>, Vec<_>) = filled.into_iter().unzip();
+        let mut all: Vec<([u32; 3], f32)> = boxes.into_iter().flatten().collect();
         all.par_sort_unstable_by_key(|([i, j, k], _)| (*k, *j, *i));
         if all.is_empty() {
             return Err(Error::new(
                 "there is nothing inside this model: is its surface closed?",
             ));
         }
-        let (at, full) = all.into_iter().unzip();
-        Ok(Voxels {
+        let (at, full): (Vec<[u32; 3]>, Vec<f32>) = all.into_iter().unzip();
+        let mut voxels = Voxels {
             origin,
             size,
             dims,
             at,
+            stiff: full.clone(),
             full,
-        })
+        };
+        if fill.infill < 1.0 {
+            let columns = Columns {
+                count: [nx * LINES, ny * LINES],
+                step: [size[0] / LINES as f64, size[1] / LINES as f64],
+                spans: spans.into_iter().flatten().collect(),
+            };
+            voxels.stiff = fill::stiffness(&voxels, &columns, fill);
+        }
+        Ok(voxels)
     }
 }
 
@@ -170,7 +194,7 @@ mod tests {
     #[test]
     fn a_block_is_full_and_a_cavity_and_an_overlap_count_once() {
         let mut part = block([1.0, 2.0, 3.0], [11.0, 6.0, 5.0]);
-        let v = Voxels::new(&part, 0.7).unwrap();
+        let v = Voxels::new(&part, 0.7, &Fill::SOLID).unwrap();
         assert_eq!(v.at.len(), v.dims.iter().product::<usize>());
         assert!(
             v.full.iter().all(|&f| f == 1.0),
@@ -178,7 +202,7 @@ mod tests {
         );
         // Another over half of it changes nothing.
         part.extend(block([1.0, 2.0, 3.0], [6.0, 6.0, 5.0]));
-        let twice = Voxels::new(&part, 0.7).unwrap();
+        let twice = Voxels::new(&part, 0.7, &Fill::SOLID).unwrap();
         assert_eq!(v.full, twice.full);
         // A hole inside: the same block, turned inside out.
         let hole = block([3.0, 3.0, 3.5], [9.0, 5.0, 4.5])
@@ -186,7 +210,7 @@ mod tests {
             .map(|[a, b, c]| [a, c, b]);
         let mut hollow = block([1.0, 2.0, 3.0], [11.0, 6.0, 5.0]);
         hollow.extend(hole);
-        let v = Voxels::new(&hollow, 0.25).unwrap();
+        let v = Voxels::new(&hollow, 0.25, &Fill::SOLID).unwrap();
         let volume = v.full.iter().map(|&f| f as f64).sum::<f64>() * v.size.iter().product::<f64>();
         assert!((volume - (80.0 - 12.0)).abs() < 0.2, "{volume}");
     }

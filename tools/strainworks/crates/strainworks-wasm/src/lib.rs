@@ -2,7 +2,9 @@
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 use std::str::FromStr;
-use strainworks::{Bent, Case, Choice, Clip, Material, Options, Pair, Part, Push, Region, Size};
+use strainworks::{
+    Bent, Case, Choice, Clip, Fill, Material, Options, Pair, Part, Push, Region, Size,
+};
 use wasm_bindgen::prelude::*;
 
 /// A model read from a file. Call `free()` when done with it.
@@ -17,6 +19,7 @@ struct Asked {
     hold: Vec<String>,
     push: String,
     toward: [f64; 3],
+    fill: Option<Fill>,
     newtons: Option<f64>,
     mm: Option<f64>,
     cell: Option<f64>,
@@ -53,7 +56,7 @@ impl Model {
     }
 
     /// Hold it, push it, and see: `{hold: ["z=min"], push: "near=0,0,20,3", toward: [1, 0, 0], newtons: 10}`, or `mm`
-    /// in place of `newtons`, with `material`, `cell`, `cells` and `compare` if wanted. `device` is "auto" (the
+    /// in place of `newtons`, with `material`, `fill: {infill: 0.15, walls: 0.85, skins: 1}`, `cell`, `cells` and `compare` if wanted. `device` is "auto" (the
     /// default), "cpu" or "gpu".
     pub async fn bend(&self, options: JsValue, device: Option<String>) -> Result<Bend, JsError> {
         let part = Rc::clone(&self.0);
@@ -69,6 +72,7 @@ impl Model {
             push: region(&asked.push)?,
             toward: asked.toward,
             by,
+            fill: asked.fill.unwrap_or_default(),
         };
         let usual = Options::default();
         let options = Options {

@@ -43,4 +43,4 @@ export function example() {
 }
 
 /** How the example is held and pushed: its back on the wall, a bag in the bend. */
-export const exampleCase = { hold: 'x=min', spot: [14, 4, 6], toward: [0, -1, 0], radius: 3.5, newtons: 60, material: 'petg' };
+export const exampleCase = { hold: 'x=min', spot: [14, 4, 6], toward: [0, -1, 0], radius: 3.5, newtons: 20, material: 'petg' };

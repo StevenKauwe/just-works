@@ -55,7 +55,7 @@ try {
   const page = await open({ width: 1240, height: 900 }, "light");
   console.log(`page: ${await page.locator("#status").textContent()}`);
   await shot(page, "bend");
-  assert.equal(await number(page, "facts", "Push"), 60);
+  assert.equal(await number(page, "facts", "Push"), 20);
   const stiff = await number(page, "facts", "Stiffness");
   // The colour of strained plastic is on the canvas.
   const warm = () => page.evaluate(() => {
@@ -69,7 +69,11 @@ try {
     return count;
   });
   const before = await warm();
-  assert.ok(before > 1000, `strain is drawn in colour: ${before}`);
+  const slide = (to) => page.locator("#amount").fill(String(to));
+  await slide(0);
+  assert.equal(await warm(), 0, "at rest nothing is strained");
+  await slide(1);
+  assert.ok(before > 100 && (await warm()) === before, `strain is drawn in colour: ${before}`);
   // It is drawn again after the browser takes the canvas's GPU memory away, as it may at any time.
   await page.evaluate(() => new Promise((done) => {
     const lose = window.viewer.gl.getExtension("WEBGL_lose_context");
@@ -79,7 +83,7 @@ try {
   }));
   assert.equal(await warm(), before);
 
-  // A push a sixtieth as hard gives the same stiffness, near enough.
+  // A push a twentieth as hard gives the same stiffness, near enough.
   await page.locator("#much").fill("1");
   assert.ok(!(await page.locator("#result").isVisible()), "an old answer is taken away");
   await page.getByRole("button", { name: "Push it", exact: true }).click();
@@ -97,12 +101,19 @@ try {
   await page.locator("#push").selectOption("x=max");
   await page.locator("#toward").selectOption("0,0,-1");
   await page.locator("#material").selectOption("pla");
+  await page.locator("#infill").fill("100");
   await page.getByRole("button", { name: "Push it", exact: true }).click();
   await solved(page);
   // A beam held at one end: 3EI/L³, less a little for shear.
   const beam = (3 * 2680 * ((10 * 5 ** 3) / 12)) / 60 ** 3;
   assert.ok(Math.abs((await number(page, "facts", "Stiffness")) / beam - 1) < 0.05);
   await shot(page, "beam");
+  const solid = await number(page, "facts", "Stiffness");
+  await page.locator("#infill").fill("15");
+  await page.getByRole("button", { name: "Push it", exact: true }).click();
+  await solved(page);
+  const filled = await number(page, "facts", "Stiffness");
+  assert.ok(filled < 0.95 * solid && filled > 0.4 * solid, `with infill ${filled}, solid ${solid}`);
   await page.setInputFiles("#file", file("notes.stl", "hello"));
   await page.getByText(/notes.stl: .*not an STL or a 3MF/).waitFor();
   await page.getByRole("button", { name: "Push it", exact: true }).click();

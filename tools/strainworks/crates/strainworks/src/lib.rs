@@ -16,6 +16,7 @@
 mod bend;
 mod dense;
 mod element;
+mod fill;
 mod gpu;
 mod grid;
 mod levels;
@@ -29,6 +30,7 @@ mod strip;
 mod voxels;
 
 pub use bend::{Bent, Case, Doubt, Options, Push, Report, Shape, Stretch, Verdict};
+pub use fill::Fill;
 pub use jw_device::{Choice, Ran};
 pub use material::{Material, Pair};
 pub use parts::Triangle;

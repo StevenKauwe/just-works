@@ -202,11 +202,12 @@ async function go() {
   if (!push) return say('Click on the part where it is pushed.');
   const much = $('much').valueAsNumber;
   const by = { newtons: { newtons: much }, kilograms: { newtons: much * 9.80665 }, mm: { mm: much } }[$('unit').value];
+  const fill = { infill: $('infill').valueAsNumber / 100, walls: $('walls').valueAsNumber, skins: $('skins').valueAsNumber };
   const id = ++asked;
   busy(true);
   say('Bending it…');
   try {
-    const bent = await parts('bend', { file, options: { material: $('material').value, hold, push, toward: toward(), ...by } });
+    const bent = await parts('bend', { file, options: { material: $('material').value, hold, push, toward: toward(), fill, ...by } });
     if (id === asked) tell(bent);
   } catch (error) {
     if (id === asked) say(`${error.message}.`);
@@ -276,7 +277,7 @@ $('example').addEventListener('click', openExample);
 $('whole').addEventListener('click', () => viewer?.whole());
 $('click-hold').addEventListener('click', () => clicks('hold'));
 $('click-push').addEventListener('click', () => clicks('push'));
-for (const id of ['material', 'hold', 'push', 'toward', 'much', 'unit', 'radius']) $(id).addEventListener('input', changed);
+for (const id of ['material', 'hold', 'push', 'toward', 'much', 'unit', 'radius', 'infill', 'walls', 'skins']) $(id).addEventListener('input', changed);
 for (const id of ['hold', 'push']) $(id).addEventListener('input', () => { if ($(id).value === 'spots') clicks(id); });
 $('amount').addEventListener('input', () => { stop(); pose(); });
 $('true-size').addEventListener('input', pose);

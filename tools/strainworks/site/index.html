@@ -53,6 +53,9 @@
             <label>Pushed at <select id="push"></select></label>
             <label>Direction <select id="toward"></select></label>
             <label>Push <span class="pair"><input id="much" type="number" min="0" step="any" value="60" required><select id="unit" aria-label="Unit"><option value="newtons">N</option><option value="kilograms">kg</option><option value="mm">mm</option></select></span></label>
+            <label>Infill (%) <input id="infill" type="number" min="0" max="100" step="any" value="15" required></label>
+            <label>Walls (mm) <input id="walls" type="number" min="0" step="any" value="0.85" required></label>
+            <label>Top and bottom (mm) <input id="skins" type="number" min="0" step="any" value="1" required></label>
             <label>Spot radius (mm) <input id="radius" type="number" min="0.1" step="any" value="5" required></label>
           </div>
           <button class="button main" id="go" type="submit">Push it</button>
@@ -65,7 +68,7 @@
         </section>
       </div>
     </div>
-    <p class="muted foot">The layers are taken to lie flat, the way the model sits in its file, and the plastic to be solid: with sparse infill the part is weaker. Real prints vary by tens of percent, so leave a margin.</p>
+    <p class="muted foot">The layers are taken to lie flat, the way the model sits in its file, and what is thinner than its walls to be solid. Real prints vary by tens of percent, so leave a margin.</p>
   </main>
 
   <main id="clip" role="tabpanel" aria-labelledby="tab-clip" hidden>

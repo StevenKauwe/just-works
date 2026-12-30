@@ -11,7 +11,7 @@ owner's machine.
 ## On the command line
 
 ```sh
-just strainworks cli bend hook.stl --hold x=min --push near=14,4,6,3.5 --toward=-y --newtons 60 --material petg
+just strainworks cli bend hook.stl --hold x=min --push near=14,4,6,3.5 --toward=-y --newtons 20 --material petg --infill 15
 just strainworks cli snap --length 15 --thickness 1.5 --width 6 --catch 1 --material petg
 just strainworks cli gauge --out ring.stl                                     # print it, let it cool, measure it
 just strainworks cli measure outside=100:99.70 inside=80:79.58 height=40:39.88
@@ -34,6 +34,9 @@ mistake in the command. `bend` keeps `report.json` and the bent shape, `bent.stl
 `--hold` can be given several times. `--toward` is `-z`, `+x` or `1,0,-2`. The push is `--newtons`, or `--mm` to move the
 place so far and see what force that takes. The model lies the way it is printed: its layers are flat in x and y.
 
+`--infill` (15%), `--walls` (0.85 mm) and `--skins` (1 mm, top and bottom) say how it is filled, as in the slicer. What is
+thinner than its walls is solid, and `--infill 100` is solid all through.
+
 ## In a browser
 
 ```js
@@ -41,7 +44,8 @@ import init, { Model, snap, shrinkage } from './pkg/strainworks_wasm.js';
 await init();
 
 const model = new Model(new Uint8Array(await file.arrayBuffer())); // throws an Error saying why it can't be read
-const bent = await model.bend({ hold: ['x=min'], push: 'z=max', toward: [0, 0, -1], newtons: 20, material: 'petg' });
+const bent = await model.bend({ hold: ['x=min'], push: 'z=max', toward: [0, 0, -1], newtons: 20,
+  material: 'petg', fill: { infill: 0.15, walls: 0.85, skins: 1 } });
 const { verdict, moved, margin } = bent.report();                  // "springs-back", "once" or "too-much"; mm; times
 const { positions, share } = bent.shape(1);                        // triangles to draw, and the strain at each corner
 bent.free();
@@ -58,13 +62,14 @@ the demo page into `dist/`, for any static host.
 ## In Rust
 
 ```rust
-use strainworks::{Case, Choice, Material, Options, Part, Push};
+use strainworks::{Case, Choice, Fill, Material, Options, Part, Push};
 let part = Part::read(&std::fs::read("hook.stl")?)?;
 let case = Case {
     hold: vec!["x=min".parse()?],
     push: "z=max".parse()?,
     toward: [0.0, 0.0, -1.0],
     by: Push::Newtons(20.0),
+    fill: Fill { infill: 0.15, walls: 0.85, skins: 1.0 },
 };
 let petg = Material::named("petg").unwrap();
 let bent = pollster::block_on(part.bend(&petg, &case, &Options::default(), Choice::Auto))?;
@@ -77,7 +82,7 @@ println!("{:.2} mm, {:?}", bent.report.moved, bent.report.verdict);
 |---|---|
 | `force`, `moved`, `stiffness` | newtons, how far the pushed place goes that way in mm, and the one over the other |
 | `farthest`, `turned` | how far any of the part moves, and how far any of it turns, in degrees |
-| `stretched`, `layers` | the most it is stretched any way, and across its layers; where; and what the plastic takes |
+| `stretched`, `layers` | the most it is stretched any way, and the most its layers are pulled apart or slid over one another; where; and what the plastic takes |
 | `verdict` | `springs-back` every time, `once` (a few times, but it may stay bent), `too-much` |
 | `margin` | how many times the push could grow before the plastic gives way, if it all grew in step |
 | `share` | how much of the push this is under: 1, or less when the plastic gave way so long before that going on would say nothing |
@@ -114,7 +119,8 @@ for: shrinkage, and contour and hole compensation. Use either the slicer's setti
 1. **Cut into boxes.** The part becomes a block of equal boxes, 150,000 by default, each some share full, measured along
    lines through it. Overlapping shells are one solid.
 2. **Balance.** Each box resists as an 8-corner brick that can also curve, so a wall one box thick still bends rightly,
-   and is stiffer along the layers than across. Conjugate gradients find the movements at which every corner is in
+   and is stiffer along the layers than across. Infill counts as its density squared of solid plastic, the law of foams
+   and lattices whose struts bend. Conjugate gradients find the movements at which every corner is in
    balance, helped by coarser and coarser copies of the part (smoothed-aggregation multigrid).
 3. **Bend far.** Boxes are followed as they turn, and the balance is found again until it no longer changes, in steps
    for a large push. It stops once the plastic is strained three times beyond breaking.
@@ -131,6 +137,7 @@ friction formula of the design guides.
 | A strip held at one end, 1 to 4 boxes thick (beam theory) | under 1% |
 | A strip bent until its end has moved 71% of its length (the published elastica table) | under 0.4% in movement, 2% in force |
 | A quarter ring (curved-beam formula) | under 4% |
+| How much longer a longer bar with walls, skins and 30% infill gets (the three side by side) | under 1% |
 | The GPU against the CPU | under 0.001% |
 
 `just strainworks check` runs these and the WebAssembly in Node against the command line; `just strainworks browser` runs
@@ -138,7 +145,8 @@ the page in Chromium. **Nothing has been checked against a real print yet.**
 
 ## What it can't know
 
-- **Infill.** The plastic is taken as solid. A part with sparse infill is softer and weaker.
+- **Your infill's pattern.** Infill is one soft stuff here, the same every way; a real pattern is stiffer one way than
+  another. It is judged by how far it is stretched as a whole, not strut by strut.
 - **Your print.** Layers stick more or less with heat, speed and damp. Expect tens of percent between prints, and leave
   a margin.
 - **Plastic past its limit.** It stays elastic here for ever; past `once` a real part is softer than reckoned.
@@ -148,11 +156,35 @@ the page in Chromium. **Nothing has been checked against a real print yet.**
 - **Parts that touch.** Pieces that only rest on each other are not joined, and nothing stops them passing through.
 - **Warping** as a part cools on the bed. It is planned, after layer strength.
 
+## Next to other tools
+
+From their own pages in December 2026; none was run side by side with StrainWorks.
+
+| | Runs in | Walls and infill | Between layers | Bends far | Checked against prints | Licence |
+|---|---|---|---|---|---|---|
+| **StrainWorks** | browser, command line, Rust | yes | pull and shear | yes | not yet | MIT OR Apache-2.0 |
+| [Feather](https://github.com/sphamba/feather) | browser | yes | not stated | yes; also contact and yielding | not found | GPL-3.0 |
+| [LAMINAX](https://github.com/nickalma/laminax) | a local server | from the G-code, bead by bead | pull and shear | no | yes, published coupons | MIT |
+| [STORMFEA](https://github.com/micahtstoll-ai/STORMFEA) | a local server | yes | pull and shear | not stated | not found | MIT |
+
+LAMINAX knows most about a print that is already sliced: use it when the infill's pattern matters. Feather takes more
+kinds of loading. StrainWorks is for a quick answer while you draw, on a page or in a script, and adds clips and
+shrinkage. No code was taken from any of them.
+
+## Where the methods are from
+
+- Bricks that can also curve: Taylor, Beresford and Wilson, 1976. Smoothed-aggregation multigrid: Vaněk, Mandel and
+  Brezina, 1996. Mixing of rounds: Anderson, 1965.
+- Infill: Gibson and Ashby, *Cellular Solids*. Published fits for printed gyroids have exponents near 2.
+- Between layers, pull and shear are added as squares; the bond takes 1/√3 in shear of what it takes in tension.
+- Clips: the cantilever and friction formulas, and the 60% rule for repeated use, of Bayer's snap-fit guide. BASF's also
+  allows for a wall that gives under the arm; here the wall is stiff, which overstates the strain.
+
 ## Speed
 
-A block of 180,000 boxes bent twice, on a Core i7-11700K (16 threads) and an RTX 3090, with the machine busy with other work (load average
-about 55, so an idle one is quicker): 8.8 s with the GPU, 19.4 s on the CPU. The page's example hook in Chromium on the
-same busy machine: 127,566 boxes on the GPU in 12 s, or 27,192 on one CPU thread in 13 s. Under 10,000 boxes the CPU is
+A solid block of 180,000 boxes bent twice, on a Core i7-11700K (16 threads) and an RTX 3090, with the machine busy with other work (load average
+about 55, so an idle one is quicker): 8.8 s with the GPU, 19.4 s on the CPU. The page's example hook, solid, in Chromium on
+the same busy machine: 127,566 boxes on the GPU in 12 s, or 27,192 on one CPU thread in 13 s. Under 10,000 boxes the CPU is
 quicker, and `auto` uses it.
 
 ## Licences

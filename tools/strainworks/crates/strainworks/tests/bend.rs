@@ -1,5 +1,7 @@
 //! Bent parts against answers that are known without a computer.
-use strainworks::{Bent, Case, Choice, Material, Options, Pair, Part, Push, Triangle, Verdict};
+use strainworks::{
+    Bent, Case, Choice, Fill, Material, Options, Pair, Part, Push, Triangle, Verdict,
+};
 
 /// A box from one corner to the other.
 fn block(min: [f64; 3], max: [f64; 3]) -> Vec<Triangle> {
@@ -43,6 +45,7 @@ fn case(hold: &str, push: &str, toward: [f64; 3], by: Push) -> Case {
         push: push.parse().unwrap(),
         toward,
         by,
+        fill: Fill::SOLID,
     }
 }
 
@@ -331,6 +334,7 @@ fn far_beyond_the_plastic_it_stops_and_says_so() {
             push: "x=max".parse().unwrap(),
             toward: [0.0, 0.0, -1.0],
             by: Push::Newtons(newtons),
+            fill: Fill::SOLID,
         };
         let options = Options {
             cells: 2000,
@@ -348,4 +352,68 @@ fn far_beyond_the_plastic_it_stops_and_says_so() {
     // Not so far beyond that it says nothing of where the part breaks.
     let most = huge.stretched.strain / huge.stretched.once;
     assert!((3.0..9.0).contains(&most), "{most}");
+}
+
+/// A bar with walls, skins and infill side by side is as stiff as the three together. How much longer a longer bar gets
+/// leaves out what happens at the ends, where the infill bulges.
+#[test]
+fn walls_and_infill_carry_their_share() {
+    let fill = Fill {
+        infill: 0.3,
+        walls: 2.0,
+        skins: 1.0,
+    };
+    let give = |long: f64, toward, fill| {
+        let push = Case {
+            fill,
+            ..case("x=min", "x=max", toward, Push::Newtons(1.0))
+        };
+        let bar = block([0.0; 3], [long, 20.0, 10.0]);
+        let r = bend(&bar, &even(1000.0, 0.0), &push, &cells(1.0)).report;
+        r.moved / r.force
+    };
+    let along = [1.0, 0.0, 0.0];
+    let pulled = |fill| (give(80.0, along, fill) - give(40.0, along, fill)) / 40.0;
+    near(pulled(Fill::SOLID), 1.0 / (1000.0 * 200.0), 0.002);
+    let (core, soft) = (16.0 * 8.0, 0.3 * 0.3);
+    near(
+        pulled(fill),
+        1.0 / (1000.0 * (200.0 - core * (1.0 - soft))),
+        0.01,
+    );
+    // Bent, the skins do most of the work; the infill gives way sideways too, so it is softer than beam theory says.
+    let share = 1.0 - 16.0 * 8f64.powi(3) / (20.0 * 1000.0) * (1.0 - soft);
+    let got = give(80.0, DOWN, Fill::SOLID) / give(80.0, DOWN, fill);
+    assert!(
+        got < share * 1.01 && got > share * 0.85,
+        "{got} and {share}"
+    );
+}
+
+/// A stubby bar shears its infill, and says so.
+#[test]
+fn it_says_when_the_infill_gives_way_first() {
+    let pla = Material::named("pla").unwrap();
+    let bar = block([0.0; 3], [20.0, 20.0, 10.0]);
+    for (fill, blamed) in [(Fill::default(), true), (Fill::SOLID, false)] {
+        let push = Case {
+            fill,
+            ..case("x=min", "x=max", DOWN, Push::Newtons(1500.0))
+        };
+        let r = bend(&bar, &pla, &push, &cells(0.8)).report;
+        assert_eq!(r.notes.join(" ").contains("infill"), blamed, "{r:?}");
+    }
+}
+
+/// A low block whose top is pushed along: its layers slide, and nothing pulls them apart in the middle.
+#[test]
+fn layers_slide_as_well_as_pull_apart() {
+    let slab = block([0.0; 3], [40.0, 40.0, 4.0]);
+    let push = case("z=min", "z=max", [1.0, 0.0, 0.0], Push::Millimetres(0.04));
+    let layers = bend(&slab, &even(1000.0, 0.0), &push, &cells(1.0))
+        .report
+        .layers;
+    // A slope of 0.01 is a stress of 500 × 0.01, as hard on the bond as √3 times that in tension.
+    let slid = 0.01 * 500.0 * 3f64.sqrt() / 1000.0;
+    assert!(layers.strain > 0.95 * slid, "{layers:?} and {slid}");
 }
