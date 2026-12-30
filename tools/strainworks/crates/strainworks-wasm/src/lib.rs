@@ -1,0 +1,189 @@
+//! strainworks for JavaScript: `new Model(bytes)` then `await model.bend({...})`, `snap(clip)`, and `shrinkage(sizes)`.
+use serde::{Deserialize, Serialize};
+use std::rc::Rc;
+use std::str::FromStr;
+use strainworks::{
+    Bent, Case, Choice, Clip, Fill, Material, Options, Pair, Part, Push, Region, Size,
+};
+use wasm_bindgen::prelude::*;
+
+/// A model read from a file. Call `free()` when done with it.
+#[wasm_bindgen]
+pub struct Model(Rc<Part>);
+
+/// What `bend` takes. One of `newtons` and `mm`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Asked {
+    material: Option<Plastic>,
+    hold: Vec<String>,
+    push: String,
+    toward: [f64; 3],
+    fill: Option<Fill>,
+    newtons: Option<f64>,
+    mm: Option<f64>,
+    cell: Option<f64>,
+    cells: Option<usize>,
+    compare: Option<bool>,
+}
+
+/// A material by name, or all of its figures.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Plastic {
+    Name(String),
+    Own(Box<Material>),
+}
+
+#[wasm_bindgen]
+impl Model {
+    /// Read the bytes of an STL or 3MF file. Throws an Error that says what is wrong with it.
+    #[wasm_bindgen(constructor)]
+    pub fn new(bytes: &[u8]) -> Result<Model, JsError> {
+        Ok(Model(Rc::new(Part::read(bytes).map_err(told)?)))
+    }
+
+    /// The lowest and highest x, y and z: six numbers, in mm.
+    pub fn bounds(&self) -> Vec<f64> {
+        let (low, high) = self.0.bounds();
+        [low, high].concat()
+    }
+
+    /// The corners of the triangles, nine numbers to each, to draw it with.
+    pub fn positions(&self) -> Vec<f32> {
+        let corners = self.0.triangles().iter().flatten().flatten();
+        corners.map(|&c| c as f32).collect()
+    }
+
+    /// Hold it, push it, and see: `{hold: ["z=min"], push: "near=0,0,20,3", toward: [1, 0, 0], newtons: 10}`, or `mm`
+    /// in place of `newtons`, with `material`, `fill: {infill: 0.15, walls: 0.85, skins: 1}`, `cell`, `cells` and `compare` if wanted. `device` is "auto" (the
+    /// default), "cpu" or "gpu".
+    pub async fn bend(&self, options: JsValue, device: Option<String>) -> Result<Bend, JsError> {
+        let part = Rc::clone(&self.0);
+        let asked: Asked = serde_wasm_bindgen::from_value(options)?;
+        let by = match (asked.newtons, asked.mm) {
+            (Some(force), None) => Push::Newtons(force),
+            (None, Some(far)) => Push::Millimetres(far),
+            _ => return Err(JsError::new("give one of newtons and mm")),
+        };
+        let region = |text: &String| Region::from_str(text).map_err(told);
+        let case = Case {
+            hold: asked.hold.iter().map(region).collect::<Result<_, _>>()?,
+            push: region(&asked.push)?,
+            toward: asked.toward,
+            by,
+            fill: asked.fill.unwrap_or_default(),
+        };
+        let usual = Options::default();
+        let options = Options {
+            cell: asked.cell,
+            cells: asked.cells.unwrap_or(usual.cells),
+            compare: asked.compare.unwrap_or(usual.compare),
+        };
+        let choice = Choice::from_str(device.as_deref().unwrap_or("auto")).map_err(told)?;
+        let material = plastic(asked.material)?;
+        let bent = part.bend(&material, &case, &options, choice).await;
+        let bent = bent.map_err(told)?;
+        Ok(Bend { part, bent })
+    }
+
+    /// An STL of it made larger, for a plastic that shrinks by the shares `along` the bed and `across` the layers.
+    pub fn scaled(&self, along: f64, across: f64) -> Result<Vec<u8>, JsError> {
+        let by = strainworks::factors(Pair { along, across });
+        Ok(self.0.scaled(by).map_err(told)?.stl())
+    }
+}
+
+/// A part that was bent. Call `free()` when done with it.
+#[wasm_bindgen]
+pub struct Bend {
+    part: Rc<Part>,
+    bent: Bent,
+}
+
+/// Triangles to draw: nine numbers to each in `positions`, and for every corner in `share` the strain there as a share
+/// of what the plastic takes once.
+#[wasm_bindgen(getter_with_clone)]
+pub struct Shape {
+    pub positions: Vec<f32>,
+    pub share: Vec<f32>,
+}
+
+#[wasm_bindgen]
+impl Bend {
+    /// The report of the README, as plain objects, with the `device` that ran.
+    pub fn report(&self) -> Result<JsValue, JsError> {
+        #[derive(Serialize)]
+        struct Ran<'a> {
+            #[serde(flatten)]
+            report: &'a strainworks::Report,
+            device: &'a strainworks::Ran,
+        }
+        to_js(&Ran {
+            report: &self.bent.report,
+            device: &self.bent.device,
+        })
+    }
+
+    /// Its shape with the movements made `scale` times as large: 1 is what happens, 0 is at rest. The triangles come in
+    /// the same order whatever the scale.
+    pub fn shape(&self, scale: f64) -> Shape {
+        let shape = self.bent.shape(self.part.triangles(), scale);
+        Shape {
+            positions: shape.positions,
+            share: shape.share,
+        }
+    }
+}
+
+/// Check a clip: `{length, thickness, width, catch}` in mm, and any of the README's other sizes.
+#[wasm_bindgen]
+pub fn snap(clip: JsValue, material: JsValue) -> Result<JsValue, JsError> {
+    let clip: Clip = serde_wasm_bindgen::from_value(clip)?;
+    let given: Option<Plastic> = serde_wasm_bindgen::from_value(material)?;
+    to_js(&clip.check(&plastic(given)?).map_err(told)?)
+}
+
+/// Shrinkage from a test print: `[{what: "outside" | "inside" | "height", drawn, measured}]` in mm.
+#[wasm_bindgen]
+pub fn shrinkage(sizes: JsValue) -> Result<JsValue, JsError> {
+    let sizes: Vec<Size> = serde_wasm_bindgen::from_value(sizes)?;
+    to_js(&strainworks::Shrinkage::from_sizes(&sizes).map_err(told)?)
+}
+
+/// The STL of the test print shrinkage is measured on.
+#[wasm_bindgen]
+pub fn gauge() -> Vec<u8> {
+    strainworks::gauge().stl()
+}
+
+/// The plastics known by name, with where their figures are from.
+#[wasm_bindgen]
+pub fn materials() -> Result<JsValue, JsError> {
+    let all = Material::NAMES.iter().filter_map(|n| Material::named(n));
+    to_js(&all.collect::<Vec<_>>())
+}
+
+fn plastic(given: Option<Plastic>) -> Result<Material, JsError> {
+    let name = match given {
+        Some(Plastic::Own(material)) => {
+            material.check().map_err(told)?;
+            return Ok(*material);
+        }
+        Some(Plastic::Name(name)) => name,
+        None => Material::NAMES[0].to_owned(),
+    };
+    Material::named(&name).ok_or_else(|| {
+        let known = Material::NAMES.join(", ");
+        JsError::new(&format!("{name:?} is not a material: use one of {known}"))
+    })
+}
+
+fn told(error: impl ToString) -> JsError {
+    JsError::new(&error.to_string())
+}
+
+/// Plain objects, as JSON.parse would give.
+fn to_js(value: &impl Serialize) -> Result<JsValue, JsError> {
+    Ok(value.serialize(&serde_wasm_bindgen::Serializer::json_compatible())?)
+}

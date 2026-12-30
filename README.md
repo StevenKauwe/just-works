@@ -59,6 +59,7 @@ shows it, and `jw queue run gpu -- <command>` puts any command in it: [docs/queu
 | [SearchWorks](tools/searchworks) | Full-text search for a static site with no server: one index file built when you publish, searched on the reader's device as they type, natively or in the browser. |
 | [SheetWorks](tools/sheetworks) | Workbooks as the way in: a reviewed JSON mapping, with Starlark for what a mapping can't say, reads a sheet into typed rows, makes every assumption a visible knob column and plans the exact cells to write back, natively or in the browser. |
 | [SpeechWorks](tools/speechworks) | Local speech in Rust, natively and in the browser: live dictation and word-timed file transcription with Moonshine, and long-form text to speech with Kokoro. |
+| [StrainWorks](tools/strainworks) | How a printed part bends, shrinks and snaps, before you print it: push on an STL or 3MF, check a clip, make up for cooling, natively or in the browser. |
 
 Each tool lives in `tools/<tool>/`, with a `tool.toml`, a `justfile` and its crates in `crates/`.
 [docs/adding-a-tool.md](docs/adding-a-tool.md) is the whole contract. Plans: [ROADMAP.md](ROADMAP.md).
