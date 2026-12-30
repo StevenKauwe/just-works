@@ -29,7 +29,7 @@ and scatter tables; the formulas under them and [Figures](#figures) (heads) can 
 | `varnish` | Number multiplying the lit paint's chroma | 1.2 |
 | `body` | Number controlling paint thickness and relief lighting | 0.4 |
 
-Numbers must be finite. The reader rejects unknown fields. A pass has a required string `name`, an optional boolean `dry` (default false) and a required array `items`. Each item is an object with one key, `stroke`, `fill`, `scatter` or `stream`. Inside any of these four objects, optional `id` is a nonempty string unique among all items in all passes. Optional `on` names a figure solid as `"<figure>.<solid>"`, including a solid added with `attach`. Both fields are checked in static programs. They affect the painting only when evaluating a timeline. A program may expand to at most 200,000 brushstrokes across all passes.
+Numbers must be finite. The reader rejects unknown fields and repeated names in the palette, brushes, regions and figures maps. A pass has a required string `name`, an optional boolean `dry` (default false) and a required array `items`. Each item is an object with one key, `stroke`, `fill`, `scatter` or `stream`. Inside any of these four objects, optional `id` is a nonempty string unique among all items in all passes. Optional `on` names a figure solid as `"<figure>.<solid>"`, including a solid added with `attach`. Both fields are checked in static programs. They affect the painting only when evaluating a timeline. A program may expand to at most 200,000 brushstrokes across all passes.
 
 ## Colours
 
