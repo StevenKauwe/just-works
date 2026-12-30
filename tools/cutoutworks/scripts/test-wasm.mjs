@@ -25,7 +25,7 @@ let first;
 async function check({ Engine, Packer, weights }, threads, memory) {
   assert.equal(weights().packed.bytes, network.length);
   assert.throws(() => new Packer().push(Buffer.from("<!doctype html>")), /not a safetensors file/);
-  assert.throws(() => new Packer().finish(), /0 bytes, not the pinned/);
+  assert.throws(() => new Packer().finish(), { kind: "weights", message: /0 bytes, not the pinned/ });
   await assert.rejects(Engine.load(new Uint8Array(3)), /3 bytes, not the pinned/);
   await assert.rejects(Engine.load(network, "gpu"), /no GPU adapter/);
   await assert.rejects(Engine.load(network, "tpu"), /is not a device/);
@@ -49,10 +49,10 @@ async function check({ Engine, Packer, weights }, threads, memory) {
   assert.deepEqual(mask.pixels, first);
   cutout.free();
 
-  await assert.rejects(engine.cut(wall), /no clear subject/);
+  await assert.rejects(engine.cut(wall), { kind: "no-subject", message: /no clear subject/ });
   await assert.rejects(engine.cut(huge), /limit/i);
-  await assert.rejects(engine.cut(new Uint8Array([1, 2, 3])), /not a JPEG, PNG or WebP/);
-  await assert.rejects(engine.cut(photo.subarray(0, photo.length / 2)), Error);
+  await assert.rejects(engine.cut(new Uint8Array([1, 2, 3])), { kind: "not-image", message: /not a JPEG, PNG or WebP/ });
+  await assert.rejects(engine.cut(photo.subarray(0, photo.length / 2)), { kind: "damaged" });
   await assert.rejects(engine.cut(photo, "jpeg"), /can't be transparent/);
   await assert.rejects(engine.cut(photo, "gif"), Error);
   await assert.rejects(engine.cut(photo, "webp", 0), /between 1 and 100/);

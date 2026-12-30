@@ -10,8 +10,8 @@ locally in Rust or as WebAssembly in a browser, so the original can stay on your
 ## In a browser
 
 `just imageworks wasm` builds `pkg/web/`; serve it at `./pkg/` beside your script. `just imageworks web` builds a demo
-page into `dist/`: drop photos on it, choose a size and format, download the results. `just imageworks browser`
-tests that page in Chromium; it needs Playwright.
+page into `dist/`: drop photos on it, choose a size and format, download the results one by one or
+together in a .zip. `just imageworks browser` tests that page in Chromium; it needs Playwright and python3.
 
 `just imageworks threads` builds `pkg-threaded/`, the same engine on every core, for pages that are cross-origin
 isolated (served with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`).

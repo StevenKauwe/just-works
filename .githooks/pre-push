@@ -1,0 +1,3 @@
+#!/bin/sh
+# Refuse to publish a commit made with a private address: cherry-pick, rebase and merge run no pre-commit hook.
+exec scripts/privacy-check.py --push

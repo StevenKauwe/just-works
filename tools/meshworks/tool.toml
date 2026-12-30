@@ -1,0 +1,3 @@
+summary = "Will this 3D model print? STL and 3MF checked layer by layer: what starts in mid-air, hangs too far, bridges too long or is too thin, natively or in WebAssembly."
+needs = []
+web = "dist"

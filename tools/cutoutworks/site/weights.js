@@ -3,21 +3,38 @@
 const open = () => globalThis.caches?.open('cutoutworks');
 const place = (packed) => new URL(`/${packed.file}?sha256=${packed.sha256}`, location.origin).href;
 
+async function find(engine) {
+  try {
+    return await (await open())?.match(place(engine.weights().packed));
+  } catch (error) {
+    // This browser may keep nothing for the site.
+    console.warn(`the network could not be looked up: ${error.message}`);
+  }
+}
+
 /** The packed weights if this site has kept them. `engine` is the WebAssembly module, already initialised. */
 export async function kept(engine) {
-  const found = await (await open())?.match(place(engine.weights().packed));
+  const found = await find(engine);
   return found && new Uint8Array(await found.arrayBuffer());
 }
 
-/** Fetch, pack and keep them. `progress` is told how much of the download is done, 0 to 1. */
+/** Whether this site has kept them, without reading them. */
+export const isKept = async (engine) => Boolean(await find(engine));
+
+/**
+ * Fetch, pack and keep them. `progress` is told how much of the download is done, 0 to 1. Throws an Error whose `kind`
+ * says why there are none: "connection", "server" (its `status` says what it answered) or "weights" (not the file its
+ * authors published). Nothing of a download that fails is kept.
+ */
 export async function fetchWeights(engine, progress = () => {}) {
   const { url, original, packed } = engine.weights();
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`the network: HTTP ${response.status}`);
+  const lost = (error) => { throw Object.assign(error, { kind: 'connection' }); };
+  const response = await fetch(url).catch(lost);
+  if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status}`), { kind: 'server', status: response.status });
   const packer = new engine.Packer();
   let done = 0;
   for (const reader = response.body.getReader(); ;) {
-    const { value, done: over } = await reader.read();
+    const { value, done: over } = await reader.read().catch(lost);
     if (over) break;
     packer.push(value);
     progress((done += value.length) / original.bytes);

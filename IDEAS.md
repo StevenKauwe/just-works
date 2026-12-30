@@ -57,3 +57,9 @@ platform (MyCityWebsite) uses it. Status: idea, in progress, shipped, rejected.
 | Translation | idea | Translation API; small on-device models | | maybe |
 | Video transcoding and trimming | idea | ffmpeg on a server; WebCodecs plus Rust | | maybe |
 | CAD kernel (solids, booleans, STL/3MF/STEP) | idea | Parametric modelling in the browser | [ROADMAP](ROADMAP.md) | no |
+| 3D print check | shipped | Slicers and Python scripts did this on a desktop; MeshWorks reads STL and 3MF, cuts the part into layers and says what starts in mid-air, hangs too far, bridges too long or is too thin, on the device | [MeshWorks](tools/meshworks) | no |
+| 3D model repair | idea | MeshWorks reports holes, turned triangles and crowded edges but leaves the file alone; filling flat holes and turning triangles round come first | [MeshWorks](tools/meshworks) | no |
+| Slender parts of a 3D print | idea | Tall, thin fingers and posts wobble or snap though every layer is held; MeshWorks could weigh the height of each piece against its narrowest width | [MeshWorks](tools/meshworks) | no |
+| Best way up for a 3D print | idea | Try the faces a part can rest on and rank them by what MeshWorks finds and the area on the bed | [MeshWorks](tools/meshworks) | no |
+| 3MF export with the findings in colour | idea | So that a slicer or viewer shows where MeshWorks found something | [MeshWorks](tools/meshworks) | no |
+| Supports for a 3D print | idea | MeshWorks knows what hangs over nothing; draw the least that holds it, or count the plastic a slicer's would take | [MeshWorks](tools/meshworks) | no |

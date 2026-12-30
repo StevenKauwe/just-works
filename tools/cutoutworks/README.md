@@ -23,7 +23,7 @@ await cutoutworks.default();
 const weights = (await kept(cutoutworks)) ?? (await fetchWeights(cutoutworks, (part) => console.log(part)));
 const engine = await cutoutworks.Engine.load(weights); // on the GPU if there is one
 
-const cutout = await engine.cut(new Uint8Array(await file.arrayBuffer())); // throws an Error saying why it can't
+const cutout = await engine.cut(new Uint8Array(await file.arrayBuffer())); // throws when it can't
 img.src = URL.createObjectURL(new Blob([cutout.image], { type: cutout.mime }));
 const mask = cutout.mask; // a grey PNG, white where the subject is
 cutout.free();
@@ -35,7 +35,14 @@ ran. `cut(bytes, format, quality, background, size)`: `format` is `"png"` (the d
 the subject on; `size` is how large a photo the network sees, squeezed to `"1024"` (the default on the GPU) or `"512"`
 (the default on the CPU, [about five times as fast](#how-it-compares)), or `"full"`, for [hair, wires and
 spokes](#a-closer-look) in a large photo.
-Cutting takes seconds, so run it in a Web Worker, as [site/worker.js](site/worker.js) does.
+Cutting takes seconds, so run it in a Web Worker, as [site/worker.js](site/worker.js) does. To stop a cut under way,
+terminate the worker and start another: loading the kept network again takes a few seconds, so this
+pays for size `full`, not for the others.
+
+A photo that can't be cut out throws an Error whose `kind` says why, to word as you like: `no-subject`, `not-image` (not
+a JPEG, PNG or WebP), `damaged`, `size` (over `limits()`, which gives `{pixels}`), `cmyk` or `animated`. So does
+`fetchWeights`: `connection`, `server` (with the HTTP `status`) or `weights` (not the file its authors published). A
+download that fails starts from the beginning the next time.
 
 `just cutoutworks wasm` builds `pkg/web/` (2.3 MB of WebAssembly, 0.8 MB gzipped; it needs 128-bit SIMD, which every
 browser has had since 2023). `just cutoutworks web` builds a demo page with everything in `dist/`.
@@ -242,7 +249,8 @@ memory on a Mac. A 48-megapixel picture takes 0.9 GB in WebAssembly on 4 threads
 `just cutoutworks check` runs the library and command line on drawn pictures whose true mask is known, damaged and
 hostile files, one-pixel and 16,384 × 3 pictures, holds the GPU's masks to the CPU's, and runs both WebAssembly builds
 under Node. `just cutoutworks browser` runs the page in a real
-Chrome or Chromium.
+Chrome or Chromium: with a stand-in for the engine, what it says through each wait and failure; then with the real one
+and the store's copy of the network.
 
 ## Licences
 

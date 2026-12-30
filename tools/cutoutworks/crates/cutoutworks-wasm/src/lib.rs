@@ -1,6 +1,7 @@
 //! cutoutworks for JavaScript: `await Engine.load(weights)` with the network's bytes, then `await engine.cut(bytes)`
 //! for each photo.
-use cutoutworks::{Choice, Format, Picture, Quality, Ran, Size};
+use cutoutworks::{Choice, Error, Format, Picture, PictureError, Quality, Ran, Size};
+use js_sys::Reflect;
 use serde::Serialize;
 use std::str::FromStr;
 use wasm_bindgen::prelude::*;
@@ -24,6 +25,18 @@ pub fn weights() -> Result<JsValue, JsError> {
     })
 }
 
+/// The largest photo `cut` takes: `{pixels}`.
+#[wasm_bindgen]
+pub fn limits() -> Result<JsValue, JsError> {
+    #[derive(Serialize)]
+    struct Limits {
+        pixels: u64,
+    }
+    to_js(&Limits {
+        pixels: cutoutworks::MAX_PIXELS,
+    })
+}
+
 /// Packs the authors' file to 4 bits a weight as it is downloaded: `push` each piece, then `finish`.
 #[wasm_bindgen]
 #[derive(Default)]
@@ -35,12 +48,12 @@ impl Packer {
     pub fn new() -> Packer {
         Self::default()
     }
-    pub fn push(&mut self, bytes: &[u8]) -> Result<(), JsError> {
-        Ok(self.0.push(bytes)?)
+    pub fn push(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
+        self.0.push(bytes).map_err(failed)
     }
-    /// The packed file. Throws an Error when what was given is not the authors' pinned file.
-    pub fn finish(self) -> Result<Vec<u8>, JsError> {
-        Ok(self.0.finish()?)
+    /// The packed file. Throws an Error, its `kind` "weights", when what was given is not the authors' pinned file.
+    pub fn finish(self) -> Result<Vec<u8>, JsValue> {
+        self.0.finish().map_err(failed)
     }
 }
 
@@ -62,8 +75,9 @@ impl Engine {
     /// "webp" or, with a background, "jpeg"; `quality` (90 if left out) is for the last two. `background` is a colour
     /// such as "ffffff" to put the subject on instead of on nothing. `size` is how large a photo
     /// the network sees: squeezed to "512" or "1024", or "full", for thin things in a large photo, five to twenty times
-    /// as slow; left out, 1024 on the GPU and 512 on the CPU. Throws an Error saying why a photo can't be cut out, which
-    /// may be that it has no clear subject.
+    /// as slow; left out, 1024 on the GPU and 512 on the CPU. A photo that can't be cut out throws an Error whose `kind`
+    /// says why: "no-subject" (nothing in it stands out), "not-image" (not one of those formats), "damaged", "size" (over
+    /// `limits()`), "cmyk" (print colours), "animated", or "network" (it failed).
     pub async fn cut(
         &self,
         bytes: Vec<u8>,
@@ -71,8 +85,8 @@ impl Engine {
         quality: Option<u8>,
         background: Option<String>,
         size: Option<String>,
-    ) -> Result<Cutout, JsError> {
-        let wrong = |e: String| JsError::new(&e);
+    ) -> Result<Cutout, JsValue> {
+        let wrong = |e: String| JsValue::from(JsError::new(&e));
         let format = Format::from_str(format.as_deref().unwrap_or("png")).map_err(wrong)?;
         let background = background
             .map(|b| cutoutworks::colour(&b))
@@ -85,15 +99,18 @@ impl Engine {
         if format == Format::Jpeg && background.is_none() {
             return Err(JsError::new(
                 "a JPEG can't be transparent: choose png or webp, or a background",
-            ));
+            )
+            .into());
         }
-        let photo = Picture::decode(&bytes)?;
-        let cutout = self.0.cut(&photo, background, size).await?;
+        let photo = Picture::decode(&bytes).map_err(refused)?;
+        let cutout = self.0.cut(&photo, background, size).await;
+        let cutout = cutout.map_err(failed)?;
         Ok(Cutout {
             image: cutout
                 .picture
-                .encode(format, Quality::Fixed(quality.unwrap_or(90)))?,
-            mask: cutout.mask_png()?,
+                .encode(format, Quality::Fixed(quality.unwrap_or(90)))
+                .map_err(refused)?,
+            mask: cutout.mask_png().map_err(refused)?,
             mime: format.mime(),
             width: cutout.picture.width,
             height: cutout.picture.height,
@@ -152,6 +169,36 @@ impl Cutout {
     pub fn device(&self) -> Result<JsValue, JsError> {
         to_js(&self.ran)
     }
+}
+
+/// An Error with the engine's message, and its `kind` for a caller that says it in its own words.
+fn thrown(error: impl std::error::Error, kind: &str) -> JsValue {
+    let thrown = JsValue::from(JsError::from(error));
+    Reflect::set(&thrown, &"kind".into(), &kind.into()).unwrap_throw();
+    thrown
+}
+
+fn failed(error: Error) -> JsValue {
+    let kind = match error {
+        Error::Weights(_) => "weights",
+        Error::Network(_) => "network",
+        Error::Pixels { .. } => "pixels",
+        Error::NoSubject => "no-subject",
+    };
+    thrown(error, kind)
+}
+
+fn refused(error: PictureError) -> JsValue {
+    let kind = match error {
+        PictureError::NotAnImage => "not-image",
+        PictureError::Decode(_) => "damaged",
+        PictureError::TooLarge { .. } => "size",
+        PictureError::Cmyk => "cmyk",
+        PictureError::Animated => "animated",
+        PictureError::Transparent | PictureError::Options(_) => "options",
+        PictureError::Encode(_) => "encode",
+    };
+    thrown(error, kind)
 }
 
 /// Plain objects, as JSON.parse would give.

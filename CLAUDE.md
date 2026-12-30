@@ -29,5 +29,5 @@ repository, not here.
   only after `just ci` passes on the exact commit you merge, with `main` merged in: commit, push, `just ci`, then
   `just merge <pr>` (`--check` to only look). A pass is recorded as the `ci/local` status of the commit; if `just ci`
   says it was not recorded, fix what it names and run it again. Never `gh pr merge`, and never post the status by hand.
-- New tools arrive through a pull request that adds `tools/<tool>/` and its line in the root justfile and README
-  table, never as a new repository.
+- New tools arrive through a pull request, never as a new repository. Start one with `just new <tool> "<what it does>"`:
+  it makes `tools/<tool>/` and its lines in the root justfile and README table, and passes its check as it is.
