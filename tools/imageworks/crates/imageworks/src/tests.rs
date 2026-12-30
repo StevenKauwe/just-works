@@ -407,7 +407,7 @@ fn noisy(w: u32, h: u32) -> RgbImage {
         Rgb([(x * 7 + n) as u8, (y * 5 + n) as u8, (x + y + n) as u8])
     })
 }
-fn zune_rgb(bytes: &[u8]) -> Vec<u8> {
+pub(crate) fn zune_rgb(bytes: &[u8]) -> Vec<u8> {
     let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
     JpegDecoder::new_with_options(ZCursor::new(bytes), options)
         .decode()

@@ -1,8 +1,9 @@
 //! A progressive JPEG encoder that uses every core. It follows libjpeg's arithmetic: its colour conversion, 2×2
-//! chroma averaging, accurate integer DCT, quantisation, `jpeg_simple_progression` scan script and per-scan optimal
-//! Huffman tables. Each scan is cut into bands that are counted and coded in parallel; a band ends any pending run
-//! of empty blocks, so the bands join without shared state.
+//! chroma averaging, accurate integer DCT and per-scan optimal Huffman tables. The steps, the scans and what each
+//! block keeps (`trellis`) are our own. Each scan is cut into bands that are counted and coded in parallel; a band
+//! ends any pending run of empty blocks, so the bands join without shared state.
 use crate::baseline;
+mod trellis;
 use rayon::prelude::*;
 
 /// A picture ready to be coded at any quality: its DCT, eight times too large and not yet quantised.
@@ -42,22 +43,10 @@ impl<'a> Picture<'a> {
         }
     }
 
-    /// Quantise for `quality` (1 to 100).
+    /// Quantise for `quality` (1 to 100), giving up what costs more bits than it is worth.
     pub fn code(&self, quality: u8) -> Coded {
         let tables = [scaled(&LUMA, quality), scaled(&CHROMA, quality)];
-        let quant = tables.map(|t| Quant::new(&t));
-        let planes = std::array::from_fn(|c| {
-            let plane = &self.planes[c];
-            Plane {
-                blocks: plane
-                    .blocks
-                    .par_iter()
-                    .with_min_len(plane.across)
-                    .map(|block| quant[c.min(1)].divide(block))
-                    .collect(),
-                ..*plane
-            }
-        });
+        let planes = trellis::quantise(&self.planes, &tables);
         Coded { tables, planes }
     }
 
@@ -86,17 +75,14 @@ fn write(Coded { tables, planes }: &Coded, picture: &Picture<'_>, bands: usize) 
         height,
         ..
     } = *picture;
-    let at_least: [Vec<[u64; 3]>; 3] =
-        std::array::from_fn(|c| planes[c].blocks.par_iter().map(at_least).collect());
+    let nonzero: [Vec<u64>; 3] =
+        std::array::from_fn(|c| planes[c].blocks.par_iter().map(nonzero).collect());
     let scans: Vec<Scan> = SCRIPT
         .iter()
-        .filter(|scan| !grey || scan.0.contains(&0))
-        .map(|&(comps, ss, se, ah, al)| Scan {
-            comps: if grey { &comps[..1] } else { comps },
-            ss,
-            se,
-            ah,
-            al,
+        .filter(|scan| !grey || scan.comps.contains(&0))
+        .map(|scan| Scan {
+            comps: if grey { &[0] } else { scan.comps },
+            ..*scan
         })
         .collect();
     // Model each band once into tokens and symbol counts, build each scan's tables, then write the tokens.
@@ -108,7 +94,7 @@ fn write(Coded { tables, planes }: &Coded, picture: &Picture<'_>, bands: usize) 
         tokens
             .tokens
             .reserve(planes[scans[s].comps[0]].blocks.len() * 4 / bands);
-        code_band(&scans[s], planes, &at_least, b, bands, &mut tokens);
+        code_band(&scans[s], planes, &nonzero, b, bands, &mut tokens);
         tokens
     });
     let huffman: Vec<[Option<Table>; 2]> = (0..scans.len())
@@ -174,7 +160,7 @@ fn write(Coded { tables, planes }: &Coded, picture: &Picture<'_>, bands: usize) 
             let t = u8::from(c > 0);
             body.extend_from_slice(&[c as u8 + 1, if scan.ss == 0 { t << 4 } else { t }]);
         }
-        body.extend_from_slice(&[scan.ss, scan.se, scan.ah << 4 | scan.al]);
+        body.extend_from_slice(&[scan.ss, scan.se, 0]);
         segment(&mut out, 0xda, &body);
         let mut joined = Stuffed {
             out: &mut out,
@@ -207,27 +193,25 @@ fn segment(out: &mut Vec<u8>, marker: u8, body: &[u8]) {
     out.extend_from_slice(body);
 }
 
-/// libjpeg's `jpeg_simple_progression` for YCbCr: components, Ss, Se, Ah, Al.
-const SCRIPT: [(&[usize], u8, u8, u8, u8); 10] = [
-    (&[0, 1, 2], 0, 0, 0, 1),
-    (&[0], 1, 5, 0, 2),
-    (&[2], 1, 63, 0, 1),
-    (&[1], 1, 63, 0, 1),
-    (&[0], 6, 63, 0, 2),
-    (&[0], 1, 63, 2, 1),
-    (&[0, 1, 2], 0, 0, 1, 0),
-    (&[2], 1, 63, 1, 0),
-    (&[1], 1, 63, 1, 0),
-    (&[0], 1, 63, 1, 0),
-];
-
+/// Coefficients `ss` to `se` (in zigzag order) of some components, whole. Sending their low bits in later scans, as
+/// libjpeg does by default, made files 2% larger.
 struct Scan {
     comps: &'static [usize],
     ss: u8,
     se: u8,
-    ah: u8,
-    al: u8,
 }
+const fn scan(comps: &'static [usize], ss: u8, se: u8) -> Scan {
+    Scan { comps, ss, se }
+}
+/// The means, then the coarse shape and colour, then detail. Scans of alike coefficients get better Huffman tables.
+const SCRIPT: [Scan; 6] = [
+    scan(&[0, 1, 2], 0, 0),
+    scan(&[0], 1, 2),
+    scan(&[2], 1, 63),
+    scan(&[1], 1, 63),
+    scan(&[0], 3, 12),
+    scan(&[0], 13, 63),
+];
 
 /// Coefficients in zigzag order, one block after another in raster order.
 struct Plane {
@@ -240,15 +224,30 @@ struct Plane {
     real_down: usize,
 }
 
+/// The steps at quality 50 in natural order: `7 + 7 r^1.2` for luma and `7 + 4 r^1.4` for chroma, where r is the
+/// distance from the mean's corner. Fine steps for slow changes and coarse ones for fast changes: fitted, with the
+/// numbers in `trellis`, for the smallest file at a given SSIMULACRA2 score.
+#[rustfmt::skip]
 const LUMA: [u16; 64] = [
-    16, 11, 10, 16, 24, 40, 51, 61, 12, 12, 14, 19, 26, 58, 60, 55, 14, 13, 16, 24, 40, 57, 69, 56,
-    14, 17, 22, 29, 51, 87, 80, 62, 18, 22, 37, 56, 68, 109, 103, 77, 24, 35, 55, 64, 81, 104, 113,
-    92, 49, 64, 78, 87, 103, 121, 120, 101, 72, 92, 95, 98, 112, 100, 103, 99,
+    7, 14, 23, 33, 44, 55, 67, 79,
+    14, 18, 25, 35, 45, 56, 68, 80,
+    23, 25, 31, 40, 49, 60, 71, 83,
+    33, 35, 40, 47, 55, 65, 76, 87,
+    44, 45, 49, 55, 63, 72, 82, 93,
+    55, 56, 60, 65, 72, 80, 89, 100,
+    67, 68, 71, 76, 82, 89, 98, 108,
+    79, 80, 83, 87, 93, 100, 108, 117,
 ];
+#[rustfmt::skip]
 const CHROMA: [u16; 64] = [
-    17, 18, 24, 47, 99, 99, 99, 99, 18, 21, 26, 66, 99, 99, 99, 99, 24, 26, 56, 99, 99, 99, 99, 99,
-    47, 66, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
-    99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99,
+    7, 11, 18, 26, 35, 45, 56, 68,
+    11, 13, 19, 27, 36, 46, 57, 69,
+    18, 19, 24, 31, 40, 49, 60, 71,
+    26, 27, 31, 37, 45, 54, 64, 76,
+    35, 36, 40, 45, 52, 61, 71, 81,
+    45, 46, 49, 54, 61, 69, 78, 88,
+    56, 57, 60, 64, 71, 78, 87, 97,
+    68, 69, 71, 76, 81, 88, 97, 106,
 ];
 /// The natural-order index of each zigzag position.
 pub(super) const ZIGZAG: [usize; 64] = [
@@ -381,15 +380,12 @@ fn mcu_row(
     }
 }
 
-fn at_least(block: &[i16; 64]) -> [u64; 3] {
-    let mut masks = [0u64; 3];
-    for (k, &c) in block.iter().enumerate() {
-        let a = c.unsigned_abs();
-        masks[0] |= u64::from(a >= 1) << k;
-        masks[1] |= u64::from(a >= 2) << k;
-        masks[2] |= u64::from(a >= 4) << k;
-    }
-    masks
+/// A bit for each coefficient that isn't zero.
+fn nonzero(block: &[i16; 64]) -> u64 {
+    block
+        .iter()
+        .enumerate()
+        .fold(0, |mask, (k, &c)| mask | u64::from(c != 0) << k)
 }
 
 /// A quantisation table as libjpeg divides by it: rounding to nearest, by multiplying with a reciprocal.
@@ -485,9 +481,8 @@ fn dct_pass(d: &mut [[i32; 8]; 8], first: bool) {
     }
 }
 
-/// A band's coding as tokens, and how often each Huffman symbol occurs. A token is a symbol and the bits after
-/// it (bit 31 set, table in bit 30, symbol in bits 22–29, bit count in 16–21, bits in 0–15), or up to 16 bits alone
-/// (bit count in 16–21, bits in 0–15).
+/// A band's coding as tokens, and how often each Huffman symbol occurs. A token is a symbol and the bits after it:
+/// table in bit 30, symbol in bits 22–29, bit count in 16–21, bits in 0–15.
 struct Tokens {
     tokens: Vec<u32>,
     counts: [[u32; 257]; 2],
@@ -506,14 +501,7 @@ impl Tokens {
         self.counts[table][usize::from(symbol)] += 1;
         let bits = value & ((1 << count) - 1);
         self.tokens
-            .push(1 << 31 | (table as u32) << 30 | u32::from(symbol) << 22 | count << 16 | bits);
-    }
-    /// Correction bits, one per byte, as they go in the file.
-    fn bits(&mut self, bits: &[u8]) {
-        for group in bits.chunks(16) {
-            let value = group.iter().fold(0, |v, &b| v << 1 | u32::from(b));
-            self.tokens.push((group.len() as u32) << 16 | value);
-        }
+            .push((table as u32) << 30 | u32::from(symbol) << 22 | count << 16 | bits);
     }
     fn write(&self, tables: &[Option<Table>; 2]) -> Bits {
         let mut bits = Bits::default();
@@ -521,10 +509,6 @@ impl Tokens {
         let codes = tables.each_ref().map(|t| t.as_ref().map(|t| &t.codes));
         for &token in &self.tokens {
             let (count, value) = ((token >> 16) & 63, token & 0xffff);
-            if token >> 31 == 0 {
-                bits.put(u64::from(value), count);
-                continue;
-            }
             let table = codes[(token >> 30 & 1) as usize].expect("counted");
             let (code, len) = table[((token >> 22) & 0xff) as usize];
             bits.put(
@@ -600,24 +584,23 @@ fn bit_length(v: u32) -> u32 {
 fn code_band(
     scan: &Scan,
     planes: &[Plane; 3],
-    at_least: &[Vec<[u64; 3]>; 3],
+    nonzero: &[Vec<u64>; 3],
     band: usize,
     bands: usize,
     sink: &mut Tokens,
 ) {
-    let al = u32::from(scan.al);
     if scan.ss == 0 {
         if let [c] = *scan.comps {
             // Alone, a component is coded block by block, and only the blocks that hold picture.
             let p = &planes[c];
             let rows = band * p.real_down / bands..(band + 1) * p.real_down / bands;
-            let dc = |by: usize, bx: usize| i32::from(p.blocks[by * p.across + bx][0]) >> al;
+            let dc = |by: usize, bx: usize| i32::from(p.blocks[by * p.across + bx][0]);
             let mut last = match rows.start {
                 0 => 0,
                 row => dc(row - 1, p.real_across - 1),
             };
             for (by, bx) in rows.flat_map(|by| (0..p.real_across).map(move |bx| (by, bx))) {
-                code_dc(scan, c, dc(by, bx), &mut last, sink);
+                code_dc(c, dc(by, bx), &mut last, sink);
             }
             return;
         }
@@ -629,7 +612,7 @@ fn code_band(
             for (c, last) in last.iter_mut().enumerate() {
                 let p = &planes[c];
                 let row = rows.start * (p.down / down) - 1;
-                *last = i32::from(p.blocks[row * p.across + p.across - 1][0]) >> al;
+                *last = i32::from(p.blocks[row * p.across + p.across - 1][0]);
             }
         }
         for my in rows {
@@ -640,7 +623,7 @@ fn code_band(
                     for dy in 0..v {
                         for dx in 0..h {
                             let block = &p.blocks[(my * v + dy) * p.across + mx * h + dx];
-                            code_dc(scan, c, i32::from(block[0]) >> al, &mut last[c], sink);
+                            code_dc(c, i32::from(block[0]), &mut last[c], sink);
                         }
                     }
                 }
@@ -652,73 +635,47 @@ fn code_band(
     let p = &planes[c];
     let table = usize::from(c > 0);
     let rows = band * p.real_down / bands..(band + 1) * p.real_down / bands;
-    let mut ac = Ac {
-        eobrun: 0,
-        pending: Vec::new(),
-        table,
-    };
+    let mut ac = Ac { eobrun: 0, table };
     for by in rows {
-        for bx in 0..p.real_across {
-            let (block, masks) = (
-                &p.blocks[by * p.across + bx],
-                &at_least[c][by * p.across + bx],
-            );
-            if scan.ah == 0 {
-                ac.first(block, masks, scan, sink);
-            } else {
-                ac.refine(block, masks, scan, sink);
-            }
+        let row = by * p.across..by * p.across + p.real_across;
+        for (block, &nonzero) in p.blocks[row.clone()].iter().zip(&nonzero[c][row]) {
+            ac.block(block, nonzero, scan, sink);
         }
     }
     ac.flush(sink);
 }
 
-/// A block's mean: its difference from the block before, or its next bit.
-fn code_dc(scan: &Scan, component: usize, value: i32, last: &mut i32, sink: &mut Tokens) {
-    if scan.ah == 0 {
-        let diff = value - *last;
-        *last = value;
-        let size = bit_length(diff.unsigned_abs());
-        let bits = if diff < 0 { diff - 1 } else { diff };
-        sink.symbol(usize::from(component > 0), size as u8, bits as u32, size);
-    } else {
-        sink.bits(&[(value & 1) as u8]);
-    }
+/// A block's mean: its difference from the block before.
+fn code_dc(component: usize, value: i32, last: &mut i32, sink: &mut Tokens) {
+    let diff = value - *last;
+    *last = value;
+    let size = bit_length(diff.unsigned_abs());
+    let bits = if diff < 0 { diff - 1 } else { diff };
+    sink.symbol(usize::from(component > 0), size as u8, bits as u32, size);
 }
 
-/// libjpeg's progressive AC coding (jcphuff.c): an end-of-band run and its pending correction bits.
+/// libjpeg's progressive AC coding (jcphuff.c) without its refinement: a run of blocks with nothing more in the band.
 struct Ac {
     eobrun: u32,
-    pending: Vec<u8>,
     table: usize,
 }
 impl Ac {
-    #[inline(always)]
     fn flush(&mut self, sink: &mut Tokens) {
         if self.eobrun > 0 {
-            self.flush_run(sink);
-        }
-    }
-    #[inline(never)]
-    fn flush_run(&mut self, sink: &mut Tokens) {
-        {
             let size = bit_length(self.eobrun) - 1;
             sink.symbol(self.table, (size << 4) as u8, self.eobrun, size);
             self.eobrun = 0;
-            sink.bits(&self.pending);
-            self.pending.clear();
         }
     }
-    fn first(&mut self, block: &[i16; 64], masks: &[u64; 3], scan: &Scan, sink: &mut Tokens) {
-        let al = u32::from(scan.al);
+    fn block(&mut self, block: &[i16; 64], nonzero: u64, scan: &Scan, sink: &mut Tokens) {
         let (ss, se) = (usize::from(scan.ss), usize::from(scan.se));
-        let mut nonzero = masks[al as usize] & (u64::MAX >> (63 - se)) & (u64::MAX << ss);
+        let mut nonzero = nonzero & (u64::MAX >> (63 - se)) & (u64::MAX << ss);
         let mut next = ss;
         while nonzero != 0 {
             let k = nonzero.trailing_zeros() as usize;
             nonzero &= nonzero - 1;
             let v = i32::from(block[k]);
-            let magnitude = v.unsigned_abs() >> al;
+            let magnitude = v.unsigned_abs();
             let bits = if v < 0 { !magnitude } else { magnitude };
             let mut run = (k - next) as u32;
             self.flush(sink);
@@ -732,66 +689,14 @@ impl Ac {
         }
         if next <= se {
             self.eobrun += 1;
-            if self.eobrun == 0x7fff {
-                self.flush(sink);
-            }
-        }
-    }
-    fn refine(&mut self, block: &[i16; 64], masks: &[u64; 3], scan: &Scan, sink: &mut Tokens) {
-        let al = u32::from(scan.al);
-        let (ss, se) = (usize::from(scan.ss), usize::from(scan.se));
-        let range = (u64::MAX >> (63 - se)) & (u64::MAX << ss);
-        let mut nonzero = masks[al as usize] & range;
-        // Coefficients whose size is exactly 1 at this bit: newly nonzero in this pass.
-        let ones = nonzero & !masks[al as usize + 1];
-        // The last coefficient that becomes nonzero in this pass.
-        let eob = if ones == 0 {
-            0
-        } else {
-            63 - ones.leading_zeros() as usize
-        };
-        let mut corrections = [0u8; 64];
-        let mut held = 0;
-        // Zeros since the last coded coefficient; coefficients already nonzero don't count.
-        let (mut run, mut after) = (0u32, ss);
-        while nonzero != 0 {
-            let k = nonzero.trailing_zeros() as usize;
-            nonzero &= nonzero - 1;
-            run += (k - after) as u32;
-            after = k + 1;
-            while run > 15 && k <= eob {
-                self.flush(sink);
-                sink.symbol(self.table, 0xf0, 0, 0);
-                run -= 16;
-                sink.bits(&corrections[..held]);
-                held = 0;
-            }
-            if ones & (1 << k) == 0 {
-                corrections[held] = (u32::from(block[k].unsigned_abs()) >> al & 1) as u8;
-                held += 1;
-                continue;
-            }
-            self.flush(sink);
-            sink.symbol(
-                self.table,
-                (run << 4 | 1) as u8,
-                u32::from(block[k] >= 0),
-                1,
-            );
-            sink.bits(&corrections[..held]);
-            held = 0;
-            run = 0;
-        }
-        run += (se + 1 - after) as u32;
-        if run > 0 || held > 0 {
-            self.eobrun += 1;
-            self.pending.extend_from_slice(&corrections[..held]);
-            if self.eobrun == 0x7fff || self.pending.len() > 1000 - 64 + 1 {
+            if self.eobrun == LONGEST_RUN {
                 self.flush(sink);
             }
         }
     }
 }
+/// The most blocks one end-of-band symbol covers.
+const LONGEST_RUN: u32 = 0x7fff;
 
 /// An optimal Huffman table for `freq` (libjpeg's `jpeg_gen_optimal_table`), codes limited to 16 bits.
 struct Table {

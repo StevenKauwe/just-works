@@ -16,11 +16,12 @@ config.toml          budget = "20GB", warn_at = "15GB", ttl = "30d" (optional)
 An id is `<tool>.<kind>:<16 hex>`, such as `priorworks.model:3f9c0a12b7e45d60`: the start of the SHA-256 of the
 kind, the version of the code that makes it, its parameters (canonical JSON) and the content of every input. So
 the same command on the same inputs finds the result it made before instead of making it again (`"reused": true`
-with `--json`). A result is written into a folder in the store and renamed into place whole, so a failed or
-interrupted command leaves nothing half made. A result that takes long and is made in parts (a film's frames) is
-made in `work/<id>` instead (`Store::put_resumable`, `Save::resumable_folder`): if it stops, what it finished stays
-there and the same command carries on from it. One command at a time makes an id there, and `jw store gc` removes work
-nobody has touched for a week.
+with `--json`). The version is the command line's, in its `Cargo.toml`: a change to the bytes a tool writes, or to those
+of a tool it is built on, needs a new one, or the store keeps handing out the old result. A result is written into a
+folder in the store and renamed into place whole, so a failed or interrupted command leaves nothing half made. A result
+that takes long and is made in parts (a film's frames) is made in `work/<id>` instead (`Store::put_resumable`,
+`Save::resumable_folder`): if it stops, what it finished stays there and the same command carries on from it. One
+command at a time makes an id there, and `jw store gc` removes work nobody has touched for a week.
 
 `artifact.json` holds `id`, `tool`, `kind`, `created`, `inputs` (each with a `role` and either another result's
 `id` or a file's `path` and `sha256`), `params`, `tool_version`, `protected`, `expires`, `bytes` and `used` (when
