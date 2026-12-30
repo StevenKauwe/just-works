@@ -163,9 +163,12 @@ fn is_dependency_file(path: &str) -> bool {
             .is_some_and(|f| f == "Cargo.toml")
 }
 
-/// The privacy check, its allow list and the hooks that run it: no tool builds from or runs them.
+/// The privacy check, its tests, its allow list and the hooks that run it: no tool builds from or runs them.
 fn is_privacy_file(path: &str) -> bool {
-    path == ".privacy-allow" || path == "scripts/privacy-check.py" || path.starts_with(".githooks/")
+    matches!(
+        path,
+        ".privacy-allow" | "scripts/privacy-check.py" | "scripts/privacy_check_test.py"
+    ) || path.starts_with(".githooks/")
 }
 
 /// What a change touches. `changed` is the changed files (`None`: unknown, which checks everything) and
@@ -440,6 +443,7 @@ checksum = "aa"
         for f in [
             ".privacy-allow",
             "scripts/privacy-check.py",
+            "scripts/privacy_check_test.py",
             ".githooks/pre-commit",
         ] {
             let only_privacy = Affected {

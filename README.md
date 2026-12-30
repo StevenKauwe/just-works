@@ -24,7 +24,9 @@ The hooks (`.githooks/`, needs [uv](https://docs.astral.sh/uv/)) run `scripts/pr
 lines and message: path and email rules, private names you list in `.git/info/privacy-terms` (untracked), and OpenAI's
 local [Privacy Filter](https://github.com/openai/privacy-filter) model (on your own machine only, on the GPU on a Mac;
 cloud agent sessions skip it). `just privacy` scans the whole tree. A finding
-that is meant to be public goes in `.privacy-allow`.
+that is meant to be public goes in `.privacy-allow`. A commit's author and committer addresses must pass the same email
+rule (use your GitHub no-reply address): the hooks refuse one when you commit and when you push, and `just ci` checks
+every commit the branch adds.
 
 `just doctor` says what is missing and how to fix it, down to the programs only some tools need. `jw` (in
 `cli/`) is the command line behind the recipes; `cargo run -q -p jw -- --help` lists it, and `--json` makes its output

@@ -1,6 +1,7 @@
 //! Opt-in revisions of normal BrushWorks programs. Storage belongs to the CLI, not the painter.
 
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -8,8 +9,11 @@ use std::{
 
 use brushworks_program::Program;
 use clap::{Args, Subcommand};
-use jw_store::{Input, Options, Spec, Store};
-use serde_json::{Value, json};
+use jw_store::{Artifact, Input, Options, Spec, Store};
+use serde_json::{
+    json,
+    value::{RawValue, to_raw_value},
+};
 
 use crate::{CliResult, TOOL};
 
@@ -76,6 +80,19 @@ impl Document {
         }
         Ok(Self { program, bytes })
     }
+
+    fn append_pass(&self, pass: &[u8]) -> Result<Self> {
+        // Keep the new pass raw until the program parser can report repeated fields.
+        // A Value would discard earlier occurrences before that validator saw them.
+        let mut fields: BTreeMap<String, Box<RawValue>> = serde_json::from_slice(&self.bytes)?;
+        let raw = fields
+            .get_mut("passes")
+            .ok_or("expected the program's passes array")?;
+        let mut passes: Vec<&RawValue> = serde_json::from_str(raw.get())?;
+        passes.push(serde_json::from_slice(pass)?);
+        *raw = to_raw_value(&passes)?;
+        Self::normalized(&serde_json::to_vec(&fields)?)
+    }
 }
 
 struct Revision {
@@ -103,19 +120,79 @@ fn read_input(path: &Path) -> Result<Vec<u8>> {
     }
 }
 
+pub(super) fn is_revision(id: &str) -> bool {
+    id.split_once(':').is_some_and(|(kind, _)| kind == KIND)
+}
+
+fn verified_snapshot(artifact: &Artifact, id: &str) -> Result<Vec<u8>> {
+    let meta = &artifact.meta;
+    // Rebuild the store ID with the recording version. Studio has at most one
+    // parent reference. Never read a path supplied by a manifest or require
+    // the parent to still exist.
+    let parent_ok = match meta.inputs.as_slice() {
+        [] => true,
+        [parent] => {
+            parent.role == "parent"
+                && parent
+                    .id
+                    .as_deref()
+                    .is_some_and(|p| is_revision(p) && jw_store::is_id(p))
+                && parent.path.is_none()
+                && parent.sha256.is_none()
+        }
+        _ => false,
+    };
+    let mut spec = Spec::new(KIND, &meta.tool_version, meta.params.clone());
+    spec.inputs.clone_from(&meta.inputs);
+    if meta.id != id
+        || meta.tool != TOOL
+        || meta.kind != KIND
+        || meta.params["format"].as_str() != Some(FORMAT)
+        || !parent_ok
+        || spec.id()? != id
+    {
+        return Err(format!("invalid metadata for BrushWorks Studio revision {id}").into());
+    }
+    let path = artifact.dir.join(FILE);
+    let bytes = read(fs::File::open(path).map_err(|error| format!("{id} {FILE}: {error}"))?)?;
+    let actual = jw_store::sha256_hex(&bytes);
+    if meta.params["program_sha256"].as_str() != Some(actual.as_str()) {
+        return Err(format!("Studio program does not match its revision hash ({id})").into());
+    }
+    Ok(bytes)
+}
+
+fn read_document(artifact: &Artifact, id: &str) -> Result<Document> {
+    let bytes = verified_snapshot(artifact, id)?;
+    let program = Program::from_json(std::str::from_utf8(&bytes)?)?;
+    Ok(Document { program, bytes })
+}
+
+/// Studio revisions are also accepted by the ordinary program verbs.
+pub(super) fn artifact_program(artifact: &Artifact, id: &str) -> Result<Option<Program>> {
+    if is_revision(id) || artifact.meta.kind == KIND {
+        Ok(Some(read_document(artifact, id)?.program))
+    } else {
+        Ok(None)
+    }
+}
+
+fn check_reuse(artifact: &Artifact, id: &str, expected: &[u8]) -> Result<()> {
+    if verified_snapshot(artifact, id)?.as_slice() != expected {
+        return Err(format!("stored Studio revision {id} differs from the program to save").into());
+    }
+    Ok(())
+}
+
 fn load(store: &Store, reference: &str) -> Result<Revision> {
     let id = store.lookup(TOOL, reference)?;
     let mut artifact = store.get(&id)?;
     if artifact.meta.kind != KIND {
         return Err("expected a BrushWorks Studio revision ID or its @name".into());
     }
-    let bytes = read(fs::File::open(artifact.path())?)?;
-    let program = Program::from_json(std::str::from_utf8(&bytes)?)?;
+    let document = read_document(&artifact, &id)?;
     store.touch(&mut artifact)?;
-    Ok(Revision {
-        id,
-        document: Document { program, bytes },
-    })
+    Ok(Revision { id, document })
 }
 
 fn save(
@@ -135,6 +212,10 @@ fn save(
         spec = spec.input(Input::artifact("parent", id));
     }
     let id = spec.id()?;
+    // Do not move an alias or protect an already stored copy that cannot replay.
+    if let Ok(existing) = store.get(&id) {
+        check_reuse(&existing, &id, &document.bytes)?;
+    }
     let opts = Options {
         name: flags.name,
         keep: flags.keep,
@@ -143,6 +224,9 @@ fn save(
     let saved = store.put(spec, &opts, |dir| {
         fs::write(dir.join(FILE), &document.bytes).map_err(|e| e.to_string())
     })?;
+    if saved.reused {
+        check_reuse(&saved.artifact, &id, &document.bytes)?;
+    }
     if flags.json {
         println!(
             "{}",
@@ -174,14 +258,7 @@ pub(super) fn run(command: Command) -> CliResult {
             save: flags,
         } => {
             let revision = load(&store, &parent)?;
-            let mut value: Value = serde_json::from_slice(&revision.document.bytes)?;
-            let pass: Value = serde_json::from_slice(&read_input(&pass)?)?;
-            value
-                .get_mut("passes")
-                .and_then(Value::as_array_mut)
-                .ok_or("expected the program's passes array")?
-                .push(pass);
-            let document = Document::normalized(&serde_json::to_vec(&value)?)?;
+            let document = revision.document.append_pass(&read_input(&pass)?)?;
             save(&store, &document, Some(&revision.id), None, flags)
         }
         Command::Branch {

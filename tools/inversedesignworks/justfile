@@ -3,8 +3,6 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 crates := "-p inversedesignworks -p inversedesignworks-cli -p inversedesignworks-wasm"
 target := env("CARGO_TARGET_DIR", source_directory() / "../../target")
-# Tests do not need the shipped program's link-time optimisation; without it each test binary links in seconds.
-fast := "CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
 
 default:
     @just --list inversedesignworks
@@ -16,8 +14,8 @@ check: wasm
     cargo clippy {{crates}} --all-targets --locked -- -D warnings
     cargo clippy -p inversedesignworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
     # the command-line tests run priorworks' command line on a model a run saved
-    {{fast}} cargo build -p priorworks-cli --release --locked
-    {{fast}} cargo test {{crates}} --release --locked
+    cargo build -p priorworks-cli --profile release-test --locked
+    cargo test {{crates}} --profile release-test --locked
     RUSTDOCFLAGS="-D warnings" cargo doc -p inversedesignworks -p inversedesignworks-wasm --no-deps --locked
     node --test tests/wasm.test.mjs
 
@@ -25,7 +23,7 @@ check: wasm
 [no-cd]
 [positional-arguments]
 cli *args:
-    {{fast}} cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/inversedesignworks-cli/Cargo.toml" -- "$@"
+    cargo run -q --profile release-test --locked --manifest-path "{{source_directory()}}/crates/inversedesignworks-cli/Cargo.toml" -- "$@"
 
 # The web worker into pkg/: worker.js (load it with `new Worker(url, { type: "module" })`), the module it starts and its
 # engine, built with plain 128-bit SIMD, which every current browser runs (never relaxed SIMD: Safari refuses it).
