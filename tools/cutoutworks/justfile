@@ -9,11 +9,14 @@ default:
     @just --list cutoutworks
 
 # What CI runs: formatting, lints (native and wasm), the tests (optimised: the network is far too slow without), the
-# docs, and both WebAssembly builds under Node against the native command line. Builds the page first.
+# docs, the kernels' test in WebAssembly, and the WebAssembly builds under Node against the native command line. Builds
+# the page first.
 check: web
     cargo fmt {{crates}} --check
     cargo clippy {{crates}} --all-targets --locked -- -D warnings
     cargo clippy -p cutoutworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+    RUSTFLAGS="-C target-feature=+simd128" cargo clippy -p cutoutworks-wasm --features relaxed-simd --target wasm32-unknown-unknown --target-dir "{{target}}/wasm-simd" --locked -- -D warnings
+    node scripts/test-kernel.mjs
     cargo test {{crates}} --release --locked
     RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
     node scripts/test-wasm.mjs
@@ -24,31 +27,40 @@ check: web
 cli *args:
     cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/cutoutworks-cli/Cargo.toml" -- "$@"
 
-# The engine for the browser (pkg/web): no threads, with 128-bit SIMD (every
-# browser since 2023). It has a target folder of its own, so its flags don't rebuild the other tools' crates.
+# The engine for the browser: no threads, with 128-bit SIMD (pkg/web, every browser since 2023) and with its
+# whole-number kernel in relaxed SIMD (pkg/web-relaxed, far faster, where the browser has it). It has a target folder
+# of its own, so its flags don't rebuild the other tools' crates.
 wasm:
     #!/usr/bin/env bash
     set -euo pipefail
-    RUSTFLAGS="-C target-feature=+simd128" cargo build --locked --release -p cutoutworks-wasm --target wasm32-unknown-unknown --target-dir "{{target}}/wasm-simd"
-    built="{{target}}/wasm-simd/wasm32-unknown-unknown/release/cutoutworks_wasm.wasm"
-    rm -rf pkg/web
-    wasm-bindgen --target web --remove-name-section --out-dir pkg/web "$built"
-    echo "cutoutworks_wasm_bg.wasm: $(wc -c < pkg/web/cutoutworks_wasm_bg.wasm | tr -d ' ') bytes, $(gzip -9c pkg/web/cutoutworks_wasm_bg.wasm | wc -c | tr -d ' ') gzipped"
+    build() { # name, cargo features
+      RUSTFLAGS="-C target-feature=+simd128" cargo build --locked --release -p cutoutworks-wasm --features "$2" --target wasm32-unknown-unknown --target-dir "{{target}}/wasm-simd"
+      rm -rf "pkg/$1"
+      wasm-bindgen --target web --remove-name-section --out-dir "pkg/$1" "{{target}}/wasm-simd/wasm32-unknown-unknown/release/cutoutworks_wasm.wasm"
+      built="pkg/$1/cutoutworks_wasm_bg.wasm"
+      echo "$built: $(wc -c < "$built" | tr -d ' ') bytes, $(gzip -9c "$built" | wc -c | tr -d ' ') gzipped"
+    }
+    build web ""
+    build web-relaxed relaxed-simd
 
-# The engine on every core for cross-origin-isolated pages (pkg-threaded/): call `initThreadPool(n)` once first.
+# The same two on every core for cross-origin-isolated pages (pkg-threaded/ and pkg-threaded-relaxed/): call
+# `initThreadPool(n)` once first.
 threads:
     ../../scripts/wasm-threaded.sh cutoutworks-wasm wasm-threads plain pkg-threaded cutoutworks_wasm
+    ../../scripts/wasm-threaded.sh cutoutworks-wasm wasm-threads,relaxed-simd plain pkg-threaded-relaxed cutoutworks_wasm
 
-# The page in dist/: site/ with both engines. The network is not in it: the page fetches that from its authors. Serve
-# dist/ from any static host; with the two cross-origin isolation headers it runs on every core.
+# The page in dist/: site/ with all four engines, of which a browser downloads one. The network is not in it: the page
+# fetches that from its authors. Serve dist/ from any static host; with the two cross-origin isolation headers it runs
+# on every core.
 web: wasm threads
     #!/usr/bin/env bash
     set -euo pipefail
     rm -rf dist
-    mkdir -p dist/pkg
+    mkdir -p dist/pkg dist/pkg-relaxed
     cp site/index.html site/app.js site/worker.js site/weights.js LICENSE-weights dist/
     cp pkg/web/cutoutworks_wasm.js pkg/web/cutoutworks_wasm_bg.wasm dist/pkg/
-    cp -R pkg-threaded dist/pkg-threaded
+    cp pkg/web-relaxed/cutoutworks_wasm.js pkg/web-relaxed/cutoutworks_wasm_bg.wasm dist/pkg-relaxed/
+    cp -R pkg-threaded pkg-threaded-relaxed dist/
     du -ah dist
 
 # The page in a real Chrome or Chromium, on one thread and on many (not part of `check`, which needs no browser).

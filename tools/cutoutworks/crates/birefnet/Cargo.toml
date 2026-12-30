@@ -8,6 +8,10 @@ repository.workspace = true
 rust-version.workspace = true
 publish = false
 
+[features]
+# The whole-number kernel in WebAssembly's relaxed SIMD, for browsers that have it. Nothing changes natively.
+relaxed-simd = []
+
 [dependencies]
 half = "2.7"
 jw-device = { path = "../../../../shared/jw-device" }

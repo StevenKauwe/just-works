@@ -1,6 +1,7 @@
 // The page in dist/ in a real Chrome or Chromium: fetch the network from its authors (625 MB), choose a photo, see it
-// cut out, save it; first on one thread, then cross-origin isolated on many, where the network must have been kept. Uses the browser's own debugging protocol, so there is nothing to install. CHROME
-// says where the browser is if it isn't in a usual place.
+// cut out, save it; first on one thread, then cross-origin isolated on many, where the network must have been kept;
+// then both again as a browser without relaxed SIMD, which must get the plain engines. Uses the browser's own
+// debugging protocol, so there is nothing to install. CHROME says where the browser is if it isn't in a usual place.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createReadStream, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -22,6 +23,7 @@ assert.ok(chrome, "no Chrome or Chromium found: say where it is in CHROME");
 const dist = resolve(import.meta.dirname, "../dist");
 const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
 let isolated = false;
+let relaxed = true;
 const asked = new Set();
 const server = createServer((request, response) => {
   const path = resolve(dist, `.${decodeURIComponent(new URL(request.url, "http://localhost").pathname)}`);
@@ -37,6 +39,8 @@ const server = createServer((request, response) => {
     headers["Cross-Origin-Embedder-Policy"] = "require-corp";
   }
   response.writeHead(200, headers);
+  // Chrome can't turn relaxed SIMD off, so its worker is told that the question whether it has it was answered no.
+  if (!relaxed && file === join(dist, "worker.js")) response.write("WebAssembly.validate = () => false;\n");
   createReadStream(file).pipe(response);
 });
 await new Promise((done) => server.listen(0, "127.0.0.1", done));
@@ -86,7 +90,7 @@ async function connect() {
 try {
   const { send, problems } = await connect();
   const { product } = await send("Browser.getVersion");
-  for (isolated of [false, true]) {
+  for ([relaxed, isolated] of [[true, false], [true, true], [false, false], [false, true]]) {
     asked.clear();
     const { targetId } = await send("Target.createTarget", { url: "about:blank" });
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
@@ -111,13 +115,16 @@ try {
     };
     await page("Runtime.enable");
     await page("Page.enable");
+    await page("Network.enable");
+    await page("Network.setCacheDisabled", { cacheDisabled: true });
     await page("Page.navigate", { url: origin });
     for (let i = 0; i < 100 && !(await run("document.readyState === 'complete' && !!document.getElementById('picker')")); i++) {
       await new Promise((done) => setTimeout(done, 100));
     }
     assert.equal(await run("crossOriginIsolated"), isolated);
 
-    if (!isolated) {
+    // The first visit is the one that fetches the network.
+    if (relaxed && !isolated) {
       await until(/^$/);
       for (let i = 0; i < 100 && (await run("document.getElementById('first').hidden")); i++) {
         await new Promise((done) => setTimeout(done, 100));
@@ -171,10 +178,14 @@ try {
     assert.match(await until(/^Could not cut/), /no clear subject/);
     await choose(photo);
     await until(/^Done/);
-    assert.equal(asked.has("pkg-threaded/cutoutworks_wasm.js"), isolated);
-    assert.equal(asked.has("pkg/cutoutworks_wasm.js"), !isolated);
+    // One engine was asked for, the one for this browser and this page.
+    const engine = `${isolated ? "pkg-threaded" : "pkg"}${relaxed ? "-relaxed" : ""}`;
+    assert.deepEqual(
+      [...asked].filter((path) => /^pkg[^/]*\/cutoutworks_wasm(\.js|_bg\.wasm)$/.test(path)).sort(),
+      [`${engine}/cutoutworks_wasm.js`, `${engine}/cutoutworks_wasm_bg.wasm`],
+    );
     assert.deepEqual(problems, []);
-    console.log(`${product}${isolated ? ", isolated" : ""}: ${summary}`);
+    console.log(`${product}${isolated ? ", isolated" : ""}, ${engine}: ${summary}`);
     await send("Target.closeTarget", { targetId });
   }
   // Asked to close, it first finishes writing its profile, which is deleted below; killed, it can still be writing.

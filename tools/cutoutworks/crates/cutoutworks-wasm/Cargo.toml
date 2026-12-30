@@ -14,6 +14,8 @@ crate-type = ["cdylib"]
 [features]
 # The threaded package (pkg-threaded) for cross-origin-isolated pages: `initThreadPool(n)` starts n threads.
 wasm-threads = ["dep:wasm-bindgen-rayon"]
+# The packages with the relaxed-SIMD kernel (pkg-threaded-relaxed, pkg/web-relaxed).
+relaxed-simd = ["cutoutworks/relaxed-simd"]
 
 [dependencies]
 cutoutworks = { path = "../cutoutworks" }

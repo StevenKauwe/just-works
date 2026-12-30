@@ -8,10 +8,20 @@ const asked = new URL(import.meta.url).searchParams;
 let agree;
 const agreed = new Promise((done) => { agree = done; });
 
+// The engine is built twice over: with relaxed SIMD, much faster on the CPU, and without, for browsers that lack it
+// (older Safari among them). A browser refuses a whole engine that holds one instruction it does not know, so it is asked
+// first, with a module of one function that uses one: `f32x4.relaxed_madd` of three zeros.
+const zero = [0xfd, 0x0c, ...new Array(16).fill(0)];
+const body = [0x00, ...zero, ...zero, ...zero, 0xfd, 0x85, 0x02, 0x1a, 0x0b];
+const relaxed = WebAssembly.validate(new Uint8Array([
+  0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0, 1, 4, 1, 0x60, 0, 0, 3, 2, 1, 0, 0x0a, body.length + 2, 1, body.length, ...body,
+]));
+
 async function load() {
   const cores = Math.min(navigator.hardwareConcurrency ?? 1, 16);
   const threaded = globalThis.crossOriginIsolated && cores > 1;
-  const module = await import(threaded ? './pkg-threaded/cutoutworks_wasm.js' : './pkg/cutoutworks_wasm.js');
+  const folder = `${threaded ? 'pkg-threaded' : 'pkg'}${relaxed ? '-relaxed' : ''}`;
+  const module = await import(`./${folder}/cutoutworks_wasm.js`);
   await module.default();
   if (threaded) await module.initThreadPool(cores);
   let weights = await kept(module);
