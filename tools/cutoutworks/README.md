@@ -44,8 +44,11 @@ a JPEG, PNG or WebP), `damaged`, `size` (over `limits()`, which gives `{pixels}`
 `fetchWeights`: `connection`, `server` (with the HTTP `status`) or `weights` (not the file its authors published). A
 download that fails starts from the beginning the next time.
 
-`just cutoutworks wasm` builds `pkg/web/` (2.3 MB of WebAssembly, 0.8 MB gzipped; it needs 128-bit SIMD, which every
-browser has had since 2023). `just cutoutworks web` builds a demo page with everything in `dist/`.
+`just cutoutworks wasm` builds `pkg/web/` (3.8 MB of WebAssembly, 1.2 MB gzipped; it needs 128-bit SIMD, which every
+browser has had since 2023) and `pkg/web-relaxed/`, the same size, which needs relaxed SIMD as well and is
+[two to nearly three times as fast without a GPU](#speed). A browser refuses a whole engine that holds an instruction it does
+not know, so ask before you load one, as [site/worker.js](site/worker.js) does; a visitor downloads only that one.
+`just cutoutworks web` builds a demo page with everything in `dist/`.
 
 **The network is fetched once.** [site/weights.js](site/weights.js) downloads it from its authors (625 MB), packs it to
 4 bits a weight as it arrives, checks both against their pinned size and SHA-256, and keeps the result (182 MB) in the
@@ -58,7 +61,8 @@ own.
 Without a GPU the engine runs on the processor and shows the network the photo at 512 × 512 instead of 1024 × 1024,
 which keeps it to seconds. `just cutoutworks threads` builds `pkg-threaded/`, the same engine on several threads, for
 pages that are cross-origin isolated (served with `Cross-Origin-Opener-Policy: same-origin` and
-`Cross-Origin-Embedder-Policy: require-corp`). Start its threads once, in a Worker, before making an `Engine`:
+`Cross-Origin-Embedder-Policy: require-corp`), and `pkg-threaded-relaxed/`, its relaxed-SIMD twin. Start the threads
+once, in a Worker, before making an `Engine`:
 
 ```js
 const threads = Math.min(navigator.hardwareConcurrency ?? 1, 16);
@@ -69,7 +73,7 @@ await init();
 if (threaded) await initThreadPool(threads);
 ```
 
-Serve all of `pkg-threaded/`, its `snippets/` folder included: that is the script its threads start from.
+Serve all of each `pkg-threaded*/` you use, its `snippets/` folder included: that is the script its threads start from.
 
 ## On the command line
 
@@ -230,10 +234,20 @@ the CPU, 2.5 s in WebAssembly):
 | **natively, GPU** | **1.3 s** | **1.3 s** |
 | natively, CPU, 12 threads | 4.6 s | 4.7 s |
 | **Chrome 159, GPU** | **3.2 s** (900 × 600) | |
-| WebAssembly without a GPU, 512 × 512: 12 threads | 3.0 s | |
-| 8 threads | 3.1 s | 3.3 s |
-| 4 threads | 5.6 s | |
-| 1 thread | 19 s | 20 s |
+
+In a browser without a GPU the network sees 512 × 512. A 900 × 600 picture, median of 3, load 2 to 6, on the same
+machine; Intel and AMD processors were not measured:
+
+| WebAssembly without a GPU | relaxed SIMD | plain SIMD |
+|---|---|---|
+| Chrome 159, 1 thread | 6.9 s | 17.5 s |
+| Chrome 159, 4 threads | 2.2 s | 5.1 s |
+| Chrome 159, 12 threads | 1.4 s | 2.8 s |
+| Node 26, 1 thread | 7.1 s | 19 s |
+| Node 26, 4 threads | 2.1 s | 5.7 s |
+| Node 26, 12 threads | 1.5 s | 3.1 s |
+
+The masks of the two builds are the same, byte for byte.
 
 The network itself, 312 million weights at 1024 × 1024, takes 1.2 s of the GPU's time; at 512 × 512 it takes 0.25 s,
 and 0.8 s on the CPU. Chrome takes longer because a
@@ -247,10 +261,10 @@ memory on a Mac. A 48-megapixel picture takes 0.9 GB in WebAssembly on 4 threads
 ## Tests
 
 `just cutoutworks check` runs the library and command line on drawn pictures whose true mask is known, damaged and
-hostile files, one-pixel and 16,384 × 3 pictures, holds the GPU's masks to the CPU's, and runs both WebAssembly builds
-under Node. `just cutoutworks browser` runs the page in a real
+hostile files, one-pixel and 16,384 × 3 pictures, holds the GPU's masks to the CPU's, and runs all four WebAssembly
+builds under Node, the relaxed ones to the same masks as the plain. `just cutoutworks browser` runs the page in a real
 Chrome or Chromium: with a stand-in for the engine, what it says through each wait and failure; then with the real one
-and the store's copy of the network.
+and the store's copy of the network, as a browser with relaxed SIMD and as one without.
 
 ## Licences
 

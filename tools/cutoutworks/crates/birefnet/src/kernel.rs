@@ -5,6 +5,11 @@
 //! That one bit less on the left is what makes it exact everywhere: the pairs of products that AVX2 and WebAssembly
 //! add in 16 bits never reach 32,768 (2 × 127 × 127 = 32,258), so every processor and every browser gives the same
 //! integers.
+//!
+//! WebAssembly's relaxed SIMD leaves two things of its `i32x4.relaxed_dot_i8x16_i7x16_add_s` to the processor: how it
+//! reads a second operand with its high bit set, and whether a pair's 16-bit sum past 32,767 saturates or wraps. The
+//! numbers on the left, which are that operand, never have the bit, and the sums never get there, so it too gives the
+//! same integers everywhere.
 
 /// Columns of a panel.
 pub const NR: usize = 16;
@@ -77,7 +82,6 @@ pub fn tile_14(rows: [[&[u8]; MR]; 2], panel: &[i8], k: usize, out: &mut [[i32; 
     }
 }
 
-#[allow(dead_code)]
 fn plain_f32(a: [&[f32]; MR], panel: &[f32], k: usize, out: &mut [[f32; NR]; MR]) {
     *out = [[0.; NR]; MR];
     for (i, row) in panel.as_chunks::<NR>().0.iter().take(k).enumerate() {
@@ -89,7 +93,6 @@ fn plain_f32(a: [&[f32]; MR], panel: &[f32], k: usize, out: &mut [[f32; NR]; MR]
     }
 }
 
-#[allow(dead_code)]
 fn plain_i8(a: [&[u8]; MR], panel: &[i8], k: usize, out: &mut [[i32; NR]; MR]) {
     *out = [[0; NR]; MR];
     for (g, group) in panel
@@ -306,8 +309,47 @@ mod wasm {
         }
     }
 
+    /// Four products an instruction, as the processor's own dot product does: several times as fast as the sums
+    /// written out below.
+    ///
+    /// Relaxed SIMD is switched on for this function alone: switched on for the whole build, libraries use their own
+    /// relaxed instructions, whose answers do differ between processors.
+    #[cfg(feature = "relaxed-simd")]
+    #[target_feature(enable = "relaxed-simd")]
+    pub unsafe fn tile_i8(a: [&[u8]; MR], p: &[i8], k: usize, out: &mut [[i32; NR]; MR]) {
+        let a = a.map(<[u8]>::as_ptr);
+        let mut acc = [[i32x4_splat(0); 4]; MR];
+        for g in 0..k / 4 {
+            // SAFETY: group g < k / 4 of the panel and four numbers of each row, as the caller checked.
+            unsafe {
+                let at = p.as_ptr().add(g * 4 * NR);
+                // Written out: a closure's loads would not be built into this function.
+                let w = [
+                    v128_load(at.cast()),
+                    v128_load(at.add(16).cast()),
+                    v128_load(at.add(32).cast()),
+                    v128_load(at.add(48).cast()),
+                ];
+                for (acc, a) in acc.iter_mut().zip(a) {
+                    let v = v128_load32_splat(a.add(4 * g).cast());
+                    for (acc, w) in acc.iter_mut().zip(w) {
+                        // `v`, 0 to 127, is the operand that must not have its high bit set.
+                        *acc = i32x4_relaxed_dot_i8x16_i7x16_add(w, v, *acc);
+                    }
+                }
+            }
+        }
+        for (out, acc) in out.iter_mut().zip(acc) {
+            for (c, acc) in acc.into_iter().enumerate() {
+                // SAFETY: 4 integers, at column 4c < NR.
+                unsafe { v128_store(out.as_mut_ptr().add(4 * c).cast(), acc) };
+            }
+        }
+    }
+
     /// Eight columns at a time, so that their sums stay in registers: two for every four columns, each lane the first
     /// or the second half of a column's products, added up at the end.
+    #[cfg(not(feature = "relaxed-simd"))]
     pub unsafe fn tile_i8(a: [&[u8]; MR], p: &[i8], k: usize, out: &mut [[i32; NR]; MR]) {
         let a = a.map(<[u8]>::as_ptr);
         for half in 0..2 {
@@ -356,42 +398,47 @@ mod wasm {
     }
 }
 
+/// Panics unless this build's kernels give what the plain ones do, on odd and even numbers of groups and on the
+/// largest numbers there are, which come nearest to overflowing. Public so that the WebAssembly builds can run it too
+/// (scripts/test-kernel.mjs).
+#[doc(hidden)]
+pub fn check() {
+    for k in [4, 8, 12, 64, 1028] {
+        let mixed = |i: usize| (i * 37 % 128) as u8;
+        for pick in [mixed, |_| 127] {
+            let rows: Vec<u8> = (0..MR * k).map(pick).collect();
+            let panel: Vec<i8> = (0..NR * k)
+                .map(|i| {
+                    if rows[0] == 127 {
+                        -127
+                    } else {
+                        (i * 73 % 255) as i8
+                    }
+                })
+                .map(|v: i8| v.max(-127))
+                .collect();
+            let a = std::array::from_fn(|r| &rows[r * k..][..k]);
+            let (mut got, mut want) = ([[1; NR]; MR], [[2; NR]; MR]);
+            tile_i8(a, &panel, k, &mut got);
+            plain_i8(a, &panel, k, &mut want);
+            assert_eq!(got, want, "{k}");
+
+            // Small whole numbers, which floats hold exactly in any order.
+            let rows: Vec<f32> = rows.iter().map(|&v| f32::from(v)).collect();
+            let panel: Vec<f32> = panel.iter().map(|&v| f32::from(v)).collect();
+            let a = std::array::from_fn(|r| &rows[r * k..][..k]);
+            let (mut got, mut want) = ([[1.; NR]; MR], [[2.; NR]; MR]);
+            tile_f32(a, &panel, k, &mut got);
+            plain_f32(a, &panel, k, &mut want);
+            assert_eq!(got, want, "{k}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    /// Odd and even numbers of groups, and the largest numbers there are, which come nearest to overflowing.
     #[test]
     fn every_kernel_is_the_plain_one() {
-        for k in [4, 8, 12, 64, 1028] {
-            let mixed = |i: usize| (i * 37 % 128) as u8;
-            for pick in [mixed, |_| 127] {
-                let rows: Vec<u8> = (0..MR * k).map(pick).collect();
-                let panel: Vec<i8> = (0..NR * k)
-                    .map(|i| {
-                        if rows[0] == 127 {
-                            -127
-                        } else {
-                            (i * 73 % 255) as i8
-                        }
-                    })
-                    .map(|v: i8| v.max(-127))
-                    .collect();
-                let a = std::array::from_fn(|r| &rows[r * k..][..k]);
-                let (mut got, mut want) = ([[1; NR]; MR], [[2; NR]; MR]);
-                tile_i8(a, &panel, k, &mut got);
-                plain_i8(a, &panel, k, &mut want);
-                assert_eq!(got, want, "{k}");
-
-                // Small whole numbers, which floats hold exactly in any order.
-                let rows: Vec<f32> = rows.iter().map(|&v| f32::from(v)).collect();
-                let panel: Vec<f32> = panel.iter().map(|&v| f32::from(v)).collect();
-                let a = std::array::from_fn(|r| &rows[r * k..][..k]);
-                let (mut got, mut want) = ([[1.; NR]; MR], [[2.; NR]; MR]);
-                tile_f32(a, &panel, k, &mut got);
-                plain_f32(a, &panel, k, &mut want);
-                assert_eq!(got, want, "{k}");
-            }
-        }
+        super::check();
     }
 }

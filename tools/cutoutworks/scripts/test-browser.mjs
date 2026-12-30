@@ -1,6 +1,7 @@
 // The page in dist/ in a real Chrome or Chromium. First with a stand-in for the engine, whose every wait the test holds
 // and lets go: what the page says and does meanwhile, and when something goes wrong. Then with the real engine and
-// network, on one thread and cross-origin isolated on many: a photo is cut out and saved, and what can't be is refused.
+// network, on one thread and cross-origin isolated on many, then both again as a browser without relaxed SIMD, which must
+// get the plain engines: a photo is cut out and saved, and what can't be is refused.
 // Nothing is downloaded: the network is the one `cutoutworks weights` has put in the store. SHOTS names a folder for
 // pictures of each state.
 import assert from "node:assert/strict";
@@ -15,6 +16,7 @@ import { NETWORK, STAND_IN } from "./stand-in.mjs";
 const target = process.env.CARGO_TARGET_DIR || resolve(import.meta.dirname, "../../../target");
 const network = execFileSync(join(target, "release/cutoutworks"), ["weights"], { encoding: "utf8" }).trim();
 
+let relaxed = true; // Whether the browser says it has relaxed SIMD.
 let standIn = true;
 let missing = false; // Whether the engine is gone from the server.
 let held = []; // Requests of the stand-in the test hasn't taken yet, and who waits for one.
@@ -27,9 +29,14 @@ const site = await serve(resolve(import.meta.dirname, "../dist"), (request, resp
     response.writeHead(200, { "Content-Length": statSync(network).size });
     return createReadStream(network).pipe(response);
   }
-  if (standIn && pathname === "/pkg/cutoutworks_wasm.js") {
+  if (standIn && pathname === "/pkg-relaxed/cutoutworks_wasm.js") {
     if (missing) return response.writeHead(404).end();
     return response.writeHead(200, { "Content-Type": "text/javascript" }).end(STAND_IN);
+  }
+  // Chrome can't turn relaxed SIMD off, so its worker is told that the question whether it has it was answered no.
+  if (!relaxed && pathname === "/worker.js") {
+    response.writeHead(200, { "Content-Type": "text/javascript" }).write("WebAssembly.validate = () => false;\n");
+    return createReadStream(resolve(import.meta.dirname, "../dist/worker.js")).pipe(response);
   }
   if (!pathname.startsWith("/stand-in/")) return false;
   const closed = new Promise((done) => response.on("close", done));
@@ -402,10 +409,14 @@ async function forReal(context) {
     await shows("Could not cut out gone.png: the file could not be opened. It may be a folder, or have been moved or changed. Choose it again.", { problem });
     await tab.shot("unreadable");
   }
-  assert.equal(asked.has("/pkg-threaded/cutoutworks_wasm.js"), isolated);
-  assert.equal(asked.has("/pkg/cutoutworks_wasm.js"), !isolated);
+  // One engine was asked for, the one for this browser and this page.
+  const engine = `${isolated ? "pkg-threaded" : "pkg"}${relaxed ? "-relaxed" : ""}`;
+  assert.deepEqual(
+    [...asked].filter((path) => /^\/pkg[^/]*\/cutoutworks_wasm(\.js|_bg\.wasm)$/.test(path)).sort(),
+    [`/${engine}/cutoutworks_wasm.js`, `/${engine}/cutoutworks_wasm_bg.wasm`],
+  );
   await tab.close();
-  return `${isolated ? "isolated" : "one thread"}: ${summary}`;
+  return `${isolated ? "isolated" : "one thread"}, ${engine}: ${summary}`;
 }
 
 try {
@@ -425,7 +436,9 @@ try {
   })()`);
   await leave();
   const summaries = [];
-  for (site.isolated of [false, true]) summaries.push(await forReal(context));
+  for ([relaxed, site.isolated] of [[true, false], [true, true], [false, false], [false, true]]) {
+    summaries.push(await forReal(context));
+  }
   console.log(`${product}: ${summaries.join("; ")}`);
 } finally {
   await close();

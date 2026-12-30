@@ -1,6 +1,6 @@
 // A stand-in for the engine and its network, for testing the page: it cuts nothing out, and each long wait (the
 // download, loading, a cut) is a request to the test's server, which answers when the test says so. This text is served
-// in place of pkg/cutoutworks_wasm.js.
+// in place of pkg-relaxed/cutoutworks_wasm.js.
 export const NETWORK = 1000; // Bytes of the pretended download.
 
 export const STAND_IN = `
