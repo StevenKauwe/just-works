@@ -60,10 +60,18 @@ deps:
 advisories:
     cargo deny --locked check advisories
 
-# Scan every tracked file for private paths and names, email addresses and meta-documents: what `just ci` runs when the
-# privacy check itself changed. Plain Python, since only the hooks need the model the script's own header installs.
+# Scan every tracked file for private paths and names, email addresses and meta-documents, and test the check: what
+# `just ci` runs when the privacy check itself changed. Plain Python, since only the hooks need the model the script's
+# own header installs.
 privacy:
     uv run --no-project --python 3.12 python scripts/privacy-check.py --tree
+    uv run --no-project --python 3.12 python scripts/privacy_check_test.py
+
+# Refuse an author or committer address that isn't public on any commit HEAD adds over BASE: `just ci` runs it first,
+# every time.
+[positional-arguments]
+commits base="origin/main":
+    @uv run --no-project --python 3.12 python scripts/privacy-check.py --commits "$1"
 
 # Check every tool (slow; `just ci` checks only the affected ones).
 check-all:
