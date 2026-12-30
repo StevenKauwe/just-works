@@ -114,6 +114,11 @@ try {
   await solved(page);
   const filled = await number(page, "facts", "Stiffness");
   assert.ok(filled < 0.95 * solid && filled > 0.4 * solid, `with infill ${filled}, solid ${solid}`);
+  // On end, its layers are pulled apart where it is held.
+  await page.getByRole("button", { name: "Which way up is strongest?" }).click();
+  await page.getByText(/^Strongest .* times the weakest/).waitFor({ timeout: 120_000 });
+  assert.match(await page.locator("#ways-facts dt").last().textContent(), /on its left or right end/);
+  await shot(page, "ways");
   await page.setInputFiles("#file", file("notes.stl", "hello"));
   await page.getByText(/notes.stl: .*not an STL or a 3MF/).waitFor();
   await page.getByRole("button", { name: "Push it", exact: true }).click();
@@ -151,6 +156,23 @@ try {
     [low, high] = [Math.min(low, x), Math.max(high, x)];
   }
   assert.ok(Math.abs(high - low - 60 / 0.996) < 0.001, `60 mm became ${high - low}`);
+
+  // Your own plastic, stiffer than most PLA: used everywhere, and still there after a reload.
+  await page.getByRole("tab", { name: "Your plastic" }).click();
+  const bars = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download the bars" }).click();
+  assert.equal((await bars).suggestedFilename(), "test-bars.stl");
+  await page.getByRole("button", { name: "Use my figures" }).click();
+  await page.getByText("Fill in a weight").waitFor();
+  for (const [id, value] of [["lying-kg", "0.5"], ["lying-sag", "4"], ["lying-breaks", "2.6"]]) await page.locator(`#${id}`).fill(value);
+  await page.getByRole("button", { name: "Use my figures" }).click();
+  await page.getByText("In use as “PLA (measured)”").waitFor();
+  await shot(page, "own");
+  assert.equal(await page.locator("#material").inputValue(), "own");
+  await page.reload();
+  await page.getByRole("tab", { name: "Check a clip" }).click();
+  await page.locator("#clip-verdict.verdict:not(:empty)").waitFor();
+  assert.equal(await page.locator("#clip-material").inputValue(), "own");
 
   const phone = await open({ width: 390, height: 844 }, "dark");
   await shot(phone, "phone");

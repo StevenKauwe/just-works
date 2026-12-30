@@ -27,6 +27,22 @@ impl Region {
         Region(vec![Test::Near(point, radius)])
     }
 
+    /// The same place once axis `k` is called `(k + by) % 3`.
+    pub(crate) fn renamed(&self, by: usize) -> Region {
+        let axis = |k: usize| (k + by) % 3;
+        Region(
+            self.0
+                .iter()
+                .map(|t| match *t {
+                    Test::Low(k) => Test::Low(axis(k)),
+                    Test::High(k) => Test::High(axis(k)),
+                    Test::Between(k, low, high) => Test::Between(axis(k), low, high),
+                    Test::Near(c, r) => Test::Near(crate::ways::renamed(c, by), r),
+                })
+                .collect(),
+        )
+    }
+
     /// Whether a point is in it, for a model from `min` to `max`, give or take `slack` along each axis.
     pub(crate) fn has(&self, p: [f64; 3], min: [f64; 3], max: [f64; 3], slack: [f64; 3]) -> bool {
         self.0.iter().all(|t| match *t {

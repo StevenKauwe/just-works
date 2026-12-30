@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 use std::str::FromStr;
 use strainworks::{
-    Bent, Case, Choice, Clip, Fill, Material, Options, Pair, Part, Push, Region, Size,
+    Bent, Case, Choice, Clip, Fill, Hung, Material, Options, Pair, Part, Push, Region, Size,
 };
 use wasm_bindgen::prelude::*;
 
@@ -56,35 +56,22 @@ impl Model {
     }
 
     /// Hold it, push it, and see: `{hold: ["z=min"], push: "near=0,0,20,3", toward: [1, 0, 0], newtons: 10}`, or `mm`
-    /// in place of `newtons`, with `material`, `fill: {infill: 0.15, walls: 0.85, skins: 1}`, `cell`, `cells` and `compare` if wanted. `device` is "auto" (the
-    /// default), "cpu" or "gpu".
+    /// in place of `newtons`, with `material`, `fill: {infill: 0.15, walls: 0.85, skins: 1, line: 0.45, layer: 0.2}` (any of them), `cell`,
+    /// `cells` and `compare` if wanted. `device` is "auto" (the default), "cpu" or "gpu".
     pub async fn bend(&self, options: JsValue, device: Option<String>) -> Result<Bend, JsError> {
         let part = Rc::clone(&self.0);
-        let asked: Asked = serde_wasm_bindgen::from_value(options)?;
-        let by = match (asked.newtons, asked.mm) {
-            (Some(force), None) => Push::Newtons(force),
-            (None, Some(far)) => Push::Millimetres(far),
-            _ => return Err(JsError::new("give one of newtons and mm")),
-        };
-        let region = |text: &String| Region::from_str(text).map_err(told);
-        let case = Case {
-            hold: asked.hold.iter().map(region).collect::<Result<_, _>>()?,
-            push: region(&asked.push)?,
-            toward: asked.toward,
-            by,
-            fill: asked.fill.unwrap_or_default(),
-        };
-        let usual = Options::default();
-        let options = Options {
-            cell: asked.cell,
-            cells: asked.cells.unwrap_or(usual.cells),
-            compare: asked.compare.unwrap_or(usual.compare),
-        };
-        let choice = Choice::from_str(device.as_deref().unwrap_or("auto")).map_err(told)?;
-        let material = plastic(asked.material)?;
-        let bent = part.bend(&material, &case, &options, choice).await;
+        let (material, case, options) = asked(options)?;
+        let bent = part.bend(&material, &case, &options, choice(device)?).await;
         let bent = bent.map_err(told)?;
         Ok(Bend { part, bent })
+    }
+
+    /// The same as printed each way up: `[{up: "x", report}]`, the strongest first.
+    pub async fn ways(&self, options: JsValue, device: Option<String>) -> Result<JsValue, JsError> {
+        let part = Rc::clone(&self.0);
+        let (material, case, options) = asked(options)?;
+        let ways = part.ways(&material, &case, &options, choice(device)?).await;
+        to_js(&ways.map_err(told)?)
     }
 
     /// An STL of it made larger, for a plastic that shrinks by the shares `along` the bed and `across` the layers.
@@ -92,6 +79,34 @@ impl Model {
         let by = strainworks::factors(Pair { along, across });
         Ok(self.0.scaled(by).map_err(told)?.stl())
     }
+}
+
+fn choice(device: Option<String>) -> Result<Choice, JsError> {
+    Choice::from_str(device.as_deref().unwrap_or("auto")).map_err(told)
+}
+
+fn asked(options: JsValue) -> Result<(Material, Case, Options), JsError> {
+    let asked: Asked = serde_wasm_bindgen::from_value(options)?;
+    let by = match (asked.newtons, asked.mm) {
+        (Some(force), None) => Push::Newtons(force),
+        (None, Some(far)) => Push::Millimetres(far),
+        _ => return Err(JsError::new("give one of newtons and mm")),
+    };
+    let region = |text: &String| Region::from_str(text).map_err(told);
+    let case = Case {
+        hold: asked.hold.iter().map(region).collect::<Result<_, _>>()?,
+        push: region(&asked.push)?,
+        toward: asked.toward,
+        by,
+        fill: asked.fill.unwrap_or_default(),
+    };
+    let usual = Options::default();
+    let options = Options {
+        cell: asked.cell,
+        cells: asked.cells.unwrap_or(usual.cells),
+        compare: asked.compare.unwrap_or(usual.compare),
+    };
+    Ok((plastic(asked.material)?, case, options))
 }
 
 /// A part that was bent. Call `free()` when done with it.
@@ -155,6 +170,22 @@ pub fn shrinkage(sizes: JsValue) -> Result<JsValue, JsError> {
 #[wasm_bindgen]
 pub fn gauge() -> Vec<u8> {
     strainworks::gauge().stl()
+}
+
+/// The STL of the two bars that `measured` is about.
+#[wasm_bindgen]
+pub fn bars() -> Vec<u8> {
+    strainworks::bars().stl()
+}
+
+/// A material with your own figures: from what the bar printed lying down did, `{kg, sag, breaks}` (the last if it was
+/// tried), what the one printed standing did, or both.
+#[wasm_bindgen]
+pub fn measured(material: JsValue, lying: JsValue, standing: JsValue) -> Result<JsValue, JsError> {
+    let given: Option<Plastic> = serde_wasm_bindgen::from_value(material)?;
+    let lying: Option<Hung> = serde_wasm_bindgen::from_value(lying)?;
+    let standing: Option<Hung> = serde_wasm_bindgen::from_value(standing)?;
+    to_js(&plastic(given)?.measured(lying, standing).map_err(told)?)
 }
 
 /// The plastics known by name, with where their figures are from.

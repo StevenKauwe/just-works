@@ -362,6 +362,9 @@ fn walls_and_infill_carry_their_share() {
         infill: 0.3,
         walls: 2.0,
         skins: 1.0,
+        // Layers so thin that none is lost over the infill.
+        layer: 0.01,
+        ..Fill::default()
     };
     let give = |long: f64, toward, fill| {
         let push = Case {

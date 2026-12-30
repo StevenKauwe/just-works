@@ -151,3 +151,40 @@ fn a_material_of_ones_own() {
     };
     assert!((stiffness("pla") / stiffness("own.json") - 2.0).abs() < 1e-3);
 }
+
+#[test]
+fn it_finds_the_best_way_up() {
+    let here = Place::new("ways");
+    here.says("gauge --out gauge.stl", 0);
+    let args = "ways gauge.stl --hold z<6 --push z=max --toward=+y --newtons 5 --infill 100 --device cpu --cells 6000 \
+                --material petg";
+    let ways = here.json(args, 0);
+    assert_eq!(ways[2]["up"], "z", "{ways}");
+    let said = here.says(args, 0);
+    assert!(said.contains("as strong as with z up"), "{said}");
+}
+
+#[test]
+fn test_bars_make_a_material() {
+    let here = Place::new("bars");
+    here.says("bars --out bars.stl", 0);
+    assert!(strainworks::Part::read(&std::fs::read(here.0.join("bars.stl")).unwrap()).is_ok());
+    let out = here.run("calibrate --material pla --lying 0.5:4.0:2.6 --standing 0.5:5.0");
+    assert!(out.status.success());
+    std::fs::write(here.0.join("mine.json"), &out.stdout).unwrap();
+    let mine: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let young = mine["young"]["along"].as_f64().unwrap();
+    assert!((3200.0..3330.0).contains(&young), "{young}");
+    let clip = "snap --length 15 --thickness 1.5 --width 5 --catch 0.5 --material";
+    let (own, usual) = (
+        here.run(&format!("{clip} mine.json --json")),
+        here.run(&format!("{clip} pla --json")),
+    );
+    let aside = |out: &Output| {
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        report["aside"].as_f64().unwrap()
+    };
+    assert!(aside(&own) > 1.15 * aside(&usual));
+    let wrong = here.says("calibrate --lying 500:4", 1);
+    assert!(wrong.contains("kilograms"), "{wrong}");
+}

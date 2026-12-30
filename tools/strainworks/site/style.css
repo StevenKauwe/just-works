@@ -77,3 +77,4 @@ dt { color: var(--muted); } dd { margin: 0; font-variant-numeric: tabular-nums; 
   canvas { height: 46vh; }
 }
 @media (max-width: 30rem) { .fields.three { grid-template-columns: minmax(0, 1fr); } }
+.intro { margin: 0 0 1rem; }

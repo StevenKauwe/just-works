@@ -831,19 +831,53 @@ fn main_strain(e: &[f64; 6]) -> f64 {
 /// Boxes less full than this have no say in the most strain: they are only shavings.
 const HEARD: f32 = 0.4;
 
+/// Whether the part breaks when a box does. Infill may crack and the walls and skins around it still hold: pulled bars
+/// with 25% infill were measured to break when their walls do.
+fn counts(voxels: &Voxels, e: usize) -> bool {
+    voxels.kind(e) >= voxels.wall
+}
+
+/// Whether a box is a shaving, or the skin over a full one, which is read from that.
+fn thin(model: &Model, e: usize) -> bool {
+    let full = |e: usize| model.voxels.full[e] == 1.0;
+    let below = |place| across(model, e, place).is_some_and(full);
+    model.voxels.full[e] < HEARD || !full(e) && (0..PLACES.len()).any(below)
+}
+
+/// The box on the other side of a face.
+fn across(model: &Model, e: usize, place: usize) -> Option<usize> {
+    beside(&model.grid, e, PLACES[place].map(|p| p as i32))
+}
+
+/// How far beyond the middle of a box, towards a face, the plastic ends, in halves of a box: 1 is at the face. It goes
+/// on into a part-full box over a full one, and ends short of the far face of a part-full one.
+fn reach(model: &Model, e: usize, place: usize) -> f64 {
+    let full = &model.voxels.full;
+    match across(model, e, place) {
+        _ if full[e] < 1.0 => (2.0 * f64::from(full[e]) - 1.0).max(0.0),
+        Some(other) if full[other] < 1.0 => 1.0 + 2.0 * f64::from(full[other]),
+        _ => 1.0,
+    }
+}
+
+/// The strain at each of `PLACES` in a box.
+type Faces = [[f32; 6]; 6];
+
 /// For each box the most it is stretched any way, and the most its layers are pulled apart or slid over one another,
 /// each with the face it is at.
+///
+/// A smooth surface is cut into steps by the boxes, and the strain jumps up and down at each. So what counts at a face
+/// is the mean over the boxes beside it on the same side, the nearest most. Each counts only with the one opposite, so
+/// that a strain that grows towards an edge is not averaged away.
 fn strains(model: &Model, element: &Element, u: &[f64], turns: &[Turn]) -> Vec<[(f64, usize); 2]> {
-    model
-        .grid
+    let (voxels, grid) = (&model.voxels, &model.grid);
+    let each: Vec<Faces> = grid
         .corners
         .par_iter()
         .zip(turns)
-        .zip(&model.voxels.full)
-        .map(|((corners, turn), &full)| {
+        .enumerate()
+        .map(|(e, (corners, turn))| {
             let d = own(&gather(corners, u), turn, element.size);
-            // The plastic in a part-full box ends short of its far face: read there, not in the air.
-            let reach = (2.0 * f64::from(full) - 1.0).max(0.0);
             let middle: [f64; 6] = std::array::from_fn(|r| {
                 [0, 1]
                     .iter()
@@ -851,13 +885,51 @@ fn strains(model: &Model, element: &Element, u: &[f64], turns: &[Turn]) -> Vec<[
                     .sum::<f64>()
                     / 2.0
             });
+            std::array::from_fn(|place| {
+                std::array::from_fn(|r| {
+                    let there = dot(&element.strain[place][r], &d);
+                    (middle[r] + reach(model, e, place) * (there - middle[r])) as f32
+                })
+            })
+        })
+        .collect();
+    // How solid the plastic in a box is: walls and infill are stretched each in their own way.
+    let kind = |e: usize| voxels.kind(e);
+    (0..each.len())
+        .into_par_iter()
+        .with_min_len(512)
+        .map(|e| {
             let mut most = [(0.0, 0); 2];
-            for (place, strain) in element.strain.iter().enumerate() {
-                let e: [f64; 6] =
-                    std::array::from_fn(|r| middle[r] + reach * (dot(&strain[r], &d) - middle[r]));
-                let slid = element.slide * (e[4] * e[4] + e[5] * e[5]);
-                let apart = (e[2].max(0.0).powi(2) + slid).sqrt();
-                for (most, value) in most.iter_mut().zip([main_strain(&e), apart]) {
+            if thin(model, e) {
+                return most;
+            }
+            for place in 0..PLACES.len() {
+                let (a, b) = ((place / 2 + 1) % 3, (place / 2 + 2) % 3);
+                let (mut sum, mut all) = ([0.0; 6], 0.0);
+                for n in 0..9 {
+                    let mut to = [0; 3];
+                    (to[a], to[b]) = (n % 3 - 1, n / 3 - 1);
+                    // Where the surface steps down, on from the box below.
+                    let mut under = [0; 3];
+                    under[place / 2] = if place % 2 == 0 { 1 } else { -1 };
+                    let alike = |to: [i32; 3]| {
+                        beside(grid, e, to)
+                            .or_else(|| beside(grid, e, std::array::from_fn(|k| to[k] + under[k])))
+                            .filter(|other| (0.5..2.0).contains(&(kind(*other) / kind(e))))
+                    };
+                    let (Some(other), Some(_)) = (alike(to), alike(to.map(|t: i32| -t))) else {
+                        continue;
+                    };
+                    let weight = f64::from(
+                        voxels.full[other] * [4.0, 2.0, 1.0][(to[a].abs() + to[b].abs()) as usize],
+                    );
+                    all += weight;
+                    (0..6).for_each(|r| sum[r] += weight * f64::from(each[other][place][r]));
+                }
+                let strain = sum.map(|s| s / all);
+                let slid = element.slide * (strain[4] * strain[4] + strain[5] * strain[5]);
+                let apart = (strain[2].max(0.0).powi(2) + slid).sqrt();
+                for (most, value) in most.iter_mut().zip([main_strain(&strain), apart]) {
                     if value > most.0 {
                         *most = (value, place);
                     }
@@ -868,13 +940,27 @@ fn strains(model: &Model, element: &Element, u: &[f64], turns: &[Turn]) -> Vec<[
         .collect()
 }
 
+/// The box so many boxes from another along each axis (-1, 0 or 1), if there is one.
+fn beside(grid: &Grid, e: usize, to: [i32; 3]) -> Option<usize> {
+    // They share a corner: on the far side of the one is on the near side of the other.
+    let corner = |sign: i32| {
+        (0..3)
+            .filter(|k| to[*k] == sign)
+            .map(|k| 1 << k)
+            .sum::<usize>()
+    };
+    let shared = grid.corners[e][corner(1)] as usize;
+    let other = grid.around[shared][corner(-1)];
+    (other != NONE).then_some(other as usize)
+}
+
 /// The most strain as a share of what the material takes once.
 fn used_once(each: &[[(f64, usize); 2]], voxels: &Voxels, material: &Material) -> f64 {
     let once = material.strain_once;
     each.par_iter()
-        .zip(&voxels.full)
-        .filter(|(_, full)| **full >= HEARD)
-        .map(|([any, up], _)| (any.0 / once.along).max(up.0 / once.across))
+        .enumerate()
+        .filter(|(e, _)| counts(voxels, *e))
+        .map(|(_, [any, up])| (any.0 / once.along).max(up.0 / once.across))
         .reduce(|| 0.0, f64::max)
 }
 
@@ -896,33 +982,27 @@ fn tell(
     let each = strains(&model, element, &settled.moved, &now);
     let most = |which: usize, often: f64, once: f64| {
         let mut top = (0.0, 0, 0);
-        for (e, m) in each
-            .iter()
-            .enumerate()
-            .filter(|(e, _)| voxels.full[*e] >= HEARD)
-        {
+        for (e, m) in each.iter().enumerate().filter(|(e, _)| counts(voxels, *e)) {
             if m[which].0 > top.0 {
                 top = (m[which].0, e, m[which].1);
             }
         }
-        let reach = (2.0 * f64::from(voxels.full[top.1]) - 1.0).max(0.0);
+        let reach = reach(&model, top.1, top.2);
         let at = std::array::from_fn(|k| {
             voxels.origin[k]
                 + (f64::from(voxels.at[top.1][k]) + 0.5 + PLACES[top.2][k] * reach / 2.0)
                     * voxels.size[k]
         });
-        let infill = voxels.stiff[top.1] < 0.5 * voxels.full[top.1];
-        let most = Stretch {
+        Stretch {
             strain: top.0,
             at,
             often,
             once,
-        };
-        (most, infill)
+        }
     };
     let (often, once) = (material.strain_often, material.strain_once);
-    let (stretched, core) = most(0, often.along, once.along);
-    let (layers, core_layers) = most(1, often.across, once.across);
+    let stretched = most(0, often.along, once.along);
+    let layers = most(1, often.across, once.across);
     let part = |of: fn(&Stretch) -> f64| of(&stretched).max(of(&layers));
     let (use_often, use_once) = (part(|s| s.strain / s.often), part(|s| s.strain / s.once));
     let share = grid
@@ -933,10 +1013,17 @@ fn tell(
             for &e in around.iter().filter(|e| **e != NONE) {
                 let [any, up] = each[e as usize];
                 let full = f64::from(voxels.full[e as usize]);
+                if any.0 == 0.0 {
+                    continue;
+                }
                 sum += full * (any.0 / once.along).max(up.0 / once.across);
                 weight += full;
             }
-            (sum / weight) as f32
+            if weight > 0.0 {
+                (sum / weight) as f32
+            } else {
+                0.0
+            }
         })
         .collect();
     let moved = dot(&settled.moved, push);
@@ -952,14 +1039,16 @@ fn tell(
              on each other are not joined."
         ));
     }
-    let core = match stretched.strain / stretched.once > layers.strain / layers.once {
-        true => core,
-        false => core_layers,
-    };
-    if core && use_often > 1.0 {
-        notes.push(
-            "It is the infill that gives way first: use more of it, or thicker walls.".into(),
-        );
+    let core = (each.par_iter().enumerate())
+        .filter(|(e, _)| !counts(voxels, *e))
+        .map(|(_, [any, up])| (any.0 / once.along).max(up.0 / once.across))
+        .reduce(|| 0.0, f64::max);
+    if core > 1.0 && core > use_once {
+        notes.push(format!(
+            "The infill gives way first, from about {:.0}% of this push: the walls may still hold, but use more of it, or \
+             thicker walls, to be sure.",
+            100.0 / core
+        ));
     }
     if settled.share < 1.0 {
         notes.push(format!(
