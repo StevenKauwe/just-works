@@ -18,6 +18,7 @@ mod priorworks 'tools/priorworks'
 mod searchworks 'tools/searchworks'
 mod sheetworks 'tools/sheetworks'
 mod speechworks 'tools/speechworks'
+mod strainworks 'tools/strainworks'
 
 default:
     @just --list --list-submodules

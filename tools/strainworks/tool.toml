@@ -1,0 +1,3 @@
+summary = "How a printed part bends, shrinks and snaps, before you print it: push on an STL or 3MF, check a clip, make up for cooling, natively or in the browser."
+needs = []
+web = "dist"

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StrainWorks</title>
+<meta name="description" content="Push on a 3D-printed part before you print it: how far it bends and whether it holds. Also checks clips and makes up for shrinkage, in your browser.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+  <header>
+    <h1>Will this printed part hold?</h1>
+    <p>Push on a part, check a clip or make up for shrinkage before you print. Your files stay on this device.</p>
+    <nav role="tablist" aria-label="What to do">
+      <button type="button" role="tab" id="tab-bend" aria-controls="bend" aria-selected="true">Push on a part</button>
+      <button type="button" role="tab" id="tab-clip" aria-controls="clip" aria-selected="false" tabindex="-1">Check a clip</button>
+      <button type="button" role="tab" id="tab-size" aria-controls="size" aria-selected="false" tabindex="-1">Fix the size</button>
+    </nav>
+  </header>
+
+  <main id="bend" role="tabpanel" aria-labelledby="tab-bend">
+    <div class="work">
+      <div class="left">
+        <div class="stage">
+          <div class="clicks" role="group" aria-label="What a click on the part does">
+            <button type="button" id="click-hold" aria-pressed="false"><i class="dot hold"></i>Click to hold</button>
+            <button type="button" id="click-push" aria-pressed="true"><i class="dot push"></i>Click to push</button>
+          </div>
+          <canvas id="view" tabindex="0" role="img" aria-label="The part, coloured by how hard the plastic is stretched. Arrow keys turn it, plus and minus zoom, zero shows all of it."></canvas>
+          <p id="no-view"></p>
+          <button class="small" id="whole" type="button">Show all</button>
+        </div>
+        <div class="pose" id="pose" hidden>
+          <label for="amount">Push</label>
+          <input id="amount" type="range" min="0" max="1" step="0.01" value="1">
+          <button class="small" id="play" type="button">Play</button>
+          <label class="check"><input id="true-size" type="checkbox"> <span id="larger"></span></label>
+          <div class="legend" aria-hidden="true"><span>at rest</span><i></i><span>gives way</span></div>
+        </div>
+      </div>
+      <div class="right">
+        <form id="case" class="card">
+          <div class="row">
+            <label class="button file">Choose a model<input id="file" type="file" accept=".stl,.3mf,model/stl,model/3mf"></label>
+            <button class="button" id="example" type="button">Example hook</button>
+          </div>
+          <p id="name" class="muted"></p>
+          <div class="fields">
+            <label>Plastic <select id="material" class="materials"></select></label>
+            <label>Held at <select id="hold"></select></label>
+            <label>Pushed at <select id="push"></select></label>
+            <label>Direction <select id="toward"></select></label>
+            <label>Push <span class="pair"><input id="much" type="number" min="0" step="any" value="60" required><select id="unit" aria-label="Unit"><option value="newtons">N</option><option value="kilograms">kg</option><option value="mm">mm</option></select></span></label>
+            <label>Spot radius (mm) <input id="radius" type="number" min="0.1" step="any" value="5" required></label>
+          </div>
+          <button class="button main" id="go" type="submit">Push it</button>
+          <p id="status" role="status">Starting…</p>
+        </form>
+        <section id="result" class="card" aria-label="What happens" hidden>
+          <p id="verdict" class="verdict"></p>
+          <dl id="facts"></dl>
+          <ul id="notes" class="notes"></ul>
+        </section>
+      </div>
+    </div>
+    <p class="muted foot">The layers are taken to lie flat, the way the model sits in its file, and the plastic to be solid: with sparse infill the part is weaker. Real prints vary by tens of percent, so leave a margin.</p>
+  </main>
+
+  <main id="clip" role="tabpanel" aria-labelledby="tab-clip" hidden>
+    <div class="work">
+      <div class="stage drawing"><svg id="drawing" role="img" aria-label="The clip's arm and its hook, to scale"></svg></div>
+      <div class="right">
+        <form id="clip-form" class="card" onsubmit="return false">
+          <div class="fields">
+            <label>Plastic <select id="clip-material" class="materials"></select></label>
+            <label>Arms <input id="arms" type="number" min="1" step="1" value="2" required></label>
+            <label>Length (mm) <input id="length" type="number" min="0" step="any" value="15" required></label>
+            <label>Thickness (mm) <input id="thickness" type="number" min="0" step="any" value="1.5" required></label>
+            <label>Thickness at the hook (mm) <input id="thickness_at_hook" type="number" min="0" step="any" placeholder="the same"></label>
+            <label>Width (mm) <input id="width" type="number" min="0" step="any" value="6" required></label>
+            <label>Catch (mm) <input id="catch" type="number" min="0" step="any" value="1" required></label>
+            <label>Front slope (°) <input id="lead" type="number" min="1" max="90" step="any" value="30" required></label>
+            <label>Back slope (°) <input id="back" type="number" min="1" max="90" step="any" value="45" required></label>
+            <label>Printed <select id="printed"><option value="lying">lying on its side</option><option value="standing">standing on end</option></select></label>
+          </div>
+        </form>
+        <section class="card" aria-live="polite">
+          <p id="clip-verdict" class="verdict"></p>
+          <dl id="clip-facts"></dl>
+          <ul id="clip-notes" class="notes"></ul>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <main id="size" role="tabpanel" aria-labelledby="tab-size" hidden>
+    <ol class="steps">
+      <li class="card">
+        <h2>Print the test ring</h2>
+        <p>A square ring 100 mm outside and 80 mm inside, with a post 40 mm high. Use your usual settings and let it cool.</p>
+        <button class="button" id="gauge" type="button">Download the test ring</button>
+      </li>
+      <li class="card">
+        <h2>Measure it with calipers</h2>
+        <div class="fields three">
+          <label>Outside (100 mm) <input id="outside" type="number" min="0" step="any" placeholder="99.75"></label>
+          <label>Inside (80 mm) <input id="inside" type="number" min="0" step="any" placeholder="79.60"></label>
+          <label>Height (40 mm) <input id="height" type="number" min="0" step="any" placeholder="39.90"></label>
+        </div>
+        <p id="size-status" role="status" class="muted">Both outside and inside are needed to tell shrinkage from walls that come out too thick.</p>
+        <dl id="size-facts"></dl>
+        <ul id="size-notes" class="notes"></ul>
+      </li>
+      <li class="card">
+        <h2>Use the numbers</h2>
+        <p>Type them into your slicer, or scale the model here. Do one, not both.</p>
+        <button class="button" id="scaled" type="button">Download the model, scaled</button>
+        <p id="scaled-by" class="muted"></p>
+      </li>
+    </ol>
+  </main>
+</div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -4055,6 +4055,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "strainworks"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "futures-channel",
+ "jw-device",
+ "meshworks",
+ "pollster 0.4.0",
+ "rayon",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "strainworks-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "jw-device",
+ "jw-queue",
+ "jw-store",
+ "pollster 0.4.0",
+ "serde",
+ "serde_json",
+ "strainworks",
+]
+
+[[package]]
+name = "strainworks-wasm"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde-wasm-bindgen",
+ "strainworks",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+]
+
+[[package]]
 name = "strength_reduce"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

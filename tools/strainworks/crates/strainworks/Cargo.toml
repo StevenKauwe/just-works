@@ -1,0 +1,24 @@
+[package]
+name = "strainworks"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "How a printed part bends, shrinks and snaps, before you print it: push on an STL or 3MF, check a clip, make up for cooling, natively or in the browser."
+publish = false
+
+[dependencies]
+bytemuck = "1.25"
+futures-channel = "0.3"
+jw-device = { path = "../../../../shared/jw-device" }
+meshworks = { path = "../../../meshworks/crates/meshworks" }
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+pollster = "0.4"
+serde_json = "1"
+
+[lints]
+workspace = true

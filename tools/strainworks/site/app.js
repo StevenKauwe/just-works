@@ -1,0 +1,447 @@
+import { example, exampleCase } from './example.js';
+import { Viewer } from './viewer.js';
+
+const $ = (id) => document.getElementById(id);
+const HOLD = [0.13, 0.42, 0.82];
+const PUSH = [0.52, 0.27, 0.76];
+const AXES = 'xyz';
+const ENDS = {
+  'z=min': 'the bottom', 'z=max': 'the top', 'x=min': 'the left end', 'x=max': 'the right end',
+  'y=min': 'the front end', 'y=max': 'the back end',
+};
+const WAYS = {
+  '0,0,-1': 'down', '0,0,1': 'up', '-1,0,0': 'left', '1,0,0': 'right', '0,-1,0': 'to the front', '0,1,0': 'to the back',
+};
+const VERDICTS = {
+  'springs-back': 'It holds, and springs back every time.',
+  once: 'It survives a few times, but may not come all the way back.',
+  'too-much': 'Too much: it is likely to stay bent or crack.',
+};
+
+/** The engine in a Worker of its own: `ask(question, details)` gives a promise of the answer. */
+function engine(onfatal) {
+  const worker = new Worker('./worker.js', { type: 'module' });
+  const waiting = new Map();
+  let last = 0;
+  const fail = (text) => {
+    onfatal(text);
+    waiting.clear();
+  };
+  worker.addEventListener('message', ({ data }) => {
+    if (data.fatal) return fail(data.fatal);
+    const { done, no } = waiting.get(data.id) ?? {};
+    waiting.delete(data.id);
+    if (data.problem) no?.(new Error(data.problem));
+    else done?.(data.answer);
+  });
+  worker.addEventListener('error', (e) => fail(e.message || 'it did not start'));
+  return (ask, details = {}) => new Promise((done, no) => {
+    waiting.set(++last, { done, no });
+    worker.postMessage({ id: last, ask, ...details });
+  });
+}
+
+const say = (text) => { $('status').textContent = text; };
+const dead = (text) => {
+  busy(false);
+  $('go').disabled = true;
+  say(`The solver stopped: ${text}. Reload the page to start again.`);
+};
+// Two of them, so that a clip is checked at once while a part is still bending.
+const parts = engine(dead);
+const sums = engine(dead);
+
+const element = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+const list = (id, facts) => $(id).replaceChildren(...facts.filter(Boolean).flatMap(([what, value]) => [element('dt', what), element('dd', value)]));
+const notes = (id, all) => $(id).replaceChildren(...all.map((note) => element('li', note)));
+const round = (n, digits = 3) => Number(n.toPrecision(digits)).toLocaleString('en', { maximumFractionDigits: 6 });
+const percent = (n) => `${round(n * 100, 2)}%`;
+const verdict = (id, which, text = VERDICTS[which]) => {
+  $(id).textContent = text;
+  $(id).className = `verdict ${which}`;
+};
+const save = (bytes, name) => {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([bytes], { type: 'model/stl' }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+};
+
+// ---- Push on a part
+
+let viewer = null;
+try {
+  viewer = window.viewer = new Viewer($('view'), pick);
+} catch (error) {
+  $('view').hidden = true;
+  $('no-view').textContent = `The part can't be drawn (${error.message}), but its ends can still be held and pushed.`;
+}
+
+let file = null; // What is open: `{ number, name, blob, bounds }`.
+let spots = { hold: [], push: null, facing: [0, 0, 1] }; // The places clicked.
+let clicking = 'push';
+let larger = 1; // How much larger than life the bend is drawn.
+let asked = 0;
+
+const options = (id, all) => $(id).replaceChildren(...Object.entries(all).map(([value, text]) => Object.assign(element('option', text), { value })));
+options('hold', { ...ENDS, spots: 'where I click' });
+options('push', { ...ENDS, spots: 'where I click' });
+options('toward', { into: 'into the surface', ...WAYS });
+
+function busy(on) {
+  document.body.classList.toggle('busy', on);
+  $('go').disabled = on;
+}
+
+const near = (at) => `near=${[...at, $('radius').valueAsNumber].map((n) => n.toFixed(3)).join(',')}`;
+const holds = () => ($('hold').value === 'spots' ? spots.hold.map(near) : [$('hold').value]);
+const pushes = () => ($('push').value === 'spots' ? spots.push && near(spots.push) : $('push').value);
+
+function toward() {
+  if ($('toward').value !== 'into') return $('toward').value.split(',').map(Number);
+  const { value } = $('push');
+  if (value === 'spots') return spots.facing.map((c) => -c);
+  return [...AXES].map((axis) => (value === `${axis}=min` ? 1 : value === `${axis}=max` ? -1 : 0));
+}
+
+/** Paint where it is held and pushed. */
+function mark() {
+  if (!viewer || !file?.bounds) return;
+  const [low, high] = [file.bounds.slice(0, 3), file.bounds.slice(3)];
+  const radius = $('radius').valueAsNumber || 0;
+  const place = (region, at, ink) => {
+    if (region === 'spots') return { low, high, ball: [...at, radius], ink };
+    const [k, end] = [AXES.indexOf(region[0]), region.endsWith('min') ? low : high];
+    return { low: low.map((c, i) => (i === k ? end[k] : c)), high: high.map((c, i) => (i === k ? end[k] : c)), ink };
+  };
+  const [hold, push] = [$('hold').value, $('push').value];
+  const places = hold === 'spots' ? spots.hold.map((at) => place(hold, at, HOLD)) : [place(hold, null, HOLD)];
+  let arrow = null;
+  if (push !== 'spots' || spots.push) {
+    const p = place(push, spots.push, PUSH);
+    places.push(p);
+    arrow = { from: spots.push && push === 'spots' ? spots.push : p.low.map((c, k) => (c + p.high[k]) / 2), toward: toward(), ink: PUSH };
+  }
+  viewer.mark(places, arrow);
+}
+
+/** The case is not the one that was worked out any more. */
+function changed() {
+  asked++;
+  busy(false);
+  $('result').hidden = $('pose').hidden = true;
+  stop();
+  viewer?.unbend();
+  mark();
+  if (file?.bounds) say('Press “Push it” to see what happens.');
+}
+
+function pick({ at, facing }) {
+  if (clicking === 'push') {
+    spots.push = at;
+    spots.facing = facing;
+    $('push').value = 'spots';
+    $('toward').value = 'into';
+  } else {
+    if ($('hold').value !== 'spots') spots.hold = [];
+    $('hold').value = 'spots';
+    const radius = $('radius').valueAsNumber;
+    const there = spots.hold.findIndex((spot) => Math.hypot(...spot.map((c, k) => c - at[k])) < radius);
+    if (there === -1) spots.hold.push(at);
+    else spots.hold.splice(there, 1); // Clicked again: let go.
+  }
+  changed();
+}
+
+function clicks(what) {
+  clicking = what;
+  for (const each of ['hold', 'push']) $(`click-${each}`).setAttribute('aria-pressed', String(each === what));
+}
+
+async function open(blob, name, start) {
+  if (!blob) return;
+  const mine = (file = { number: (file?.number ?? 0) + 1, name, blob });
+  changed();
+  $('name').textContent = '';
+  say(`Reading ${name}…`);
+  let answer;
+  try {
+    answer = await parts('open', { file: mine });
+  } catch (error) {
+    if (file === mine) {
+      file = null;
+      say(`${name}: ${error.message}.`);
+    }
+    return;
+  }
+  if (file !== mine) return; // Another was opened meanwhile.
+  file.bounds = [...answer.bounds];
+  const size = [0, 1, 2].map((k) => file.bounds[k + 3] - file.bounds[k]);
+  $('name').textContent = `${name}: ${size.map((n) => n.toFixed(1)).join(' × ')} mm`;
+  spots = { hold: [], push: start?.spot ?? null, facing: [0, 0, 1] };
+  $('hold').value = start?.hold ?? 'z=min';
+  $('push').value = start ? 'spots' : 'z=max';
+  $('toward').value = start ? String(start.toward) : 'into';
+  $('radius').value = start?.radius ?? round(Math.max(Math.hypot(...size) * 0.05, 0.5), 2);
+  if (start) {
+    $('material').value = start.material;
+    $('much').value = start.newtons;
+    $('unit').value = 'newtons';
+  }
+  viewer?.open(answer.positions, file.bounds);
+  changed();
+  scaling();
+  if (start) await go();
+}
+
+async function go() {
+  if (!file?.bounds) return say('Choose a model first.');
+  const [hold, push] = [holds(), pushes()];
+  if (!hold.length) return say('Click on the part where it is held.');
+  if (!push) return say('Click on the part where it is pushed.');
+  const much = $('much').valueAsNumber;
+  const by = { newtons: { newtons: much }, kilograms: { newtons: much * 9.80665 }, mm: { mm: much } }[$('unit').value];
+  const id = ++asked;
+  busy(true);
+  say('Bending it…');
+  try {
+    const bent = await parts('bend', { file, options: { material: $('material').value, hold, push, toward: toward(), ...by } });
+    if (id === asked) tell(bent);
+  } catch (error) {
+    if (id === asked) say(`${error.message}.`);
+  }
+  if (id === asked) busy(false);
+}
+
+function tell({ report, positions, moves, share, ms }) {
+  $('result').hidden = false;
+  verdict('verdict', report.verdict);
+  const worst = report.layers.strain / report.layers.once > report.stretched.strain / report.stretched.once ? 'layers' : 'stretched';
+  const { strain, once } = report[worst];
+  list('facts', [
+    ['Push', `${round(report.force)} N (${round(report.force / 9.80665)} kg)`],
+    ['It moves', `${round(report.moved)} mm there, ${round(report.farthest)} mm at most`],
+    ['Stiffness', `${round(report.stiffness)} N/mm`],
+    ['Most strain', `${percent(strain)}${worst === 'layers' ? ' across the layers' : ''}, of the ${percent(once)} it takes once`],
+    ['Gives way at', `about ${round(report.margin, 2)} times this push`],
+    report.doubt && ['Solver error', `about ${percent(report.doubt.stiffness)} in stiffness, ${percent(report.doubt.strain)} in strain`],
+  ]);
+  notes('notes', report.notes);
+  // Small bends are drawn larger than life, by a round number.
+  larger = 1;
+  const size = Math.hypot(...[0, 1, 2].map((k) => file.bounds[k + 3] - file.bounds[k]));
+  for (const by of [2, 5, 10, 20, 50, 100, 200, 500, 1000]) if (by * report.farthest <= size * 0.12) larger = by;
+  $('larger').textContent = larger > 1 ? `True to size (now bent ${larger}× as far)` : 'True to size';
+  $('true-size').checked = larger === 1;
+  $('true-size').disabled = larger === 1;
+  $('pose').hidden = false;
+  const way = toward();
+  viewer?.bend(positions, moves, share, way.map((c) => (c / Math.hypot(...way)) * report.moved));
+  const on = report.device.kind === 'gpu' ? 'the GPU' : 'the CPU';
+  say(`${report.cells.toLocaleString('en')} boxes solved on ${on} in ${round(ms / 1000, 2)} s.`);
+  play();
+}
+
+function pose() {
+  const amount = $('amount').valueAsNumber;
+  viewer?.pose(amount * ($('true-size').checked ? 1 : larger), amount);
+}
+
+let playing = 0;
+function stop() {
+  cancelAnimationFrame(playing);
+  playing = 0;
+}
+function play() {
+  stop();
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    $('amount').value = 1;
+    return pose();
+  }
+  const from = performance.now();
+  const step = (now) => {
+    const t = Math.min(Math.max(now - from, 0) / 1200, 1);
+    $('amount').value = t * t * (3 - 2 * t);
+    pose();
+    playing = t < 1 ? requestAnimationFrame(step) : 0;
+  };
+  playing = requestAnimationFrame(step);
+}
+
+const openExample = () => open(new Blob([example()]), 'Example hook', exampleCase);
+$('case').addEventListener('submit', (e) => { e.preventDefault(); go(); });
+$('file').addEventListener('change', (e) => { open(e.target.files[0], e.target.files[0]?.name); e.target.value = ''; });
+$('example').addEventListener('click', openExample);
+$('whole').addEventListener('click', () => viewer?.whole());
+$('click-hold').addEventListener('click', () => clicks('hold'));
+$('click-push').addEventListener('click', () => clicks('push'));
+for (const id of ['material', 'hold', 'push', 'toward', 'much', 'unit', 'radius']) $(id).addEventListener('input', changed);
+for (const id of ['hold', 'push']) $(id).addEventListener('input', () => { if ($(id).value === 'spots') clicks(id); });
+$('amount').addEventListener('input', () => { stop(); pose(); });
+$('true-size').addEventListener('input', pose);
+$('play').addEventListener('click', play);
+document.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('over'); });
+document.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('over'); });
+document.addEventListener('drop', (e) => {
+  e.preventDefault();
+  document.body.classList.remove('over');
+  open(e.dataTransfer.files[0], e.dataTransfer.files[0]?.name);
+});
+
+// ---- Check a clip
+
+const NUMBERS = ['length', 'thickness', 'thickness_at_hook', 'width', 'catch', 'lead', 'back', 'arms'];
+
+function readClip() {
+  const clip = { printed: $('printed').value };
+  for (const key of NUMBERS) if ($(key).value !== '') clip[key] = $(key).valueAsNumber;
+  return clip;
+}
+
+/** The arm lying along x with its hook up, and the edge it catches on, to scale. */
+function drawClip(c) {
+  const thin = c.thickness_at_hook ?? c.thickness;
+  const run = (angle) => (angle >= 90 ? 0 : c.catch / Math.tan((angle * Math.PI) / 180));
+  const [back, lead, flat] = [run(c.back), run(c.lead), c.catch * 0.4];
+  const wide = c.length + back + flat + lead;
+  const wall = Math.max(c.thickness, c.length * 0.12);
+  const top = -c.catch;
+  const [w, h] = [wall + wide, Math.max(c.catch + c.thickness, wide * 0.3)];
+  const dot = w / 60;
+  const arm = [[0, 0], [c.length, 0], [c.length + back, top], [c.length + back + flat, top], [wide, 0], [wide, thin], [0, c.thickness]];
+  const lid = [[c.length * 0.62, -dot * 0.4], [c.length - dot * 0.3, -dot * 0.4], [c.length - dot * 0.3 + back, top - dot * 0.4], [c.length - dot * 0.3 + back, top - c.thickness * 1.5], [c.length * 0.62, top - c.thickness * 1.5]];
+  const points = (all) => all.map((p) => p.join(',')).join(' ');
+  const line = (x1, y1, x2, y2) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+  const text = (x, y, what, anchor = 'middle') => `<text x="${x}" y="${y}" text-anchor="${anchor}" font-size="${dot * 1.5}" stroke="none">${what}</text>`;
+  const under = c.thickness + dot * 2.5;
+  const tick = dot * 0.6;
+  $('drawing').setAttribute('viewBox', [-wall - dot * 2, top - c.thickness * 1.5 - dot * 3, w + dot * 10, h + c.thickness * 1.5 + dot * 9].join(' '));
+  $('drawing').innerHTML = `<g stroke-width="${dot * 0.12}">
+    <rect class="plastic" x="${-wall}" y="${-c.thickness}" width="${wall}" height="${c.thickness * 3}"/>
+    <polygon class="plastic" points="${points(arm)}"/><polygon class="lid" points="${points(lid)}"/>
+    ${line(0, under, c.length, under)}${line(0, under - tick, 0, under + tick)}${line(c.length, under - tick, c.length, under + tick)}
+    ${text(c.length / 2, under + dot * 2, `length ${round(c.length)}`)}
+    ${line(wide + dot, 0, wide + dot, top)}${line(wide + dot - tick, 0, wide + dot + tick, 0)}${line(wide + dot - tick, top, wide + dot + tick, top)}
+    ${text(wide + dot * 2, top / 2 + dot * 0.5, `catch ${round(c.catch)}`, 'start')}</g>`;
+}
+
+let clipAsked = 0;
+async function checkClip() {
+  const id = ++clipAsked;
+  const clear = (text) => {
+    $('clip-verdict').className = 'verdict';
+    $('clip-verdict').textContent = text;
+    list('clip-facts', []);
+    notes('clip-notes', []);
+  };
+  if (NUMBERS.some((key) => !$(key).checkValidity())) return clear('One of the sizes is missing or out of range.');
+  const clip = readClip();
+  if (!(clip.length > 0 && clip.thickness > 0 && clip.catch > 0)) return clear('Every size needs to be more than nothing.');
+  drawClip(clip);
+  let snap;
+  try {
+    snap = await sums('snap', { clip, material: $('clip-material').value });
+  } catch (error) {
+    if (id === clipAsked) clear(`${error.message}.`);
+    return;
+  }
+  if (id !== clipAsked) return;
+  verdict('clip-verdict', snap.verdict);
+  const down = (n) => (Math.floor(n * 100) / 100).toFixed(2);
+  list('clip-facts', [
+    ['Push in', snap.push_in === null ? 'it won’t go in: the front is too steep' : `${round(snap.push_in)} N (${round(snap.push_in / 9.80665, 2)} kg)`],
+    ['Pull out', snap.pull_out === null ? 'it holds: bend the arms aside to open it' : `${round(snap.pull_out)} N (${round(snap.pull_out / 9.80665, 2)} kg)`],
+    ['Strain', `${percent(snap.strain)}, springs back up to ${percent(snap.often)}`],
+    snap.verdict !== 'springs-back' && ['To spring back', `thickness ${down(snap.thickest)} mm or less, or length ${(Math.ceil(snap.shortest * 10) / 10).toFixed(1)} mm or more, or catch ${down(snap.most_catch)} mm or less`],
+  ]);
+  notes('clip-notes', snap.notes);
+}
+let typing;
+const soon = (act) => () => { clearTimeout(typing); typing = setTimeout(act, 150); };
+$('clip-form').addEventListener('input', soon(checkClip));
+
+// ---- Fix the size
+
+let measured = null; // The shrinkage worked out from the ring, if it was.
+let known = []; // The materials.
+
+function shrink() {
+  if (measured?.along != null) return { along: measured.along, across: measured.across ?? 0 };
+  return known.find((m) => m.name.toLowerCase() === $('material').value)?.shrink ?? { along: 0, across: 0 };
+}
+
+function scaling() {
+  $('scaled').disabled = !file?.bounds;
+  const { along, across } = shrink();
+  const from = measured?.along != null ? 'from your measurements' : `an estimate for ${$('material').value.toUpperCase()}; measure for a better one`;
+  $('scaled-by').textContent = file?.bounds
+    ? `${file.name}, larger by ${percent(1 / (1 - along) - 1)} along the bed and ${percent(1 / (1 - across) - 1)} in height (${from}).`
+    : 'Open a model under “Push on a part” first.';
+}
+
+let sizeAsked = 0;
+async function measure() {
+  const id = ++sizeAsked;
+  const sizes = [['outside', 100], ['inside', 80], ['height', 40]]
+    .filter(([what]) => $(what).value !== '')
+    .map(([what, drawn]) => ({ what, drawn, measured: $(what).valueAsNumber }));
+  const show = (found, text) => {
+    measured = found;
+    $('size-status').textContent = text;
+    list('size-facts', !found ? [] : [
+      found.along !== null && ['Shrinkage in the slicer', `${((1 - found.along) * 100).toFixed(2)}%`],
+      found.across !== null && ['The same in height', `${((1 - found.across) * 100).toFixed(2)}%`],
+      found.spread !== null && ['Contour compensation', `${(-found.spread).toFixed(3)} mm`],
+      found.spread !== null && ['Hole compensation', `${found.spread.toFixed(3)} mm`],
+    ]);
+    notes('size-notes', found?.notes ?? []);
+    scaling();
+  };
+  if (!sizes.length) return show(null, 'Both outside and inside are needed to tell shrinkage from walls that come out too thick.');
+  try {
+    const found = await sums('shrinkage', { sizes });
+    if (id === sizeAsked) show(found, '');
+  } catch (error) {
+    if (id === sizeAsked) show(null, `${error.message}.`);
+  }
+}
+for (const id of ['outside', 'inside', 'height']) $(id).addEventListener('input', soon(measure));
+$('gauge').addEventListener('click', async () => save(await sums('gauge'), 'test-ring.stl'));
+$('scaled').addEventListener('click', async () => {
+  try {
+    save(await sums('scaled', { file, ...shrink() }), `${file.name.replace(/\.\w+$/, '')}-scaled.stl`);
+  } catch (error) {
+    $('scaled-by').textContent = `${error.message}.`;
+  }
+});
+
+// ---- The page
+
+const TABS = ['bend', 'clip', 'size'];
+function tab(name) {
+  for (const each of TABS) {
+    $(each).hidden = each !== name;
+    $(`tab-${each}`).setAttribute('aria-selected', String(each === name));
+    $(`tab-${each}`).tabIndex = each === name ? 0 : -1;
+  }
+  if (name === 'size') scaling();
+}
+TABS.forEach((name, i) => {
+  $(`tab-${name}`).addEventListener('click', () => tab(name));
+  $(`tab-${name}`).addEventListener('keydown', (e) => {
+    const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+    if (!by) return;
+    const next = TABS[(i + by + TABS.length) % TABS.length];
+    tab(next);
+    $(`tab-${next}`).focus();
+  });
+});
+
+known = await sums('materials');
+for (const select of document.querySelectorAll('.materials')) {
+  select.replaceChildren(...known.map((m) => Object.assign(element('option', m.name), { value: m.name.toLowerCase(), title: m.source })));
+}
+$('clip-material').value = 'petg';
+checkClip();
+if (!file) openExample();
