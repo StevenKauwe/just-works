@@ -21,6 +21,13 @@ type Members = BTreeMap<String, Box<RawValue>>;
 #[derive(Deserialize)]
 struct ProgramFields(#[serde(deserialize_with = "unique")] Members);
 
+// Names in the palette and named object maps must be unique too. Borrow the
+// values so each can be decoded against its own path without copying JSON.
+#[derive(Deserialize)]
+struct NamedMembers<'a>(
+    #[serde(borrow, deserialize_with = "unique")] BTreeMap<String, &'a RawValue>,
+);
+
 pub(crate) fn unique<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     de: D,
 ) -> Result<BTreeMap<String, T>, D::Error> {
@@ -92,18 +99,19 @@ fn required(fields: &mut Members, key: &str) -> Result<Box<RawValue>, Error> {
         .ok_or_else(|| Error::at(key, "missing field"))
 }
 
-fn named_objects<T: DeserializeOwned>(
+fn named_members<T: DeserializeOwned>(
     fields: &mut Members,
     key: &str,
+    decode: impl Fn(&RawValue, &str) -> Result<T, Error>,
 ) -> Result<BTreeMap<String, T>, Error> {
     let Some(raw) = fields.remove(key) else {
         return Ok(BTreeMap::new());
     };
-    let entries: BTreeMap<String, &RawValue> = read(&raw, key)?;
+    let NamedMembers(entries) = read(&raw, key)?;
     entries
         .into_iter()
         .map(|(name, raw)| {
-            let value = object(raw, &format!("{key}.{name}"))?;
+            let value = decode(raw, &format!("{key}.{name}"))?;
             Ok((name, value))
         })
         .collect()
@@ -119,9 +127,9 @@ impl TryFrom<ProgramFields> for Program {
             title: member(&mut fields, "title")?,
             notes: member(&mut fields, "notes")?.unwrap_or_default(),
             canvas: object(&required(&mut fields, "canvas")?, "canvas")?,
-            palette: member(&mut fields, "palette")?.unwrap_or_default(),
-            brushes: named_objects(&mut fields, "brushes")?,
-            regions: named_objects(&mut fields, "regions")?,
+            palette: named_members(&mut fields, "palette", |raw, path| read(raw, path))?,
+            brushes: named_members(&mut fields, "brushes", object)?,
+            regions: named_members(&mut fields, "regions", object)?,
             figures: member::<FigureMap>(&mut fields, "figures")?
                 .map(|m| m.0)
                 .unwrap_or_default(),
