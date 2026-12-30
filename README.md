@@ -24,7 +24,9 @@ The hooks (`.githooks/`, needs [uv](https://docs.astral.sh/uv/)) run `scripts/pr
 lines and message: path and email rules, private names you list in `.git/info/privacy-terms` (untracked), and OpenAI's
 local [Privacy Filter](https://github.com/openai/privacy-filter) model (on your own machine only, on the GPU on a Mac;
 cloud agent sessions skip it). `just privacy` scans the whole tree. A finding
-that is meant to be public goes in `.privacy-allow`.
+that is meant to be public goes in `.privacy-allow`. A commit's author and committer addresses must pass the same email
+rule (use your GitHub no-reply address): the hooks refuse one when you commit and when you push, and `just ci` checks
+every commit the branch adds.
 
 `just doctor` says what is missing and how to fix it, down to the programs only some tools need. `jw` (in
 `cli/`) is the command line behind the recipes; `cargo run -q -p jw -- --help` lists it, and `--json` makes its output
@@ -48,6 +50,7 @@ shows it, and `jw queue run gpu -- <command>` puts any command in it: [docs/queu
 | [ImageWorks](tools/imageworks) | Pictures ready for the web: turned upright, shrunk to fit with Lanczos3 and encoded as JPEG, PNG or WebP with nothing but the pixels and the colour profile, at a quality chosen by how close to the original it looks, natively or in the browser. |
 | [InverseDesignWorks](tools/inversedesignworks) | A workbook-driven decision engine: inputs with bounds and constraints, outcomes predicted by TabICL, and an evolutionary search for the rows that best meet your goals. |
 | [LatticeWorks](tools/latticeworks) | Solve integer and Boolean models with ranked objectives and named conflicts. Independent LPs run in parallel on CPU cores natively and in WebAssembly. |
+| [MeshWorks](tools/meshworks) | Will this 3D model print, and where won't it? STL and 3MF checked layer by layer for what starts in mid-air, hangs too far, bridges too long a gap or is too thin, natively or in the browser. |
 | [OCRWorks](tools/ocrworks) | The text in photos and scans (OCR), in lines and words with their boxes, natively or in the browser. |
 | [PDFWorks](tools/pdfworks) | PDFs read, shrunk and redacted on the device: each page's text in words and lines, page thumbnails as PNG, smaller PDFs that look the same, and new PDFs without the words or areas you black out, natively or in the browser. |
 | [PhotoWorks](tools/photoworks) | Photos safe to share: strips location, camera and editing details from JPEG, PNG and WebP without re-encoding a pixel, natively or in the browser (50 KB of WebAssembly). |

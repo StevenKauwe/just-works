@@ -32,6 +32,8 @@ A tool is a folder `tools/<tool>/` (lower-case, hyphens) with:
   kept sorted). Recipes run in the tool's folder. Every tool has:
   - `check`: exactly what CI runs: `cargo fmt --check`, `cargo clippy ... -D warnings` and `cargo test` for its own
     crates (`-p`), plus a `wasm32-unknown-unknown` check of its web crate, plus any node or browser tests.
+    Tests too slow unoptimised run with `cargo test --profile release-test` (root Cargo.toml), not `--release`, whose
+    link-time optimisation every test binary would repeat; what ships is built with `--release`.
   - `cli`: the tool's command line, run in the folder the user is in, with the arguments exactly as typed:
 
     ```just

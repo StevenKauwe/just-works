@@ -14,7 +14,7 @@ check: web threads
     cargo fmt {{crates}} --check
     cargo clippy {{crates}} --all-targets --locked -- -D warnings
     cargo clippy -p pdfworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
-    cargo test -p pdfworks -p pdfworks-cli --release --locked
+    cargo test -p pdfworks -p pdfworks-cli --profile release-test --locked
     RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
     cargo build -p pdfworks-cli --release --locked
     node scripts/test-wasm.mjs
