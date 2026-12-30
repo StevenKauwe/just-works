@@ -143,11 +143,11 @@ ImageWorks shares the work across cores with rayon natively and in the browser's
   decoder must read the coefficients in order. With several partitions, workers advance on a diagonal so each
   row can use the nonzero coefficient flags from the row above. The three planes filter separately, then
   workers interpolate chroma and convert rows to RGB. Compressed alpha uses image-webp's lossless decoder.
-- **JPEG encoding** is our own (`src/jpeg.rs`) and follows libjpeg's arithmetic: its colour conversion, 2×2 chroma
-  averaging, accurate integer DCT, quantisation, `jpeg_simple_progression` scan script and per-scan optimal Huffman
-  tables. Decoded, our files are pixel for pixel libjpeg-turbo's at the same quality, and within 0.1% of its size.
-  Rows of MCUs transform in parallel; each scan is modelled and coded in bands that each end their run of empty
-  blocks, so the bands join without shared state. The band count depends on the picture, not the machine, so every
+- **JPEG encoding** is our own (`src/jpeg.rs`). It follows libjpeg's arithmetic for colour conversion, 2×2 chroma
+  averaging, the accurate integer DCT and per-scan optimal Huffman tables, and chooses the steps, the scans and what
+  each block keeps itself (see [Smaller JPEGs](#smaller-jpegs)). Rows of MCUs transform in parallel, blocks are
+  quantised in parallel, and each scan is modelled and coded in bands that each end their run of empty blocks, so the
+  bands join without shared state. The band count depends on the picture, not the machine, so every
   machine and the WebAssembly build write the same bytes.
 - **Lossy WebP encoding** (`src/vp8/encode.rs`) is our own. Each macroblock is coded every way that looks promising,
   exactly as a decoder will rebuild it, and the way with the least error for its price in bits is kept. Busy
@@ -164,6 +164,9 @@ ImageWorks shares the work across cores with rayon natively and in the browser's
   of absolute values) and deflates them at zlib level 6, each primed with the 32 KiB before it and ended on a sync
   flush, so they join into one stream (pigz's method).
 - **Resizing** is fast_image_resize on every core, and the EXIF turn runs a row per task.
+
+The tables from here to "Smaller JPEGs", and the counts of searches above, were measured with the JPEG encoder before
+that change. At quality 80 its files were about a quarter larger and took about as long.
 
 The photos are Wikimedia Commons originals (12–42 MP camera JPEGs); the 4:2:0, PNG and WebP inputs were made from them
 with sharp. Measured on an Apple M2 Max (12 cores), fitting into 2048 × 2048 as JPEG quality 80, median of 9 runs. Load
@@ -265,6 +268,55 @@ In Chromium 159 (headless shell, load 5) the same jobs took, on 12 threads and o
 
 The WebAssembly grew from 1,424,187 to 1,704,982 bytes (480,205 to 578,005 gzipped).
 
+### Smaller JPEGs
+
+Rounding every coefficient to the nearest step wastes bits: a lone 1 far out in a block can cost ten of them and change
+nothing you would see. `src/jpeg/trellis.rs` prices every symbol by how often the picture uses it, then finds, for each
+block, the values with the least error and bits together (rate-distortion optimisation by dynamic programming, known as
+trellis quantisation). A bit has to earn more in a busy block, where an error shows less. Two things around it changed
+too: the steps, fine for slow changes and coarse for fast ones, and the scans, which send each coefficient whole.
+
+The steps and prices were fitted on 29 pictures with SSIMULACRA2, the score we search by. The table is for 32 others
+of 0.4 to 2.6 MP: 27 photos and a wallpaper that come with macOS, and four paintings. It gives the size at the same SSIMULACRA2 score, against mozjpeg as sharp 0.35.6 runs it:
+
+| Score | ImageWorks before | ImageWorks now | Now against before |
+|---|---|---|---|
+| 50 | +25.4% | **−12.3%** | −30% |
+| 60 | +21.9% | **−9.6%** | −26% |
+| 70 | +17.6% | **−7.8%** | −22% |
+| 80 | +13.3% | **−6.7%** | −18% |
+| 85 | +9.5% | **−7.9%** | −16% |
+
+Metrics we didn't fit to are less kind. The same pictures at the same reading of each, at five levels from low to high
+quality, against mozjpeg:
+
+| Metric | ImageWorks before | ImageWorks now |
+|---|---|---|
+| Butteraugli, 3-norm | +28, +20, +16, +11, +6% | +5, +4, +3, 0, −2% |
+| DSSIM | +24, +18, +14, +12, +11% | −3, −2, −1, −2, −1% |
+| PSNR | +22, +18, +16, +13, +9% | +5, +3, 0, −3, −6% |
+
+So the files are smaller than before by every measure, and against mozjpeg they are smaller by the score we use and
+about level by the others. On three made-up pages of text and flat shapes our files are 3–14% larger than mozjpeg's by
+DSSIM at all but the highest quality (7–32% before), probably because it also softens the ringing around
+letters. Use PNG or lossless WebP there.
+
+A quality number means nearly what it did: 80 scores about one point lower than before, in a fifth fewer bytes.
+
+Whole jobs on an Apple M2 Max from two 12 MP JPEGs into 2048 × 2048, medians of 9 runs (5 on one core, 6 in Node), load
+4 to 7 (10 in Node):
+
+| Job | Building, before | now | Hills, before | now |
+|---|---|---|---|---|
+| Quality 80 | 22.5 ms, 544 kB | 22.7 ms, 428 kB | 21.4 ms, 91 kB | 17.9 ms, 85 kB |
+| Quality 80, one core | 83 ms | 109 ms | 64 ms | 77 ms |
+| Quality 98 | 22 ms, 1479 kB | 32 ms, 1393 kB | 17 ms, 527 kB | 22 ms, 396 kB |
+| Target 70 | 76 ms, 365 kB | 66 ms, 280 kB | 207 ms, 57 kB | 244 ms, 42 kB |
+| Target 90 | 93 ms, 913 kB | 144 ms, 842 kB | 237 ms, 260 kB | 321 ms, 195 kB |
+| Quality 80, WebAssembly, one thread | 123 ms | 150 ms | 96 ms | 111 ms |
+
+The WebAssembly grew by 16 KB (5 KB gzipped).
+
 `cargo run --release -p imageworks --example bench -- FILE...` times `fit` (`--quality Q` or `--target T`, `--batch N`
 for throughput).
 
@@ -284,7 +336,8 @@ Run `just check` in this folder. Rust tests cover sizing, all eight orientations
 transparency, unsupported inputs, truncation, corruption and image quality. Both parallel JPEG decoders are
 checked against one zune-jpeg decode for 4:4:4, 4:2:2, 4:2:0 and grey. Without restart markers the largest observed
 RGB channel difference was zero and the tests allow one level. The JPEG encoder must decode to the same
-pixels in any number of bands and match jpeg-encoder's PSNR. The PNG encoder must round-trip exactly in any number
+pixels in any number of bands and match jpeg-encoder's PSNR. Its quantisation is checked against every other choice on
+400 blocks, and on a made-up scene its files must be under 75% of jpeg-encoder's at the same score (67% was the worst). The PNG encoder must round-trip exactly in any number
 of bands. Node compares the WebAssembly output byte for byte with the release CLI on all eight pictures in
 `crates/imageworks/tests/data/`.
 
@@ -322,7 +375,8 @@ of memory at a fixed quality and 1,428 MB with a target.
 ## Third-party code
 
 The JPEG encoder in `src/jpeg.rs` follows the Independent JPEG Group's libjpeg (its forward DCT, colour conversion,
-quantisation, progressive coding and Huffman table construction). The baseline decoder in `src/baseline/pixels.rs`
+quality scale, progressive coding and Huffman table construction). Its trellis quantisation, steps and scans are our
+own, written from the published idea and not from mozjpeg's code. The baseline decoder in `src/baseline/pixels.rs`
 also follows libjpeg's accurate integer inverse DCT and chroma upsampling.
 This software is based in part on the work of the Independent JPEG Group.
 See the [IJG licence](https://github.com/vstroebel/jpeg-encoder/blob/main/LICENSE-IJG).
