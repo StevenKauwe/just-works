@@ -8573,6 +8573,7 @@ mod tests {
 
     #[test]
     fn a_shadow_fading_in_and_a_glow_growing_never_pop() {
+        use rayon::prelude::*;
         let film = Film::new(
             "shadowed",
             1.0,
@@ -8587,7 +8588,9 @@ mod tests {
             gpu_on();
         }
         let n = 40;
+        // Side by side, as `run_clip` paints a film's frames: one after another they took 40 seconds.
         let frames: Vec<Vec<[f32; 3]>> = (0..=n)
+            .into_par_iter()
             .map(|i| painting(&film, i as f64 / n as f64, 1).unwrap().col)
             .collect();
         for (x0, x1, y0, y1, what) in [

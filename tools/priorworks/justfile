@@ -3,8 +3,6 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 
 crates := "-p priorworks -p priorworks-cli -p priorworks-wasm"
 target := env("CARGO_TARGET_DIR", "../../target")
-# Tests do not need the shipped program's link-time optimisation; without it each test binary links in seconds.
-fast := "CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
 
 default:
     @just --list priorworks
@@ -15,18 +13,18 @@ check: web
     cargo fmt {{crates}} --check
     cargo clippy {{crates}} --all-targets --locked -- -D warnings
     cargo clippy -p priorworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
-    {{fast}} cargo test -p priorworks -p priorworks-cli --release --locked
+    cargo test -p priorworks -p priorworks-cli --profile release-test --locked
     RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
     for b in simd relaxed scalar; do node scripts/test-wasm.cjs $b; done
     for b in simd relaxed scalar fallback; do node scripts/test-wasm-loader.mjs $b; done
-    {{fast}} cargo build -p priorworks-cli --release --locked
+    cargo build -p priorworks-cli --profile release-test --locked
     node scripts/test-site.mjs
 
 # The command line, run where you are: `just priorworks cli predict @model new.csv --json`.
 [no-cd]
 [positional-arguments]
 cli *args:
-    {{fast}} cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/priorworks-cli/Cargo.toml" -- "$@"
+    cargo run -q --profile release-test --locked --manifest-path "{{source_directory()}}/crates/priorworks-cli/Cargo.toml" -- "$@"
 
 # The engine for the browser (pkg/web-*) and for Node (pkg/node-*), three builds of the same code, because a
 # browser refuses a whole engine file if it holds one instruction it does not know (site/worker.js asks which
@@ -39,16 +37,20 @@ wasm:
     #!/usr/bin/env bash
     set -euo pipefail
     build() { # name, target folder, rustflags, extra cargo arguments
-      RUSTFLAGS="$3" cargo build --locked --release -p priorworks-wasm --target wasm32-unknown-unknown --target-dir "$2" $4
+      RUSTFLAGS="$3" cargo build --locked --release --jobs 4 -p priorworks-wasm --target wasm32-unknown-unknown --target-dir "$2" $4
       w="$2/wasm32-unknown-unknown/release/priorworks_wasm.wasm"
       rm -rf "pkg/web-$1" "pkg/node-$1"
       # (function names are left out of the browser build: 0.5 MB that only a debugger uses)
       wasm-bindgen --target web --remove-name-section --out-dir "pkg/web-$1" "$w"
       wasm-bindgen --target nodejs --out-dir "pkg/node-$1" "$w"
     }
-    build simd "{{target}}" "-C target-feature=+simd128" ""
-    build relaxed "{{target}}/wasm-relaxed" "-C target-feature=+simd128,+relaxed-simd" "--features relaxed-simd"
-    build scalar "{{target}}/wasm-scalar" "" ""
+    # Side by side: linking one leaves most cores idle.
+    build simd "{{target}}" "-C target-feature=+simd128" "" & simd=$!
+    build relaxed "{{target}}/wasm-relaxed" "-C target-feature=+simd128,+relaxed-simd" "--features relaxed-simd" & relaxed=$!
+    build scalar "{{target}}/wasm-scalar" "" "" & scalar=$!
+    failed=0
+    for one in $simd $relaxed $scalar; do wait $one || failed=1; done
+    exit $failed
 
 # The web page's 16-bit weights in models/: the published TabICL v2 checkpoints from Hugging Face, converted and
 # cut into parts of at most 14 MB by our own command line, then checked against weights.sha256.
@@ -62,14 +64,14 @@ weights:
       done
     }
     if pinned > /dev/null; then echo "models/: every weight file matches weights.sha256"; exit 0; fi
-    cargo build --locked --release -p priorworks-cli
+    cargo build --locked --profile release-test -p priorworks-cli
     mkdir -p models
     for kind in classifier regressor; do
       ckpt="models/tabicl-$kind-v2-20260212.ckpt"
       curl -fL --retry 4 -o "$ckpt" "https://huggingface.co/jingang/TabICL/resolve/main/tabicl-$kind-v2-20260212.ckpt"
       rm -f "models/$kind-v2-half".*
-      "{{target}}/release/priorworks" convert "$ckpt" --half --out "models/$kind-v2-half.tirs" --no-store
-      "{{target}}/release/priorworks" split "models/$kind-v2-half.tirs" "models/$kind-v2-half"
+      "{{target}}/release-test/priorworks" convert "$ckpt" --half --out "models/$kind-v2-half.tirs" --no-store
+      "{{target}}/release-test/priorworks" split "models/$kind-v2-half.tirs" "models/$kind-v2-half"
       rm "$ckpt" "models/$kind-v2-half.tirs"
     done
     bad=$(pinned) || { echo "$bad does not match weights.sha256: have the published checkpoints changed?" >&2; exit 1; }
