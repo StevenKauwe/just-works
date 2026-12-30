@@ -22,6 +22,9 @@ impl Bounds {
     pub(crate) fn holds(&self, other: &Bounds) -> bool {
         (0..3).all(|k| self.min[k] <= other.min[k] && other.max[k] <= self.max[k])
     }
+    pub(crate) fn near(&self, other: &Bounds, gap: f64) -> bool {
+        (0..3).all(|k| self.min[k] <= other.max[k] + gap && other.min[k] <= self.max[k] + gap)
+    }
     pub fn size(&self) -> [f64; 3] {
         std::array::from_fn(|k| self.max[k] - self.min[k])
     }
@@ -31,6 +34,8 @@ impl Bounds {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
+    /// Bigger than the printer.
+    Fit,
     /// The surface is not closed: edges that belong to one triangle only.
     Hole,
     /// Something starts in mid-air: no part of it rests on the layer below.
@@ -45,6 +50,10 @@ pub enum Kind {
     NonManifold,
     /// Triangles that face the other way from their neighbours.
     Flipped,
+    /// Tall on a small or narrow foot: it may come off the bed.
+    Bed,
+    /// Two separate pieces so close together that they may fuse.
+    Gap,
 }
 
 /// How much a finding matters.
@@ -72,7 +81,7 @@ pub struct Finding {
     /// From how far above the bed to how far (mm): the bed is at the model's lowest point.
     pub height: [f64; 2],
     /// Seen from above, how much hangs over nothing (island, overhang, bridge) or is too narrow (thin: the
-    /// largest in one layer), in mm².
+    /// largest in one layer), in mm². Bed: how much touches the bed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub area: Option<f64>,
     /// Overhang: how far its farthest point is from anything below it (mm).
@@ -87,6 +96,12 @@ pub struct Finding {
     /// Thin: how wide it is where it is narrowest, on average over its layers (mm).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub width: Option<f64>,
+    /// Gap: how close the two pieces come (mm).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gap: Option<f64>,
+    /// Fit: by how many degrees to turn it on the bed, counterclockwise, if it fits then.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<f64>,
     /// Island: how high above the bed it meets something that stands on the bed (mm); absent if it never does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub joins_at: Option<f64>,
@@ -116,6 +131,8 @@ impl Finding {
             angle: None,
             span: None,
             width: None,
+            gap: None,
+            turn: None,
             joins_at: None,
             length: None,
             edges: None,
@@ -133,6 +150,27 @@ impl Finding {
         let at = self.height[0];
         let n = |v: Option<f64>| v.unwrap_or(0.0);
         self.message = match self.kind {
+            Kind::Fit => match (self.severity, self.turn) {
+                (Severity::Error, _) => {
+                    let [x, y, z] = self.bounds.size();
+                    format!("A piece of {x:.1} × {y:.1} × {z:.1} mm is too big for the printer")
+                }
+                (_, Some(turn)) => format!("Fits the printer only when turned by {turn:.1}°"),
+                _ => "Too big for the printer all at once, though each piece fits by itself".into(),
+            },
+            Kind::Bed => format!(
+                "Stands {:.1} mm tall on {:.1} mm² of the bed: {} without a brim",
+                self.height[1],
+                n(self.area),
+                match self.severity {
+                    Severity::Error => "will likely come loose",
+                    _ => "may come loose",
+                }
+            ),
+            Kind::Gap => format!(
+                "Two separate pieces come within {:.2} mm of each other, {at:.1} mm up: they may fuse",
+                n(self.gap)
+            ),
             Kind::Hole => format!(
                 "The surface is open along {:.1} mm of edges, so what is inside is a guess",
                 n(self.length)
@@ -239,6 +277,8 @@ pub enum Verdict {
 pub struct Report {
     pub verdict: Verdict,
     pub mesh: MeshFacts,
+    /// Pieces that hold together, whatever they are made of; null when there is too much to compare.
+    pub pieces: Option<usize>,
     /// Layers looked at, and what of the model touches the bed (mm²).
     pub layers: usize,
     pub bed_area: f64,

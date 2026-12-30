@@ -9,7 +9,7 @@ use wasm_bindgen::prelude::*;
 pub use wasm_bindgen_rayon::init_thread_pool;
 
 /// The options `check` takes, with what they are when left out: `{layer_height, first_layer, line_width, overhang,
-/// bridge}`, in millimetres and degrees.
+/// bridge, gap, bed_width, bed_depth, max_height}`, in millimetres and degrees.
 #[wasm_bindgen(js_name = defaultOptions)]
 pub fn default_options() -> Result<JsValue, JsError> {
     to_js(&meshworks::Options::default())

@@ -1,6 +1,6 @@
 //! Every layer against the one below it: what starts in mid-air, what hangs too far, what spans a gap, and what is
 //! too thin; and the same thing going on from layer to layer told once.
-use crate::mesh::{Mesh, Sets, Topology};
+use crate::mesh::{Mesh, Sets};
 use crate::plane::{
     Boxes, Point, Rect, Region, STEP, Shape, Sides, area, both, exact, from_side, grown, holds,
     inside, minus, sides, steps,
@@ -59,8 +59,7 @@ struct Step {
     pieces: Vec<Arc<Piece>>,
 }
 
-pub(crate) fn check(mesh: &Mesh, topology: &Topology, options: &Options) -> Result<Layers, Error> {
-    let slicer = Slicer::new(mesh, topology, options)?;
+pub(crate) fn check(mesh: &Mesh, slicer: &Slicer, options: &Options) -> Result<Layers, Error> {
     let mut below: Option<Region> = None;
     let mut tracks = Tracks::new(options);
     let (mut guessed, mut bed_area) = (0, 0.0);
@@ -104,7 +103,7 @@ pub(crate) fn check(mesh: &Mesh, topology: &Topology, options: &Options) -> Resu
             below = layers.into_iter().last().map(|l| l.region);
         }
     }
-    let findings = tracks.finish(mesh, &slicer);
+    let findings = tracks.finish(mesh, slicer);
     Ok(Layers {
         count: slicer.layers,
         guessed,

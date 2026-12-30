@@ -34,6 +34,11 @@ pub(crate) struct Topology {
     pub ends: Vec<[u32; 2]>,
     /// The triangles of shells that are inside out: to be taken the other way round.
     pub turned: Vec<bool>,
+    /// The shell each triangle is of, and the box around each shell.
+    pub shell: Vec<u32>,
+    pub shells: Vec<Bounds>,
+    /// The shell each one is a hollow or a buried part of, if it is; None with too many shells to say.
+    pub within: Option<Vec<Option<u32>>>,
 }
 
 impl Mesh {
@@ -110,7 +115,7 @@ impl Mesh {
     }
 
     /// The corners of a triangle.
-    fn corners(&self, t: &[u32; 3]) -> [[f64; 3]; 3] {
+    pub(crate) fn corners(&self, t: &[u32; 3]) -> [[f64; 3]; 3] {
         t.map(|v| self.vertices[v as usize])
     }
 
@@ -223,7 +228,7 @@ impl Mesh {
                 findings.push(f);
             }
         }
-        let nesting = shells.nesting(self);
+        let (nesting, within) = shells.nesting(self).unzip();
         // A closed shell that lies in the open, inside out. One inside another is a cavity.
         let inside_out: Vec<bool> = match &nesting {
             Some(depth) => {
@@ -287,6 +292,9 @@ impl Mesh {
                 edges,
                 ends,
                 turned,
+                shells: shells.each.iter().map(|s| s.bounds).collect(),
+                shell: shells.of,
+                within,
             },
             facts,
             findings,
@@ -516,11 +524,11 @@ impl Shells {
 const MOST_NESTED: usize = 5_000;
 
 impl Shelled {
-    /// How many times the other shells wind around each one: 0 for one that lies in the open. None with too many
-    /// shells to say.
-    fn nesting(&self, mesh: &Mesh) -> Option<Vec<i32>> {
+    /// How many times the other shells wind around each one: 0 for one that lies in the open; and for the others the
+    /// tightest of those shells. None with too many shells to say.
+    fn nesting(&self, mesh: &Mesh) -> Option<(Vec<i32>, Vec<Option<u32>>)> {
         if self.each.len() == 1 {
-            return Some(vec![0]);
+            return Some((vec![0], vec![None]));
         }
         if self.each.len() > MOST_NESTED {
             return None;
@@ -556,19 +564,32 @@ impl Shelled {
             let [a, b, c] = mesh.corners(&mesh.triangles[own.sample.1 as usize]);
             // Inside the triangle, off the lines that symmetrical parts are cut along.
             let p: [f64; 3] = std::array::from_fn(|k| 0.213 * a[k] + 0.331 * b[k] + 0.456 * c[k]);
-            let mut depth = 0;
+            let mut around: Vec<(u32, i32)> = Vec::new();
             for &t in wide
                 .iter()
                 .chain(&cells[cell(p[1], 1) * SIDE + cell(p[0], 0)])
             {
-                let other = self.of[t as usize] as usize;
-                if other != i && self.each[other].bounds.holds(&own.bounds) {
-                    depth += above(p, mesh.corners(&mesh.triangles[t as usize]));
+                let other = self.of[t as usize];
+                if other as usize != i && self.each[other as usize].bounds.holds(&own.bounds) {
+                    let turns = above(p, mesh.corners(&mesh.triangles[t as usize]));
+                    if turns != 0 {
+                        around.push((other, turns));
+                    }
                 }
             }
-            depth
+            let depth: i32 = around.iter().map(|a| a.1).sum();
+            around.sort_unstable();
+            let winds = around.chunk_by(|a, b| a.0 == b.0);
+            let within = winds
+                .filter(|w| depth != 0 && w.iter().map(|a| a.1).sum::<i32>() != 0)
+                .map(|w| w[0].0)
+                .min_by(|&a, &b| {
+                    let size = |i: u32| self.each[i as usize].bounds.size().iter().product::<f64>();
+                    size(a).total_cmp(&size(b)).then(a.cmp(&b))
+                });
+            (depth, within)
         };
-        Some((0..self.each.len()).into_par_iter().map(depth).collect())
+        Some((0..self.each.len()).into_par_iter().map(depth).unzip())
     }
 }
 
@@ -593,19 +614,19 @@ fn above(p: [f64; 3], t: [[f64; 3]; 3]) -> i32 {
     if z > p[2] { winding } else { 0 }
 }
 
-fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(crate) fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(crate) fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+pub(crate) fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
     ]
 }
-fn norm(a: [f64; 3]) -> f64 {
+pub(crate) fn norm(a: [f64; 3]) -> f64 {
     dot(a, a).sqrt()
 }

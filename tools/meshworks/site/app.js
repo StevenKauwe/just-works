@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 const COLORS = { error: [0.86, 0.16, 0.16], warning: [0.95, 0.6, 0.08], note: [0.2, 0.52, 0.9] };
 const NAMES = {
   hole: 'Hole', island: 'Starts in mid-air', overhang: 'Overhang', bridge: 'Bridge', thin: 'Thin wall',
-  'non-manifold': 'Crowded edges', flipped: 'Turned over',
+  'non-manifold': 'Crowded edges', flipped: 'Turned over', fit: 'Too big', bed: 'Small foot', gap: 'Close together',
 };
 const VERDICTS = {
   good: 'Nothing in the way of printing it as it stands.',
@@ -13,7 +13,7 @@ const VERDICTS = {
   errors: 'Will not print well as it stands.',
 };
 const LISTED = 100;
-const SETTINGS = ['layer_height', 'line_width', 'overhang', 'bridge'];
+const SETTINGS = ['layer_height', 'line_width', 'overhang', 'bridge', 'gap', 'bed_width', 'bed_depth', 'max_height'];
 
 let viewer = null;
 try {
@@ -88,6 +88,7 @@ function tell(ms) {
     `${mesh.triangles.toLocaleString()} triangles`,
     mesh.watertight ? 'watertight' : `not watertight (${mesh.open_edges.toLocaleString()} open edges)`,
     mesh.shells === 1 ? '1 shell' : `${mesh.shells.toLocaleString()} shells`,
+    ...(report.pieces > 1 ? [`${report.pieces.toLocaleString()} separate pieces`] : []),
     `${report.layers.toLocaleString()} layers`,
     `${report.bed_area.toFixed(0)} mm² on the bed`,
   ];
