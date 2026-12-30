@@ -1,6 +1,6 @@
 [package]
 name = "meshworks-wasm"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 description = "JavaScript bindings for meshworks"
 license.workspace = true

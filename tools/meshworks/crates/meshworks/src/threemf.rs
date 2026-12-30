@@ -23,6 +23,12 @@ const KNOWN: [&str; 3] = [
     "http://schemas.microsoft.com/3dmanufacturing/production/2015/06",
 ];
 
+/// Where slicers say which parts of an object are not plastic: Bambu Studio and OrcaSlicer, then PrusaSlicer.
+const SETTINGS: [&str; 2] = [
+    "Metadata/model_settings.config",
+    "Metadata/Slic3r_PE_model.config",
+];
+
 /// A turn and a shift as 3MF writes them, row by row: x' = x m0 + y m3 + z m6 + m9. The shift is in millimetres.
 type Turn = [f64; 12];
 const STILL: Turn = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
@@ -70,6 +76,7 @@ pub(crate) fn read(bytes: &[u8]) -> Result<Mesh, Error> {
         package.model(&mut zip, next)?;
         next += 1;
     }
+    package.leave_out_settings(&mut zip)?;
     // How many triangles that comes to, before any is copied: a few lines can ask for billions.
     let mut counts = HashMap::new();
     let mut total = 0u64;
@@ -280,6 +287,37 @@ impl Package {
         Ok(items)
     }
 
+    /// Leave out the parts that only carry settings, such as where to fill solid or where to put supports: they are
+    /// closed shells like any other, and taken as plastic they would fill in what is cut out of the part there.
+    fn leave_out_settings(&mut self, zip: &mut Zip) -> Result<(), Error> {
+        for file in SETTINGS {
+            if zip.index_for_name(file).is_none() {
+                continue;
+            }
+            let mut unpacked = self.unpacked;
+            let found = settings(open(zip, file, &mut unpacked)?);
+            self.unpacked = unpacked;
+            for (id, mut parts) in found? {
+                let Some(object) = self.objects.get_mut(&(0, id)) else {
+                    continue;
+                };
+                parts.components.sort_unstable();
+                let listed = |part: &u32| parts.components.binary_search(part).is_ok();
+                object.components.retain(|((_, part), _)| !listed(part));
+                parts.triangles.sort_unstable();
+                let mut ranges = parts.triangles.iter().peekable();
+                let mut at = 0;
+                object.triangles.retain(|_| {
+                    while ranges.next_if(|r| r.1 < at).is_some() {}
+                    let out = ranges.peek().is_some_and(|r| r.0 <= at);
+                    at += 1;
+                    !out
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn thing(&mut self) -> Result<(), Error> {
         self.things += 1;
         match self.things > MAX_THINGS {
@@ -363,6 +401,68 @@ impl Package {
             self.place(part, &whole, corners);
         }
     }
+}
+
+/// The parts of an object that are not plastic.
+#[derive(Default)]
+struct Parts {
+    /// The numbers of the objects it is made of.
+    components: Vec<u32>,
+    /// From which of its own triangles to which, both included.
+    triangles: Vec<(u32, u32)>,
+}
+
+/// What a slicer's settings say is not plastic, by the number of the object.
+fn settings(mut tags: Tags<impl std::io::BufRead>) -> Result<HashMap<u32, Parts>, Error> {
+    let mut found: HashMap<u32, Parts> = HashMap::new();
+    let mut object = None;
+    let mut volume = None;
+    let mut things = 0;
+    while let Some(tag) = tags.next()? {
+        if !tag.opens {
+            continue;
+        }
+        let value = |name: &str| tag.attributes().find(|a| a.0 == name).map(|a| a.1);
+        let kind = match tag.name {
+            "object" => {
+                object = numbers(&tag, ["id"]).map(|[id]: [u32; 1]| id);
+                volume = None;
+                continue;
+            }
+            "volume" => {
+                volume = numbers(&tag, ["firstid", "lastid"]).map(|[a, b]: [u32; 2]| (a, b));
+                continue;
+            }
+            "part" => value("subtype"),
+            "metadata" if volume.is_some() && value("key") == Some("volume_type") => value("value"),
+            _ => continue,
+        };
+        match kind {
+            Some("negative_part" | "NegativeVolume") => {
+                return Err(Error::Needs(
+                    "a slicer's negative parts, which cut others away".into(),
+                ));
+            }
+            Some(
+                "modifier_part" | "support_enforcer" | "support_blocker" | "ParameterModifier"
+                | "SupportEnforcer" | "SupportBlocker",
+            ) => {}
+            _ => continue,
+        }
+        things += 1;
+        if things > MAX_THINGS {
+            return Err(damaged("it has more than a million parts"));
+        }
+        let Some(object) = object else { continue };
+        let parts = found.entry(object).or_default();
+        match tag.name {
+            "part" => parts
+                .components
+                .extend(numbers(&tag, ["id"]).map(|[id]: [u32; 1]| id)),
+            _ => parts.triangles.extend(volume),
+        }
+    }
+    Ok(found)
 }
 
 fn moved(p: [f64; 3], m: &Turn, shift: f64) -> [f64; 3] {

@@ -2220,7 +2220,7 @@ dependencies = [
 
 [[package]]
 name = "meshworks"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "i_overlay",
  "jw-device",
@@ -2232,7 +2232,7 @@ dependencies = [
 
 [[package]]
 name = "meshworks-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "jw-device",
@@ -2243,7 +2243,7 @@ dependencies = [
 
 [[package]]
 name = "meshworks-wasm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "meshworks",
  "serde",
