@@ -71,7 +71,7 @@ try {
   const threaded = await import("../pkg-threaded/meshworks_wasm.js");
   await threaded.default();
   await threaded.initThreadPool(THREADS);
-  assert.deepEqual(single.defaultOptions(), { layer_height: 0.2, first_layer: 0.2, line_width: 0.4, overhang: 45, bridge: 10 });
+  assert.deepEqual(single.defaultOptions(), { layer_height: 0.2, first_layer: 0.2, line_width: 0.4, overhang: 45, bridge: 10, gap: 0.3, bed_width: 256, bed_depth: 256, max_height: 256 });
 
   const files = {
     "example.stl": example(),

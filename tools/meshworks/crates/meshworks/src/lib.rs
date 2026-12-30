@@ -17,6 +17,7 @@
 //! ```
 mod layers;
 mod mesh;
+mod pieces;
 mod plane;
 mod report;
 mod slice;
@@ -61,6 +62,12 @@ pub struct Options {
     pub overhang: f64,
     /// The longest gap to bridge.
     pub bridge: f64,
+    /// The closest two separate pieces may come without fusing.
+    pub gap: f64,
+    /// The room on the printer.
+    pub bed_width: f64,
+    pub bed_depth: f64,
+    pub max_height: f64,
 }
 
 impl Default for Options {
@@ -71,6 +78,10 @@ impl Default for Options {
             line_width: 0.4,
             overhang: 45.0,
             bridge: 10.0,
+            gap: 0.3,
+            bed_width: 256.0,
+            bed_depth: 256.0,
+            max_height: 256.0,
         }
     }
 }
@@ -83,6 +94,10 @@ impl Options {
             ("line width", self.line_width, 0.05, 20.0),
             ("overhang angle", self.overhang, 0.0, 89.0),
             ("longest bridge", self.bridge, 0.0, 1_000.0),
+            ("closest gap", self.gap, 0.0, 10.0),
+            ("width of the bed", self.bed_width, 1.0, 10_000.0),
+            ("depth of the bed", self.bed_depth, 1.0, 10_000.0),
+            ("greatest height", self.max_height, 1.0, 10_000.0),
         ] {
             if !(low..=high).contains(&value) {
                 return Err(Error::Option {
@@ -183,8 +198,11 @@ impl Mesh {
     pub fn check(&self, options: &Options) -> Result<Report, Error> {
         options.check()?;
         let (topology, mesh, mut findings) = self.inspect();
-        let layers = layers::check(self, &topology, options)?;
+        let slicer = slice::Slicer::new(self, &topology, options)?;
+        let layers = layers::check(self, &slicer, options)?;
         findings.extend(layers.findings);
+        let (pieces, found) = pieces::check(self, &topology, &slicer, options);
+        findings.extend(found);
         findings.sort_by(|a, b| {
             a.severity
                 .cmp(&b.severity)
@@ -202,6 +220,7 @@ impl Mesh {
         Ok(Report {
             verdict,
             mesh,
+            pieces,
             layers: layers.count,
             bed_area: layers.bed_area,
             guessed_layers: layers.guessed,

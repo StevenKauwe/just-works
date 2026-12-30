@@ -1,10 +1,11 @@
 # MeshWorks
 
-Will this 3D model print, and where won't it? Give MeshWorks an STL or a 3MF and it says whether the surface is
-closed, then cuts the part into layers and compares each with the one below: what starts in mid-air, what hangs out too
-far, which gaps are too long to bridge, and which walls are narrower than the nozzle can lay. Every finding has a
-place (a box, a height, an area), a size and a severity. It runs in Rust natively and in a browser as WebAssembly, so a
-model never has to leave its owner's machine.
+Will this 3D model print, and where won't it? Give MeshWorks an STL or a 3MF and it says whether the surface is closed,
+then cuts the part into layers and compares each with the one below: what starts in mid-air, what hangs out too far,
+which gaps are too long to bridge, and which walls are narrower than the nozzle can lay. It also says whether the part
+fits the printer, whether each piece holds on to the bed, and which separate pieces come so close that they may fuse.
+Every finding has a place (a box, a height, an area), a size and a severity. It runs in Rust natively and in a browser
+as WebAssembly, so a model never has to leave its owner's machine.
 
 It reports and does not repair: the file is never changed.
 
@@ -67,6 +68,8 @@ let report = mesh.check(&meshworks::Options::default())?;
 | `line_width` | 0.4 mm | how wide one line of plastic is: about the nozzle |
 | `overhang` | 45° | the steepest that prints unsupported, from vertical: 0° is a wall, 90° a ceiling |
 | `bridge` | 10 mm | the longest gap to span |
+| `gap` | 0.3 mm | the closest separate pieces may come: soft plastics such as TPU want more, 0.5 mm or so |
+| `bed_width`, `bed_depth`, `max_height` | 256 mm | the room on the printer: set them to yours |
 
 They suit a 0.4 mm nozzle and an ordinary printer. A part is judged the way up it is, resting on its lowest point.
 
@@ -78,6 +81,9 @@ They suit a 0.4 mm nozzle and an ordinary printer. A part is judged the way up i
 | `overhang` | hangs out beyond the angle; `reach` is how far from what holds it | error beyond two line widths in one layer, or in a few layers over all where it is steeper than 76°; else warning |
 | `bridge` | held at both ends; `span` is the gap | note up to `bridge`, then warning, error beyond twice that |
 | `thin` | narrower than a line; `width` is across it at its narrowest | error under half a line, else warning; note for a ridge or a tip |
+| `fit` | too big for the printer; `turn` is by how many degrees to turn it on the bed, if it fits then | error where one piece is too big; warning where only all of them together are; note where a turn is enough |
+| `bed` | a piece that stands tall on a small or narrow foot, and may be knocked off the bed; `area` is what touches | warning, or error where it all but surely comes loose |
+| `gap` | two separate pieces closer than `gap`, which may fuse; `gap` is how close they come | warning |
 | `hole` | the surface is open, so what is inside is a guess | error |
 | `flipped` | triangles that face the wrong way, or a whole shell that is inside out (taken as solid) | warning |
 | `non-manifold` | more than two triangles on an edge | warning, or note where the surface only touches itself |
@@ -103,6 +109,13 @@ turned and degenerate triangles.
 4. **Thin** is what disappears when a layer is shrunk by half a line and grown back, measured straight across from side
    to side. Sharp corners are left out: two sides that meet at 8° or more only end a little blunter.
 
+5. **Pieces.** Shells that touch, overlap or lie one inside the other are one piece; `pieces` counts them. How close two
+   pieces come is measured between their triangles, in every direction, so that a gap less than a layer high is seen
+   though the layers run over it.
+6. **Foot.** The first layer of each piece is taken as a beam's end stuck to the bed, and the nozzle as pushing sideways
+   with 1 N at the piece's top. Where that pulls at the edge of the foot with more than 1 N/mm², it is a warning, and
+   with more than 10 an error. A square post 5 mm wide may stand 20 mm tall, and one 10 mm wide 166 mm.
+
 Files are treated as hostile: sizes are checked before memory is taken, a 3MF may unpack to 2 GB at most, and
 components may nest 64 deep. The limits are 10 million triangles, 10 m a side, 100,000 layers, and two million places
 where the outlines of one layer cross one another (some 700 bars by 700 through each other).
@@ -112,8 +125,13 @@ where the outlines of one layer cross one another (some 700 bars by 700 through 
 - **Cooling, material, speed and the printer.** A bridge that is fine in PLA with a fan may sag in PETG. The defaults
   are rules of thumb: set them to what your printer does.
 - **Supports.** It says where the part as drawn has nothing under it, not whether your slicer's supports will do.
-- **The bed.** Sticking, warping, tipping over and the first layer's squash (elephant foot) are not judged. `bed_area`
-  is what touches.
+- **The bed.** The rule for a small foot is a rule of thumb, not measured: how well plastic sticks depends on the bed,
+  the material and the heat, and a brim helps. Warping and the first layer's squash (elephant foot) are not judged.
+- **Gaps within one piece.** Only separate pieces are compared: scales or fingers that hang together somewhere may fuse
+  to each other, and nothing is said.
+- **What is meant to move.** Two pieces that are close may be meant to be one: it says so either way. With more than
+  5,000 shells, or too many triangles side by side, pieces are not told apart: `pieces` is null, and there is no `bed`
+  or `gap`.
 - **Slender pieces.** A tall, thin finger or post may wobble under the nozzle or snap off, though every layer of it
   rests on the one below. Height against width is not judged.
 - **What your slicer does.** Seams, thin-wall modes and automatic bridging differ. Some slicers print a wall narrower
@@ -137,7 +155,7 @@ From their own pages in December 2026, or for the slicers from general knowledge
 
 A slicer knows your printer, makes the supports and has the last word. MeshWorks is for before that: a web page that
 takes models, a script over a folder of them, or a design tool that wants an answer while you draw. printlint is the
-closest, and also judges the area on the bed and whether the part fits your printer.
+closest.
 
 ## Speed
 

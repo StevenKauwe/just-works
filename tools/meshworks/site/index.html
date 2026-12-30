@@ -63,7 +63,7 @@
 <div class="page">
   <header>
     <h1>Will this 3D model print?</h1>
-    <p>Choose an STL or 3MF. It is cut into layers and each is compared with the one below, to find what starts in mid-air, hangs too far, spans too long a gap or is too thin. Your file stays on this device.</p>
+    <p>Choose an STL or 3MF. It is cut into layers and each is compared with the one below, to find what starts in mid-air, hangs too far, spans too long a gap or is too thin. It also says whether the part fits the printer, holds to the bed and has pieces that may fuse. Your file stays on this device.</p>
   </header>
   <div class="bar">
     <label class="button main file">Choose a model<input id="file" type="file" accept=".stl,.3mf,model/stl,model/3mf"></label>
@@ -72,6 +72,10 @@
     <label class="setting">Line width (mm)<input id="line_width" type="number" min="0.05" max="20" step="any" value="0.4" required></label>
     <label class="setting">Overhang (°)<input id="overhang" type="number" min="0" max="89" step="any" value="45" required></label>
     <label class="setting">Bridge (mm)<input id="bridge" type="number" min="0" max="1000" step="any" value="10" required></label>
+    <label class="setting">Closest gap (mm)<input id="gap" type="number" min="0" max="10" step="any" value="0.3" required></label>
+    <label class="setting">Bed width (mm)<input id="bed_width" type="number" min="1" max="10000" step="any" value="256" required></label>
+    <label class="setting">Bed depth (mm)<input id="bed_depth" type="number" min="1" max="10000" step="any" value="256" required></label>
+    <label class="setting">Height (mm)<input id="max_height" type="number" min="1" max="10000" step="any" value="256" required></label>
   </div>
   <p id="status" role="status">Starting…</p>
   <main class="work">
@@ -87,7 +91,7 @@
       <p id="more"></p>
     </section>
   </main>
-  <footer><p>Overhangs are measured from vertical: 0° is a wall, 90° a ceiling. The part is judged the way up it is, resting on its lowest point, without supports. Cooling, material and how well it sticks to the bed are not known here.</p></footer>
+  <footer><p>Overhangs are measured from vertical: 0° is a wall, 90° a ceiling. The part is judged the way up it is, resting on its lowest point, without supports. Cooling and material are not known here.</p></footer>
 </div>
 <script type="module" src="app.js"></script>
 </body>

@@ -20,9 +20,9 @@ fn each(part: Part, look: impl Fn(&Report)) {
     }
 }
 
-/// The findings that come from the layers, without those about the mesh.
+/// The findings that come from the layers, without those about the mesh or its foot.
 fn printed(r: &Report) -> Vec<&Finding> {
-    let mesh = [Kind::Hole, Kind::NonManifold, Kind::Flipped];
+    let mesh = [Kind::Hole, Kind::NonManifold, Kind::Flipped, Kind::Bed];
     r.findings
         .iter()
         .filter(|f| !mesh.contains(&f.kind))
