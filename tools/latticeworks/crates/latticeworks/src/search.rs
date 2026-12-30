@@ -816,6 +816,9 @@ impl Search<'_, '_> {
     }
     fn filter(&mut self, state: &mut cp::State, cutoff: &Row) -> cp::Propagation {
         self.propagate(state, cutoff)?;
+        if self.lp.as_ref().is_some_and(|lp| lp.dense) {
+            self.lp = None;
+        }
         // Reoptimize the parent's dictionary after a bound change. Use
         // only certified costs for conflicts and coarser integer bounds.
         if let (Some(best), Some(lp)) = (self.best, &mut self.lp)
