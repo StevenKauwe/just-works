@@ -179,7 +179,15 @@ impl<'a> Slicer<'a> {
         Point::new(at(0), at(1))
     }
 
-    fn layer(&self, layer: usize, members: &[u32]) -> Result<Outlines, Error> {
+    /// The triangles that cross the first layer.
+    pub fn first_layer(&self) -> impl Iterator<Item = u32> + '_ {
+        let all = self.mesh.triangles.iter().enumerate();
+        all.filter(|(_, tri)| self.span(tri).contains(&0))
+            .map(|(t, _)| t as u32)
+    }
+
+    /// The outlines that some of the triangles leave in a layer.
+    pub fn layer(&self, layer: usize, members: &[u32]) -> Result<Outlines, Error> {
         // Each triangle leaves one piece of outline, from the side that goes down through the plane to the side that
         // comes up, which keeps the solid on its left when the triangle faces out.
         let pieces: Vec<[u32; 2]> = members

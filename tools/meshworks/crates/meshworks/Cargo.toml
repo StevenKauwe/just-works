@@ -1,6 +1,6 @@
 [package]
 name = "meshworks"
-version = "0.1.1"
+version = "0.2.0"
 edition.workspace = true
 description = "Will this 3D model print? Checks an STL or 3MF layer by layer, natively and in the browser"
 license.workspace = true

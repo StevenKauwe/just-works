@@ -41,6 +41,18 @@ enum Command {
         /// The longest gap to bridge, in mm.
         #[arg(long, default_value_t = Options::default().bridge)]
         bridge: f64,
+        /// The closest two separate pieces may come without fusing, in mm.
+        #[arg(long, default_value_t = Options::default().gap)]
+        gap: f64,
+        /// The width of the printer's bed, in mm.
+        #[arg(long, default_value_t = Options::default().bed_width)]
+        bed_width: f64,
+        /// The depth of the printer's bed, in mm.
+        #[arg(long, default_value_t = Options::default().bed_depth)]
+        bed_depth: f64,
+        /// The tallest the printer can print, in mm.
+        #[arg(long, default_value_t = Options::default().max_height)]
+        max_height: f64,
         /// Exit with 3 for warnings, too.
         #[arg(long)]
         strict: bool,
@@ -73,6 +85,10 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             line_width,
             overhang,
             bridge,
+            gap,
+            bed_width,
+            bed_depth,
+            max_height,
             strict,
             json,
             device,
@@ -84,6 +100,10 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
                 line_width,
                 overhang,
                 bridge,
+                gap,
+                bed_width,
+                bed_depth,
+                max_height,
             };
             (input, options, strict, json, device, save)
         }
