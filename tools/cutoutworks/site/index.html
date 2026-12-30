@@ -90,6 +90,9 @@
     color: var(--warn-text);
   }
 
+  #progress { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; color: var(--muted); font-size: .9rem; font-variant-numeric: tabular-nums; }
+  #progress progress { flex: 1; min-width: 8rem; height: .6rem; accent-color: var(--accent); }
+
   #result { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; align-items: start; }
   figure { margin: 0; min-width: 0; }
   figcaption { color: var(--muted); font-size: .85rem; margin-bottom: .3rem; }
@@ -150,6 +153,15 @@
 
     <p id="status" role="status" aria-live="polite"></p>
 
+    <div id="progress" hidden>
+      <label id="progress-label" for="progress-bar">0% of 625 MB</label>
+      <progress id="progress-bar" max="100" value="0"></progress>
+    </div>
+
+    <div id="again" hidden>
+      <button class="button" id="retry" type="button">Try again</button>
+    </div>
+
     <section id="first" hidden>
       <p>The first time, it fetches a neural network, BiRefNet-V2, from <a href="https://huggingface.co/ZhengPeng7/BiRefNet-V2-DIS5K">its authors</a>: 625 MB, of which it keeps 182 MB in this browser. It comes <a href="LICENSE-weights">under licences of its own</a>, MIT and Meta's DINOv3 License, which rules out military, weapons and some other uses.</p>
       <button class="button" id="fetch" type="button">Fetch the network (625 MB)</button>
@@ -166,8 +178,8 @@
         </select>
       </label>
       <div class="links">
-        <a class="button" id="save" download="cutout.png">Save cutout</a>
-        <a class="button quiet" id="save-mask" download="mask.png">Save mask</a>
+        <a class="button" id="save">Save cutout</a>
+        <a class="button quiet" id="save-mask">Save mask</a>
       </div>
     </div>
 

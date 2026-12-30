@@ -1,0 +1,56 @@
+# meshworks: will this 3D model print, natively and in the browser. Recipes run in tools/meshworks.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+crates := "-p meshworks -p meshworks-cli -p meshworks-wasm"
+target := env("CARGO_TARGET_DIR", "../../target")
+
+default:
+    @just --list meshworks
+
+# What CI runs: formatting, lints (native and wasm), the tests (optimised: they check many parts), the docs, and both
+# WebAssembly builds under Node: one thread against the native command line, then four threads against one. Builds the
+# page first.
+check: web threads
+    cargo fmt {{crates}} --check
+    cargo clippy {{crates}} --all-targets --locked -- -D warnings
+    cargo clippy -p meshworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+    cargo test -p meshworks -p meshworks-cli --profile release-test --locked
+    RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
+    cargo build -p meshworks-cli --release --locked
+    node scripts/test-wasm.mjs
+
+# The command line, run where you are: `just meshworks cli check bracket.stl`.
+[no-cd]
+[positional-arguments]
+cli *args:
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/meshworks-cli/Cargo.toml" -- "$@"
+
+# How long a check takes, on a made-up part of a million triangles or on the files given, run where you are.
+[no-cd]
+[positional-arguments]
+bench *models:
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/meshworks/Cargo.toml" --example bench -- "$@"
+
+# The engine for the browser (pkg/web) and for Node (pkg/node): one build, no threads, no SIMD needed.
+wasm:
+    cargo build --locked --release -p meshworks-wasm --target wasm32-unknown-unknown
+    rm -rf pkg/web pkg/node
+    wasm-bindgen --target web --remove-name-section --out-dir pkg/web "{{target}}/wasm32-unknown-unknown/release/meshworks_wasm.wasm"
+    wasm-bindgen --target nodejs --out-dir pkg/node "{{target}}/wasm32-unknown-unknown/release/meshworks_wasm.wasm"
+    @echo "meshworks_wasm_bg.wasm: $(wc -c < pkg/web/meshworks_wasm_bg.wasm | tr -d ' ') bytes, $(gzip -9c pkg/web/meshworks_wasm_bg.wasm | wc -c | tr -d ' ') gzipped"
+
+# The engine on every core for cross-origin-isolated pages (pkg-threaded/): call `initThreadPool(n)` once first.
+threads:
+    ../../scripts/wasm-threaded.sh meshworks-wasm wasm-threads plain pkg-threaded meshworks_wasm
+
+# The page in Chromium, and the engine on one thread and on four. Needs Playwright (see the script).
+browser: web threads
+    node scripts/test-browser.mjs
+
+# The page in dist/: site/ with the engine beside it. Serve dist/ from any static host.
+web: wasm
+    rm -rf dist
+    mkdir -p dist/pkg
+    cp site/* dist/
+    cp pkg/web/meshworks_wasm.js pkg/web/meshworks_wasm_bg.wasm dist/pkg/
+    du -ah dist

@@ -46,4 +46,5 @@ web: wasm
     mkdir -p dist/pkg
     cp site/index.html site/app.js site/worker.js site/zip.js dist/
     cp pkg/web/imageworks_wasm.js pkg/web/imageworks_wasm_bg.wasm dist/pkg/
+    cp LICENSE-* dist/pkg/
     du -ah dist

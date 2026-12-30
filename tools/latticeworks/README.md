@@ -75,7 +75,8 @@ residual and reduced-cost checks, and reuses the basis across domain changes. Fo
 equals `(c - Aᵀp)·x + p·(Ax)`. Rebuilding this identity in fixed-point integer arithmetic gives a safe lower bound
 and reduced-cost fixings on both variables and row activities. Ill-scaled, interrupted and infeasible LPs
 cannot by themselves establish integer infeasibility. Search falls back to propagation and branching.
-Large tightly coupled models can still require exponential search.
+A dictionary that fills past 2,000,000 nonzeros is given up, and the
+search goes on without it. Large tightly coupled models can still require exponential search.
 
 ## Start from a known assignment
 

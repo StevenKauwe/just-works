@@ -22,6 +22,18 @@ pub struct Tool {
     /// The folder (relative to the tool) that `just <tool> web` fills, published at /<tool>/.
     #[serde(default)]
     pub web: Option<String>,
+    /// What is compiled into the page, when it is not just `<tool>-wasm` with its default features (`jw notices`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wasm: Option<Wasm>,
+}
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Wasm {
+    pub package: Option<String>,
+    /// As cargo's `--features` takes them: `package/feature`.
+    #[serde(default)]
+    pub features: Vec<String>,
 }
 
 pub fn load(root: &Path) -> Result<Vec<Tool>, String> {
@@ -105,7 +117,7 @@ pub struct Crates {
 
 #[derive(Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LockedPackage {
-    name: String,
+    pub name: String,
     version: String,
     source: Option<String>,
     checksum: Option<String>,
@@ -154,27 +166,34 @@ pub fn lock_changes(
         .collect()
 }
 
-/// Whether a change to this file can move what `just deps` reads: the lock, a manifest or the policy itself.
+/// Whether a change to this file can move what `just deps` reads or does: the lock, a manifest, the policy, the
+/// reviewed license texts, what a tool's page is built from, or the notices check itself.
 fn is_dependency_file(path: &str) -> bool {
     path == "Cargo.lock"
         || path == "deny.toml"
+        || path == "cli/src/notices.rs"
+        || path.starts_with("notices/")
         || Path::new(path)
             .file_name()
-            .is_some_and(|f| f == "Cargo.toml")
+            .is_some_and(|f| f == "Cargo.toml" || f == "tool.toml")
 }
 
-/// The privacy check, its allow list and the hooks that run it: no tool builds from or runs them.
+/// The privacy check, its tests, its allow list and the hooks that run it: no tool builds from or runs them.
 fn is_privacy_file(path: &str) -> bool {
-    path == ".privacy-allow" || path == "scripts/privacy-check.py" || path.starts_with(".githooks/")
+    matches!(
+        path,
+        ".privacy-allow" | "scripts/privacy-check.py" | "scripts/privacy_check_test.py"
+    ) || path.starts_with(".githooks/")
 }
 
 /// What a change touches. `changed` is the changed files (`None`: unknown, which checks everything) and
 /// `lock_changed` the packages whose Cargo.lock entries changed. A changed file inside a crate changes that crate,
 /// and a changed crate or locked package checks every workspace crate that uses it, directly or not, and so the
 /// tools (or the CLI and shared crates) those live in. Any other file in tools/<tool>/ checks that tool. Docs check
-/// nothing, the root justfile, .github/ and any crate's Cargo.toml check the CLI, deny.toml checks only the dependencies, the privacy check's
-/// own files only run `just privacy`, and every other file (the root Cargo.toml, the toolchain, .gitignore, the
-/// scripts tools share) checks everything. Cargo.lock, any Cargo.toml and deny.toml also run `just deps`.
+/// nothing, the root justfile, the README, docs/adding-a-tool.md, .github/ and any crate's Cargo.toml check the CLI,
+/// deny.toml and notices/ check only the dependencies, the privacy check's own files only run `just privacy`, and every
+/// other file (the root Cargo.toml, the toolchain, .gitignore, the scripts tools share) checks everything. What
+/// `just deps` runs for: `is_dependency_file`.
 pub fn affected(
     tools: &[Tool],
     crates: &Crates,
@@ -204,8 +223,8 @@ pub fn affected(
             core |= path.ends_with("/justfile");
         } else if path == "Cargo.lock" {
             // Read package by package: `lock_changed`.
-        } else if path == "deny.toml" {
-            // Only `just deps` reads it.
+        } else if path == "deny.toml" || path.starts_with("notices/") {
+            // Only `just deps` reads them.
         } else if is_privacy_file(path) {
             // Only `just privacy` and the hooks read them.
         } else if path.starts_with(".github/") {
@@ -214,6 +233,9 @@ pub fn affected(
             core = true;
         } else if path == "justfile" {
             // Every tool's recipes live in its own justfile; this one holds check-cli and the jw recipes.
+            core = true;
+        } else if path == "README.md" || path == "docs/adding-a-tool.md" {
+            // cli/tests/new.rs adds a tool to the one's table and holds it to the other.
             core = true;
         } else if is_doc(path) {
         } else {
@@ -265,7 +287,7 @@ pub fn affected(
     }
 }
 
-/// Docs, the README and the licences change nothing a tool builds.
+/// Docs and the licences change nothing a tool builds.
 fn is_doc(path: &str) -> bool {
     !path.contains('/') && (path.ends_with(".md") || path.starts_with("LICENSE"))
         || path.starts_with("docs/")
@@ -288,6 +310,7 @@ mod tests {
             needs: needs.iter().map(|s| s.to_string()).collect(),
             programs: vec![],
             web: None,
+            wasm: None,
         }
     }
 
@@ -421,6 +444,10 @@ checksum = "aa"
             "cli/Cargo.toml",
             "tools/a/crates/a/Cargo.toml",
             "deny.toml",
+            "notices/notices.toml",
+            "notices/LICENSE-x",
+            "tools/a/tool.toml",
+            "cli/src/notices.rs",
         ] {
             assert!(deps(f), "{f}");
         }
@@ -428,8 +455,9 @@ checksum = "aa"
             assert!(!deps(f), "{f}");
         }
         assert!(Affected::all(&tools).deps);
-        // The policy changes nothing a tool builds.
+        // The policy and the license texts change nothing a tool builds.
         assert_eq!(check(&["deny.toml"], &[]), (false, vec![]));
+        assert_eq!(check(&["notices/notices.toml"], &[]), (false, vec![]));
     }
 
     #[test]
@@ -440,6 +468,7 @@ checksum = "aa"
         for f in [
             ".privacy-allow",
             "scripts/privacy-check.py",
+            "scripts/privacy_check_test.py",
             ".githooks/pre-commit",
         ] {
             let only_privacy = Affected {
@@ -462,12 +491,14 @@ checksum = "aa"
     #[test]
     fn docs_check_nothing_and_other_shared_files_everything() {
         assert_eq!(
-            check(&["README.md", "docs/x.md", "LICENSE-MIT"], &[]),
+            check(&["ROADMAP.md", "docs/x.md", "LICENSE-MIT"], &[]),
             (false, vec![])
         );
         let all = (true, vec!["a".into(), "b".into(), "c".into(), "d".into()]);
         for f in [
             "justfile",
+            "README.md",
+            "docs/adding-a-tool.md",
             ".github/workflows/ci.yml",
             ".github/dependabot.yml",
         ] {
