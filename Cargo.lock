@@ -978,7 +978,7 @@ dependencies = [
 
 [[package]]
 name = "cutoutworks-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "cutoutworks",
@@ -1768,7 +1768,7 @@ dependencies = [
 
 [[package]]
 name = "imageworks-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "imageworks",
@@ -2617,7 +2617,7 @@ dependencies = [
 
 [[package]]
 name = "pdfworks-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "jw-device",

@@ -126,8 +126,8 @@ impl Trellis {
         }
     }
 
-    /// The cheapest way to code `raw` in error and bits together. `block` is `raw` plainly rounded; each coefficient may
-    /// come out smaller or zero.
+    /// The cheapest way to code `raw` in error and bits together. `block` is `raw` plainly rounded; each coefficient
+    /// may come out smaller or zero.
     fn choose(&self, raw: &[i16; 64], mut block: [i16; 64]) -> [i16; 64] {
         // zeros[k]: the error of coding coefficients 1 to k - 1 as zero.
         let mut zeros = [0f32; 65];

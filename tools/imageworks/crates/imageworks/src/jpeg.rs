@@ -1,7 +1,7 @@
 //! A progressive JPEG encoder that uses every core. It follows libjpeg's arithmetic: its colour conversion, 2×2
 //! chroma averaging, accurate integer DCT and per-scan optimal Huffman tables. The steps, the scans and what each
-//! block keeps (`trellis`) are our own. Each scan is cut into bands that are counted and coded in parallel; a band ends any pending run
-//! of empty blocks, so the bands join without shared state.
+//! block keeps (`trellis`) are our own. Each scan is cut into bands that are counted and coded in parallel; a band
+//! ends any pending run of empty blocks, so the bands join without shared state.
 use crate::baseline;
 mod trellis;
 use rayon::prelude::*;
@@ -224,9 +224,9 @@ struct Plane {
     real_down: usize,
 }
 
-/// The steps at quality 50 in natural order: `7 + 7 r^1.2` for luma and `7 + 4 r^1.4` for chroma, where r is the distance
-/// from the mean's corner. Fine steps for slow changes and coarse ones for fast changes: fitted, with the numbers in
-/// `trellis`, for the smallest file at a given SSIMULACRA2 score.
+/// The steps at quality 50 in natural order: `7 + 7 r^1.2` for luma and `7 + 4 r^1.4` for chroma, where r is the
+/// distance from the mean's corner. Fine steps for slow changes and coarse ones for fast changes: fitted, with the
+/// numbers in `trellis`, for the smallest file at a given SSIMULACRA2 score.
 #[rustfmt::skip]
 const LUMA: [u16; 64] = [
     7, 14, 23, 33, 44, 55, 67, 79,

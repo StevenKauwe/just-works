@@ -277,7 +277,8 @@ trellis quantisation). A bit has to earn more in a busy block, where an error sh
 too: the steps, fine for slow changes and coarse for fast ones, and the scans, which send each coefficient whole.
 
 The steps and prices were fitted on 29 pictures with SSIMULACRA2, the score we search by. The table is for 32 others
-of 0.4 to 2.6 MP: 27 photos and a wallpaper that come with macOS, and four paintings. It gives the size at the same SSIMULACRA2 score, against mozjpeg as sharp 0.35.6 runs it:
+of 0.4 to 2.6 MP: 27 photos and a wallpaper that come with macOS, and four paintings. It gives the size at the same
+SSIMULACRA2 score, against mozjpeg as sharp 0.35.6 runs it:
 
 | Score | ImageWorks before | ImageWorks now | Now against before |
 |---|---|---|---|
@@ -302,6 +303,10 @@ DSSIM at all but the highest quality (7–32% before), probably because it also 
 letters. Use PNG or lossless WebP there.
 
 A quality number means nearly what it did: 80 scores about one point lower than before, in a fifth fewer bytes.
+
+Near the top the steps between quality numbers are coarse, so a target of 90 can come out larger than before on a single
+picture, when the number that used to reach it now just misses. That happened in 10 of 64 tries (the same 32 pictures,
+fitted into 512 × 512 and into 2048 × 2048), by up to 15%, and on a 512 × 512 portrait by 27% (quality 98 became 99).
 
 Whole jobs on an Apple M2 Max from two 12 MP JPEGs into 2048 × 2048, medians of 9 runs (5 on one core, 6 in Node), load
 4 to 7 (10 in Node):
@@ -337,9 +342,9 @@ transparency, unsupported inputs, truncation, corruption and image quality. Both
 checked against one zune-jpeg decode for 4:4:4, 4:2:2, 4:2:0 and grey. Without restart markers the largest observed
 RGB channel difference was zero and the tests allow one level. The JPEG encoder must decode to the same
 pixels in any number of bands and match jpeg-encoder's PSNR. Its quantisation is checked against every other choice on
-400 blocks, and on a made-up scene its files must be under 75% of jpeg-encoder's at the same score (67% was the worst). The PNG encoder must round-trip exactly in any number
-of bands. Node compares the WebAssembly output byte for byte with the release CLI on all eight pictures in
-`crates/imageworks/tests/data/`.
+400 blocks, and on a made-up scene its files must be under 75% of jpeg-encoder's at the same score (67% was the
+worst). The PNG encoder must round-trip exactly in any number of bands. Node compares the WebAssembly output byte for
+byte with the release CLI on all eight pictures in `crates/imageworks/tests/data/`.
 
 The VP8 tests compare the padded Y, U and V planes and alpha exactly with image-webp. The largest measured
 RGB difference was zero on the fixtures and four photos. The tests allow one level per colour channel.
