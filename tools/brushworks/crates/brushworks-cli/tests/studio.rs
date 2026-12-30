@@ -631,3 +631,73 @@ fn studio_rejects_duplicate_pass_fields_like_normal_render() {
         assert_eq!(fs::read(t.program_file(id(&first))).unwrap(), before);
     }
 }
+
+#[test]
+fn studio_rejects_repeated_named_entries_without_publishing() {
+    let t = Test::new();
+    let first = t.start(&["--name", "study"]);
+    let before = fs::read(t.program_file(id(&first))).unwrap();
+    let mut program = blank();
+    program["regions"] = json!({"water":{"points":[[0,0],[400,0],[400,250]]}});
+    let source = program.to_string();
+    for (map, name, escaped, earlier) in [
+        ("palette", "iron", r"ir\u006fn", json!("#ff0000")),
+        (
+            "brushes",
+            "dry-flat",
+            r"dry\u002dflat",
+            json!({"tool":"round"}),
+        ),
+        (
+            "regions",
+            "water",
+            r"wa\u0074er",
+            json!({"points":[[0,0],[250,0],[250,250]]}),
+        ),
+    ] {
+        let start = format!(r#""{map}":{{"#);
+        assert!(source.contains(&start));
+        let duplicate = source.replacen(&start, &format!(r#"{start}"{escaped}":{earlier},"#), 1);
+        fs::write(t.root.join("painting.json"), duplicate).unwrap();
+        let error = format!("duplicate field `{name}`");
+        t.error(
+            &[
+                "studio",
+                "start",
+                "painting.json",
+                "--name",
+                "study",
+                "--json",
+            ],
+            None,
+            &error,
+        );
+        t.error(
+            &[
+                "render",
+                "painting.json",
+                "--device",
+                "cpu",
+                "--no-store",
+                "--out",
+                "invalid.png",
+            ],
+            None,
+            &error,
+        );
+        assert!(!t.root.join("invalid.png").exists());
+        assert_eq!(
+            fs::read_dir(t.root.join("store/artifacts"))
+                .unwrap()
+                .count(),
+            1
+        );
+        assert_eq!(
+            fs::read_to_string(t.root.join("store/names/brushworks/study"))
+                .unwrap()
+                .trim(),
+            id(&first),
+        );
+        assert_eq!(fs::read(t.program_file(id(&first))).unwrap(), before);
+    }
+}
