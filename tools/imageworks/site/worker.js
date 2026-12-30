@@ -1,5 +1,6 @@
 // ImageWorks worker: runs the wasm engine off the page's thread, one picture at a time.
 import init, { fit } from './pkg/imageworks_wasm.js';
+import { crc32 } from './zip.js';
 
 const words = (error) => error?.message || String(error);
 
@@ -27,6 +28,7 @@ self.addEventListener('message', async ({ data }) => {
     self.postMessage({
       id,
       bytes: out.buffer,
+      crc: crc32(out),
       mime: result.mime,
       format: result.format,
       width: result.width,
