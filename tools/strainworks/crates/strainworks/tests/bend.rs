@@ -53,6 +53,7 @@ fn cells(cell: f64) -> Options {
     Options {
         cell: Some(cell),
         compare: false,
+        breaks: false,
         ..Options::default()
     }
 }
@@ -338,6 +339,7 @@ fn far_beyond_the_plastic_it_stops_and_says_so() {
         };
         let options = Options {
             cells: 2000,
+            breaks: false,
             ..Options::default()
         };
         let pla = Material::named("pla").unwrap();

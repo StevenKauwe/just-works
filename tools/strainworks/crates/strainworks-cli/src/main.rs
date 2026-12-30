@@ -160,7 +160,8 @@ struct Load {
 struct Bend {
     #[command(flatten)]
     load: Load,
-    /// Skip the second run with larger boxes, which says how far to trust the first.
+    /// Only the bend itself: skip the second run with larger boxes, which says how far to trust the first, and the push
+    /// until it breaks.
     #[arg(long)]
     once: bool,
     /// Print the report as JSON.
@@ -496,6 +497,7 @@ impl Load {
             cell: self.cell,
             cells: self.cells,
             compare: false,
+            breaks: false,
         };
         Ok((material, case, options))
     }
@@ -553,6 +555,7 @@ impl Bend {
         let (material, case, options) = self.load.read()?;
         let options = Options {
             compare: !self.once,
+            breaks: !self.once,
             ..options
         };
         let device = self.load.device.device;
@@ -610,6 +613,17 @@ impl Bend {
                     n(&s["at"][2]),
                     n(&s["often"]) * 100.0,
                     n(&s["once"]) * 100.0
+                );
+            }
+            eprintln!(
+                "starts to give at about {:.2} times this push",
+                n(&report["margin"])
+            );
+            if let Some(b) = report["breaks"].as_object() {
+                eprintln!(
+                    "breaks at about {:.0} N, bent {:.1} mm",
+                    n(&b["force"]),
+                    n(&b["moved"])
                 );
             }
             if let Some(d) = report["doubt"].as_object() {

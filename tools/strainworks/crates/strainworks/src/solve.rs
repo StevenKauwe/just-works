@@ -19,7 +19,7 @@ pub const LOWEST: f32 = 0.12;
 pub struct Problem<'a> {
     pub grid: &'a Grid,
     /// How full each box is.
-    pub full: &'a [f32],
+    pub full: Vec<f32>,
     /// The matrix of a full box that isn't turned.
     pub k: [f32; FULL],
     /// How each box is turned, row by row.
@@ -36,7 +36,7 @@ pub struct Problem<'a> {
 impl<'a> Problem<'a> {
     pub fn new(
         grid: &'a Grid,
-        full: &'a [f32],
+        full: &[f32],
         element: &Element,
         turns: &[[f64; 9]],
         free: &'a [f32],
@@ -102,7 +102,7 @@ impl<'a> Problem<'a> {
             .collect();
         let mut problem = Problem {
             grid,
-            full,
+            full: full.to_vec(),
             k,
             turns: turns.par_iter().map(|t| t.map(|c| c as f32)).collect(),
             free,

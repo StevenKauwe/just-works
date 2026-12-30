@@ -24,10 +24,18 @@ fn plate(half: &[[f64; 2]], high: f64) -> Vec<Triangle> {
     all
 }
 
-fn bend(part: Vec<Triangle>, m: &Material, case: &Case, cell: f64, device: Choice) -> Bent {
+fn bend(
+    part: Vec<Triangle>,
+    m: &Material,
+    case: &Case,
+    cell: f64,
+    breaks: bool,
+    device: Choice,
+) -> Bent {
     let options = Options {
         cell: Some(cell),
         compare: false,
+        breaks,
         ..Options::default()
     };
     pollster::block_on(Part::new(part).unwrap().bend(m, case, &options, device)).unwrap()
@@ -78,7 +86,7 @@ fn beam([high, infill, _]: [f64; 3], device: Choice) -> f64 {
         },
     };
     let part = plate(&[[0.0, 12.7], [177.8, 12.7]], high);
-    let r = bend(part, &pla, &case, 0.64, device).report;
+    let r = bend(part, &pla, &case, 0.64, false, device).report;
     r.stiffness * 50.53f64.powi(3) / 3.0 / 1000.0
 }
 
@@ -121,8 +129,8 @@ const BARS: [Bar; 13] = [
     ),
 ];
 
-/// The stiffness and strength of one of `BARS`, of the PLA that StrainWorks knows.
-fn bar(&(_, shape, [walls, skins, layer], infill, ..): &Bar, device: Choice) -> (f64, f64) {
+/// The stiffness of one of `BARS`, and the stress at which it starts to give and breaks, of the PLA StrainWorks knows.
+fn bar(&(_, shape, [walls, skins, layer], infill, ..): &Bar, device: Choice) -> [f64; 3] {
     let [wide, high, straight, round, head] = shape;
     let pla = Material::named("pla").unwrap();
     let case = Case {
@@ -138,7 +146,8 @@ fn bar(&(_, shape, [walls, skins, layer], infill, ..): &Bar, device: Choice) -> 
             ..Fill::default()
         },
     };
-    let bend = |half: &[[f64; 2]]| bend(plate(half, high), &pla, &case, high / 6.0, device).report;
+    let bend =
+        |half: &[[f64; 2]]| bend(plate(half, high), &pla, &case, high / 6.0, false, device).report;
     // How much longer a longer one gets leaves out its ends.
     let give = |long: f64| bend(&[[0.0, wide / 2.0], [long, wide / 2.0]]).moved;
     let young = 10.0 * 20.0 / (give(40.0) - give(20.0)) / 1000.0;
@@ -153,7 +162,9 @@ fn bar(&(_, shape, [walls, skins, layer], infill, ..): &Bar, device: Choice) -> 
     right.push([straight / 2.0 + long + 10.0, head / 2.0]);
     let mut half: Vec<[f64; 2]> = right.iter().rev().map(|[x, y]| [-x, *y]).collect();
     half.extend(right);
-    (young, 10.0 * bend(&half).margin)
+    let last = self::bend(plate(&half, high), &pla, &case, high / 6.0, true, device).report;
+    let breaks = last.breaks.unwrap().force / wide / high;
+    [young, 10.0 * last.margin, breaks]
 }
 
 fn off(got: f64, want: f64) -> f64 {
@@ -168,15 +179,58 @@ fn beams_are_as_stiff_as_measured() {
     }
 }
 
-/// Never stronger than measured, and as stiff.
+/// None gave way below where StrainWorks says it starts to, and they broke near where it says.
 #[test]
 fn bars_hold_what_was_measured() {
     for n in [3, 7, 10] {
         let (_, _, _, _, young, strong) = BARS[n];
-        let got = bar(&BARS[n], Choice::Cpu);
-        let (e, s) = (off(got.0, young), off(got.1, strong));
+        let [e, gives, breaks] = bar(&BARS[n], Choice::Cpu);
+        let (e, gives, breaks) = (off(e, young), off(gives, strong), off(breaks, strong));
         assert!(e.abs() < 9.0, "{:?}: {e:.1}%", BARS[n]);
-        assert!((-40.0..0.0).contains(&s), "{:?}: {s:.1}%", BARS[n]);
+        assert!((-40.0..0.0).contains(&gives), "{:?}: {gives:.1}%", BARS[n]);
+        assert!(
+            (-26.0..12.0).contains(&breaks),
+            "{:?}: {breaks:.1}%",
+            BARS[n]
+        );
+    }
+}
+
+/// The bending strengths in the data sheets, lying and standing, which the figures in `material.rs` don't use. They are
+/// for bars 80 by 10 by 4 mm on supports 64 mm apart: half of one, held in the middle.
+fn bent(name: &str, standing: bool, cell: f64) -> f64 {
+    let mut part = plate(&[[0.0, 5.0], [80.0, 5.0]], 4.0);
+    let (mut hold, mut push, mut toward) = ("x=39.9..40.1", "x=71.9..72.1", [0.0, 0.0, -1.0]);
+    if standing {
+        for p in part.iter_mut().flatten() {
+            *p = [p[1], p[2], p[0]];
+        }
+        (hold, push, toward) = ("z=39.9..40.1", "z=71.9..72.1", [0.0, -1.0, 0.0]);
+    }
+    let case = Case {
+        hold: vec![hold.parse().unwrap()],
+        push: push.parse().unwrap(),
+        toward,
+        by: Push::Newtons(10.0),
+        fill: Fill::SOLID,
+    };
+    let m = Material::named(name).unwrap();
+    let report = bend(part, &m, &case, cell, true, Choice::Cpu).report;
+    report.breaks.unwrap().force * 32.0 * 6.0 / (10.0 * 16.0)
+}
+/// Plastic, whether it stands, and the strength in MPa.
+const BENT: [(&str, bool, f64); 4] = [
+    ("pla", false, 76.0),
+    ("pla", true, 68.0),
+    ("petg", false, 64.0),
+    ("petg", true, 48.0),
+];
+
+#[test]
+fn bent_bars_break_where_the_data_sheets_say() {
+    for (name, standing, want) in BENT {
+        let error = off(bent(name, standing, 1.0), want);
+        assert!(error.abs() < 11.0, "{name}, {standing}: {error:.1}%");
     }
 }
 
@@ -195,18 +249,25 @@ fn all() {
         );
     }
     println!(
-        "| Bar | Infill | E measured | StrainWorks | Off by | Strength measured | StrainWorks | Off by |"
+        "| Bar | Infill | E | Off by | Strength | Starts to give | Off by | Breaks | Off by |"
     );
     for b in &BARS {
-        let (e, s) = bar(b, Choice::Auto);
+        let [e, gives, breaks] = bar(b, Choice::Auto);
         println!(
-            "| {} | {}% | {} | {e:.2} | {:+.0}% | {} | {s:.1} | {:+.0}% |",
+            "| {} | {}% | {} | {:+.0}% | {} | {gives:.1} | {:+.0}% | {breaks:.1} | {:+.0}% |",
             b.0,
             b.3,
             b.4,
             off(e, b.4),
             b.5,
-            off(s, b.5)
+            off(gives, b.5),
+            off(breaks, b.5)
         );
+    }
+    println!("| Plastic | Standing | Bending strength | StrainWorks | Off by |");
+    for (name, standing, want) in BENT {
+        let got = bent(name, standing, 0.5);
+        let error = off(got, want);
+        println!("| {name} | {standing} | {want} | {got:.1} | {error:+.0}% |");
     }
 }

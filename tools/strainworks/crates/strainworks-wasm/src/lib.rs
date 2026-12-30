@@ -25,6 +25,7 @@ struct Asked {
     cell: Option<f64>,
     cells: Option<usize>,
     compare: Option<bool>,
+    breaks: Option<bool>,
 }
 
 /// A material by name, or all of its figures.
@@ -57,7 +58,7 @@ impl Model {
 
     /// Hold it, push it, and see: `{hold: ["z=min"], push: "near=0,0,20,3", toward: [1, 0, 0], newtons: 10}`, or `mm`
     /// in place of `newtons`, with `material`, `fill: {infill: 0.15, walls: 0.85, skins: 1, line: 0.45, layer: 0.2}` (any of them), `cell`,
-    /// `cells` and `compare` if wanted. `device` is "auto" (the default), "cpu" or "gpu".
+    /// `cells`, `compare` and `breaks` (false skips what they add to the report) if wanted. `device` is "auto" (the default), "cpu" or "gpu".
     pub async fn bend(&self, options: JsValue, device: Option<String>) -> Result<Bend, JsError> {
         let part = Rc::clone(&self.0);
         let (material, case, options) = asked(options)?;
@@ -105,6 +106,7 @@ fn asked(options: JsValue) -> Result<(Material, Case, Options), JsError> {
         cell: asked.cell,
         cells: asked.cells.unwrap_or(usual.cells),
         compare: asked.compare.unwrap_or(usual.compare),
+        breaks: asked.breaks.unwrap_or(usual.breaks),
     };
     Ok((plastic(asked.material)?, case, options))
 }

@@ -260,7 +260,8 @@ function tell({ report, positions, moves, share, ms }) {
     ['It moves', `${round(report.moved)} mm there, ${round(report.farthest)} mm at most`],
     ['Stiffness', `${round(report.stiffness)} N/mm`],
     ['Most strain', `${percent(strain)}${worst === 'layers' ? ' across the layers' : ''}, of the ${percent(once)} it takes once`],
-    ['Gives way at', `about ${round(report.margin, 2)} times this push`],
+    ['Starts to give at', `about ${round(report.margin, 2)} times this push`],
+    report.breaks && ['Breaks at', `about ${round(report.breaks.force, 2)} N, bent ${round(report.breaks.moved, 2)} mm`],
     report.doubt && ['Solver error', `about ${percent(report.doubt.stiffness)} in stiffness, ${percent(report.doubt.strain)} in strain`],
   ]);
   notes('notes', report.notes);

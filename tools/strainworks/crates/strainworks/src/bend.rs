@@ -4,6 +4,7 @@
 //! Plastic parts bend far, so a straight-line answer is not enough. Each box of the model is let turn with the part,
 //! and is stiff in its own turned frame (the "corotational" method): right for thin parts that bend by any angle, as
 //! long as the plastic itself is not stretched by more than some 10%.
+use crate::breaks::{self, Breaks};
 use crate::element::{Element, PLACES, side};
 use crate::fill::Fill;
 use crate::gpu::{Gpu, Loaded};
@@ -49,6 +50,8 @@ pub struct Options {
     pub cells: usize,
     /// Work it out a second time with coarser boxes, to say how far the answer can be trusted.
     pub compare: bool,
+    /// Push a coarser copy on until it breaks, for `breaks`.
+    pub breaks: bool,
 }
 
 impl Default for Options {
@@ -57,6 +60,7 @@ impl Default for Options {
             cell: None,
             cells: 150_000,
             compare: true,
+            breaks: true,
         }
     }
 }
@@ -120,6 +124,9 @@ pub struct Report {
     pub verdict: Verdict,
     /// How many times the push could grow before the plastic has all it takes once, if it all grew in step.
     pub margin: f64,
+    /// Where it breaks at last, for a plastic whose `strain_break` is known. Past what it takes once a plastic gives, and
+    /// the part goes on holding for a while, bent for good.
+    pub breaks: Option<Breaks>,
     /// How far `force` over `moved` and the strain change when the boxes are a third larger: 0.05 is 5%.
     pub doubt: Option<Doubt>,
     pub cells: usize,
@@ -161,13 +168,13 @@ struct Settled {
     share: f64,
 }
 
-struct Model {
-    voxels: Voxels,
-    grid: Grid,
+pub(crate) struct Model {
+    pub voxels: Voxels,
+    pub grid: Grid,
     /// 1 for each direction a node is free in.
-    free: Vec<f32>,
+    pub free: Vec<f32>,
     /// One newton of push, shared out over the nodes.
-    push: Vec<f64>,
+    pub push: Vec<f64>,
     dropped: usize,
 }
 
@@ -225,8 +232,17 @@ pub(crate) async fn bend(
             bent.report.notes.push("The strain still changes with the size of the cells. At a sharp inside corner it has no true value and only grows as they shrink: round the corner, or use smaller cells.".into());
         }
     }
+    if let (true, Some(most)) = (options.breaks, material.strain_break) {
+        let model = Model::new(triangles, case, toward, cell * COARSE)?;
+        let element = Element::new(material, model.voxels.size);
+        bent.report.breaks = breaks::find(&model, &element, material, most, &mut runner).await?;
+    }
     Ok(bent)
 }
+
+/// How much larger the boxes are in the copy that is pushed until it breaks. When all of a section gives, small places
+/// in it matter less, and it takes many more rounds.
+const COARSE: f64 = 1.6;
 
 impl Model {
     fn new(
@@ -374,14 +390,14 @@ fn holds(grid: &Grid, voxels: &Voxels, piece: &[u32], still: &[bool]) -> Vec<boo
 }
 
 /// Solves on the GPU or the CPU.
-struct Runner {
+pub(crate) struct Runner {
     choice: Choice,
     /// The GPU, or why there is none.
     gpu: Result<Gpu, String>,
 }
 
 /// A problem, and its copy on the GPU if that is where it is solved.
-struct Ready<'a> {
+pub(crate) struct Ready<'a> {
     problem: Problem<'a>,
     loaded: Option<Loaded>,
 }
@@ -409,7 +425,7 @@ impl Runner {
         Ok(())
     }
 
-    fn ready<'a>(&mut self, problem: Problem<'a>) -> Result<Ready<'a>, Error> {
+    pub fn ready<'a>(&mut self, problem: Problem<'a>) -> Result<Ready<'a>, Error> {
         let mut loaded = None;
         if let Ok(gpu) = &self.gpu {
             match gpu.load(&problem) {
@@ -427,7 +443,15 @@ impl Runner {
         }
     }
 
-    async fn solve(
+    /// The boxes are only so stiff now. The coarser copies stay as they were: they only lead the way to the answer.
+    pub fn soften(&self, ready: &mut Ready<'_>, stiff: &[f32]) {
+        ready.problem.full.copy_from_slice(stiff);
+        if let (Ok(gpu), Some(loaded)) = (&self.gpu, &ready.loaded) {
+            gpu.turn(loaded, &ready.problem);
+        }
+    }
+
+    pub async fn solve(
         &mut self,
         ready: &Ready<'_>,
         b: &[f32],
@@ -453,8 +477,8 @@ impl Runner {
 /// `auto` leaves parts of fewer cells than this to the CPU.
 const GPU_CELLS: f64 = 10_000.0;
 
-type Turn = [f64; 9];
-const STRAIGHT: Turn = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+pub(crate) type Turn = [f64; 9];
+pub(crate) const STRAIGHT: Turn = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
 /// How a box is turned by the movements of its corners: the turn nearest to what is done to its middle.
 fn turn_of(u: &[f64; 24], size: [f64; 3]) -> Turn {
@@ -487,12 +511,12 @@ fn turn_of(u: &[f64; 24], size: [f64; 3]) -> Turn {
     f
 }
 
-fn gather(corners: &[u32; 8], u: &[f64]) -> [f64; 24] {
+pub(crate) fn gather(corners: &[u32; 8], u: &[f64]) -> [f64; 24] {
     std::array::from_fn(|i| u[corners[i / 3] as usize * 3 + i % 3])
 }
 
 /// What is left of a box's movements once its turn is taken out, in its own frame.
-fn own(u: &[f64; 24], turn: &Turn, size: [f64; 3]) -> [f64; 24] {
+pub(crate) fn own(u: &[f64; 24], turn: &Turn, size: [f64; 3]) -> [f64; 24] {
     let mean: [f64; 3] = std::array::from_fn(|k| (0..8).map(|a| u[a * 3 + k]).sum::<f64>() / 8.0);
     let mut out = [0.0; 24];
     for a in 0..8 {
@@ -510,7 +534,7 @@ fn own(u: &[f64; 24], turn: &Turn, size: [f64; 3]) -> [f64; 24] {
     out
 }
 
-fn turns(model: &Model, u: &[f64]) -> Vec<Turn> {
+pub(crate) fn turns(model: &Model, u: &[f64]) -> Vec<Turn> {
     model
         .grid
         .corners
@@ -521,13 +545,19 @@ fn turns(model: &Model, u: &[f64]) -> Vec<Turn> {
 }
 
 /// The force that holds the part in a shape, at each node.
-fn holding(model: &Model, element: &Element, u: &[f64], turns: &[Turn]) -> Vec<f64> {
+pub(crate) fn holding(
+    model: &Model,
+    element: &Element,
+    stiff: &[f32],
+    u: &[f64],
+    turns: &[Turn],
+) -> Vec<f64> {
     let each: Vec<[f64; 24]> = model
         .grid
         .corners
         .par_iter()
         .zip(turns)
-        .zip(&model.voxels.stiff)
+        .zip(stiff)
         .with_min_len(512)
         .map(|((corners, turn), stiff)| {
             let d = own(&gather(corners, u), turn, element.size);
@@ -559,7 +589,7 @@ fn holding(model: &Model, element: &Element, u: &[f64], turns: &[Turn]) -> Vec<f
         .collect()
 }
 
-fn dot(a: &[f64], b: &[f64]) -> f64 {
+pub(crate) fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.par_chunks(8192)
         .zip(b.par_chunks(8192))
         .map(|(a, b)| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>())
@@ -568,7 +598,7 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
         .sum()
 }
 
-fn largest(u: &[f64]) -> f64 {
+pub(crate) fn largest(u: &[f64]) -> f64 {
     u.par_chunks_exact(3)
         .map(|u| u.iter().map(|c| c * c).sum::<f64>())
         .reduce(|| 0.0, f64::max)
@@ -710,7 +740,7 @@ async fn attempt(
             if let Push::Newtons(f) = by {
                 force = f * share;
             }
-            let held = holding(model, element, &u, &now);
+            let held = holding(model, element, &voxels.stiff, &u, &now);
             let left: Vec<f64> = model
                 .push
                 .par_iter()
@@ -833,7 +863,7 @@ const HEARD: f32 = 0.4;
 
 /// Whether the part breaks when a box does. Infill may crack and the walls and skins around it still hold: pulled bars
 /// with 25% infill were measured to break when their walls do.
-fn counts(voxels: &Voxels, e: usize) -> bool {
+pub(crate) fn counts(voxels: &Voxels, e: usize) -> bool {
     voxels.kind(e) >= voxels.wall
 }
 
@@ -869,7 +899,12 @@ type Faces = [[f32; 6]; 6];
 /// A smooth surface is cut into steps by the boxes, and the strain jumps up and down at each. So what counts at a face
 /// is the mean over the boxes beside it on the same side, the nearest most. Each counts only with the one opposite, so
 /// that a strain that grows towards an edge is not averaged away.
-fn strains(model: &Model, element: &Element, u: &[f64], turns: &[Turn]) -> Vec<[(f64, usize); 2]> {
+pub(crate) fn strains(
+    model: &Model,
+    element: &Element,
+    u: &[f64],
+    turns: &[Turn],
+) -> Vec<[(f64, usize); 2]> {
     let (voxels, grid) = (&model.voxels, &model.grid);
     let each: Vec<Faces> = grid
         .corners
@@ -1069,6 +1104,7 @@ fn tell(
         turned,
         verdict: Verdict::of(use_often, use_once),
         margin: 1.0 / use_once,
+        breaks: None,
         stretched,
         layers,
         doubt: None,
