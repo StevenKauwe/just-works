@@ -1,0 +1,12 @@
+[package]
+name = "__tool__"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "__summary__"
+publish = false
+
+[lints]
+workspace = true

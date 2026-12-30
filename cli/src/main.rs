@@ -3,6 +3,8 @@
 mod ci;
 mod doctor;
 mod gate;
+mod new;
+mod notices;
 mod passes;
 mod tools;
 
@@ -32,6 +34,14 @@ enum Cmd {
     Doctor {
         #[arg(long)]
         json: bool,
+    },
+    /// Make a tool that passes its check: the folder tools/<TOOL>/ with an example to replace, its crates in Cargo.lock,
+    /// and its lines in the root justfile and the README's table.
+    New {
+        /// Lower case, with hyphens.
+        tool: String,
+        /// One line: what it does.
+        summary: String,
     },
     /// Install the Rust targets and the wasm-bindgen and cargo-deny CLIs the tools need, turn on this clone's privacy
     /// hooks, and say what is still missing.
@@ -68,8 +78,19 @@ enum Cmd {
     },
     /// Run one recipe in every tool that has it.
     RunAll { recipe: String },
-    /// Build every tool's web page into _site/<tool>/, with an index.
+    /// Build every tool's web page into _site/<tool>/, each with its third-party notices, and an index.
     Site,
+    /// Print the third-party notices of a tool's page, or with --target of its command line.
+    Notices {
+        #[arg(required_unless_present = "check")]
+        tool: Option<String>,
+        /// A native target such as x86_64-unknown-linux-gnu.
+        #[arg(long)]
+        target: Option<String>,
+        /// Fail unless every page and command line has a license text for each of its crates (`just deps`).
+        #[arg(long, conflicts_with_all = ["tool", "target"])]
+        check: bool,
+    },
     /// The local artifact store every tool saves its results in ($JUST_WORKS_HOME, default ~/.just-works).
     #[command(subcommand)]
     Store(StoreCmd),
@@ -132,6 +153,7 @@ fn main() -> ExitCode {
         Cmd::List { json } => list(&root, json),
         Cmd::Doctor { json } => doctor::doctor(&root, json),
         Cmd::Setup => setup(&root),
+        Cmd::New { tool, summary } => enter_repository().and_then(|()| new::new(&tool, &summary)),
         Cmd::Affected { base, all, json } => {
             enter_repository().and_then(|()| ci::affected(&base, all, json))
         }
@@ -139,6 +161,12 @@ fn main() -> ExitCode {
         Cmd::Merge { pr, check } => gate::merge(pr, check),
         Cmd::RunAll { recipe } => run_all(&root, &recipe),
         Cmd::Site => site(&root),
+        Cmd::Notices {
+            tool: Some(tool),
+            target,
+            ..
+        } => notices::notices(&root, &tool, target.as_deref()).map(|text| print!("{text}")),
+        Cmd::Notices { .. } => notices::check(&root),
         Cmd::Store(cmd) => store(cmd),
         Cmd::Queue { command, json } => queue(command, json),
     };
@@ -435,9 +463,13 @@ fn site(root: &Path) -> Result {
         run(&mut just(root, &t.name, "web"))?;
         let from = root.join("tools").join(&t.name).join(web);
         copy_dir(&from, &out.join(&t.name))?;
+        let text = notices::notices(root, &t.name, None)?;
+        std::fs::write(out.join(&t.name).join(notices::PAGE_FILE), text)
+            .map_err(|e| e.to_string())?;
         cards.push_str(&format!(
-            "<li><a href=\"{n}/\">{n}</a> {s}</li>\n",
+            "<li><a href=\"{n}/\">{n}</a> {s} (<a href=\"{n}/{f}\">notices</a>)</li>\n",
             n = t.name,
+            f = notices::PAGE_FILE,
             s = tools::escape(&t.summary)
         ));
     }

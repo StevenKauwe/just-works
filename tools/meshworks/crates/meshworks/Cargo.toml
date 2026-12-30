@@ -1,0 +1,22 @@
+[package]
+name = "meshworks"
+version = "0.1.0"
+edition.workspace = true
+description = "Will this 3D model print? Checks an STL or 3MF layer by layer, natively and in the browser"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+i_overlay = "9.5"
+jw-device = { path = "../../../../shared/jw-device" }
+rayon = "1.12"
+serde = { version = "1", features = ["derive"] }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

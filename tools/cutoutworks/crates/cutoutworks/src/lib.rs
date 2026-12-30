@@ -30,7 +30,7 @@ mod tests;
 
 use fast_image_resize::images::{Image, ImageRef};
 use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
-pub use imageworks::{Format, Picture, Profile, Quality};
+pub use imageworks::{Error as PictureError, Format, MAX_PIXELS, Picture, Profile, Quality};
 use jw_device::Pick;
 pub use jw_device::{Choice, Ran};
 use rayon::prelude::*;

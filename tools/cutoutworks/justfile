@@ -17,8 +17,9 @@ check: web
     cargo clippy -p cutoutworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
     RUSTFLAGS="-C target-feature=+simd128" cargo clippy -p cutoutworks-wasm --features relaxed-simd --target wasm32-unknown-unknown --target-dir "{{target}}/wasm-simd" --locked -- -D warnings
     node scripts/test-kernel.mjs
-    cargo test {{crates}} --release --locked
+    cargo test {{crates}} --profile release-test --locked
     RUSTDOCFLAGS="-D warnings" cargo doc {{crates}} --no-deps --locked
+    cargo build -p cutoutworks-cli --release --locked
     node scripts/test-wasm.mjs
 
 # The command line, run where you are: `just cutoutworks cli cut photo.jpg --out cutout.png`.
@@ -65,4 +66,5 @@ web: wasm threads
 
 # The page in a real Chrome or Chromium, on one thread and on many (not part of `check`, which needs no browser).
 browser: web
+    cargo build -p cutoutworks-cli --release --locked
     node scripts/test-browser.mjs

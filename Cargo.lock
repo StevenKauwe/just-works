@@ -978,7 +978,7 @@ dependencies = [
 
 [[package]]
 name = "cutoutworks-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "cutoutworks",
@@ -993,6 +993,7 @@ name = "cutoutworks-wasm"
 version = "0.1.0"
 dependencies = [
  "cutoutworks",
+ "js-sys",
  "serde",
  "serde-wasm-bindgen",
  "wasm-bindgen",
@@ -1723,6 +1724,48 @@ dependencies = [
 ]
 
 [[package]]
+name = "i_float"
+version = "5.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f22f48d61ab8407d1764ce387d6688028fb936c9f0e748f41c523ef90a29d449"
+dependencies = [
+ "libm",
+]
+
+[[package]]
+name = "i_key_sort"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "14269ee362009550495e20650ff3c2bca14a8147fe251e216760381ffed90b6f"
+
+[[package]]
+name = "i_overlay"
+version = "9.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9ea6d146a0109540379a0675cda4672426091ed788416d9e084f4e2d6d24ee7b"
+dependencies = [
+ "i_float",
+ "i_key_sort",
+ "i_shape",
+ "i_tree",
+]
+
+[[package]]
+name = "i_shape"
+version = "5.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa1878f91ef7921feaf1b2346253ebc5e661878b22d5715195c1d5dcf0f20ae5"
+dependencies = [
+ "i_float",
+]
+
+[[package]]
+name = "i_tree"
+version = "0.20.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "048af31de955890c62a8506fec511335a5089e91e1c516537add16f96c507d84"
+
+[[package]]
 name = "image"
 version = "0.25.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1768,7 +1811,7 @@ dependencies = [
 
 [[package]]
 name = "imageworks-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "imageworks",
@@ -2173,6 +2216,40 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "meshworks"
+version = "0.1.0"
+dependencies = [
+ "i_overlay",
+ "jw-device",
+ "rayon",
+ "serde",
+ "serde_json",
+ "zip",
+]
+
+[[package]]
+name = "meshworks-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "jw-device",
+ "jw-store",
+ "meshworks",
+ "serde_json",
+]
+
+[[package]]
+name = "meshworks-wasm"
+version = "0.1.0"
+dependencies = [
+ "meshworks",
+ "serde",
+ "serde-wasm-bindgen",
+ "wasm-bindgen",
+ "wasm-bindgen-rayon",
 ]
 
 [[package]]
@@ -2617,7 +2694,7 @@ dependencies = [
 
 [[package]]
 name = "pdfworks-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "jw-device",

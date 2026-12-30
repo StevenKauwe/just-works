@@ -178,7 +178,8 @@ revisions and unused objects go, but nothing promises that. To take something ou
 
 The share of the original's size, and in brackets the lowest score of the first six pages against the original's
 (SSIMULACRA2, drawn by PDFium at 150 dots per inch; 70 is hard to notice, 90 the same side by side). The files are made
-up: museum photos in the public domain, generated scans, slides and reports, and plain text.
+up: museum photos in the public domain, generated scans, slides and reports, and plain text. Measured before ImageWorks
+made its [JPEGs smaller](../imageworks#smaller-jpegs).
 
 | | Original | PDFWorks | `--dpi 150 --target high` | `--lossless` | Ghostscript's printer pictures* | Ghostscript's ebook pictures* | Apple Quartz |
 |---|---|---|---|---|---|---|---|

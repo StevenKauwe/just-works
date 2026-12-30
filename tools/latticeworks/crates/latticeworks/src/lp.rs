@@ -26,6 +26,8 @@ const EPS: f64 = 1e-8;
 const TINY: f64 = 1e-12;
 const MAX_DATA: i128 = 1 << 42;
 const SCALE: i128 = 1_000_000;
+/// The most nonzeros a dictionary may hold.
+const MAX_TERMS: usize = 2_000_000;
 
 #[derive(PartialEq, Eq, Debug)]
 pub(crate) enum Status {
@@ -79,6 +81,9 @@ pub(crate) struct Simplex {
     bounds: Vec<Domain>,
     cost: Vec<i128>,
     fresh: bool,
+    /// Filled in past [`MAX_TERMS`]: a pivot now costs more than the search it
+    /// would guide, and every later solve would pay it again. Give this one up.
+    pub dense: bool,
 }
 
 impl Simplex {
@@ -120,6 +125,7 @@ impl Simplex {
             bounds,
             cost: cost.to_vec(),
             fresh: true,
+            dense: false,
         })
     }
 
@@ -261,7 +267,8 @@ impl Simplex {
                 return Status::Limit;
             }
             if iter % 128 == 127 {
-                if self.d.iter().map(Vec::len).sum::<usize>() > 2_000_000 {
+                if self.d.iter().map(Vec::len).sum::<usize>() > MAX_TERMS {
+                    self.dense = true;
                     return Status::Limit;
                 }
                 self.recompute();

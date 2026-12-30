@@ -1,5 +1,6 @@
 // ImageWorks demo page: makes photos ready for the web in the browser. The wasm engine runs in worker.js.
 // Nothing is uploaded.
+import { zip } from './zip.js';
 
 const DOWN = 'ImageWorks could not start in this browser. Reload the page to try again.';
 const PROFILE = {
@@ -22,10 +23,12 @@ const fixedRow = document.getElementById('fixed-row');
 const status = document.getElementById('status');
 const progress = document.getElementById('progress');
 const results = document.getElementById('results');
+const all = document.getElementById('all');
 const clear = document.getElementById('clear');
 
-// One entry per chosen file: { file, row, url, saveAs, stale, result }. `stale` means it still has to be sent to the
-// engine; `result` is 'waiting', 'ready', 'loose' (ready, but not as close to the original as asked) or 'failed'.
+// One entry per chosen file: { file, row, ready, stale, result }. `ready` is the prepared picture, { name, blob, crc,
+// url }, or null. `stale` means the file still has to be sent to the engine; `result` is 'waiting', 'ready', 'loose'
+// (ready, but not as close to the original as asked) or 'failed'.
 let items = [];
 let running = false;
 let down = false;
@@ -68,9 +71,32 @@ function say(message, { problem = false, doing = '' } = {}) {
   progress.textContent = doing;
 }
 
+// Offers every prepared picture in one file, once none is waiting and there are at least two. The file only refers to
+// the pictures, so it is made at once and never outlives them. Returns why it could not be made, or ''.
+function offerAll() {
+  URL.revokeObjectURL(all.href);
+  all.removeAttribute('href');
+  const ready = items.some((item) => item.result === 'waiting') ? [] : items.map((item) => item.ready).filter(Boolean);
+  let problem = '';
+  if (ready.length > 1) {
+    try {
+      all.href = URL.createObjectURL(zip(ready));
+    } catch (error) {
+      console.error(error);
+      problem = error?.message || String(error);
+    }
+  }
+  const gone = !all.hasAttribute('href');
+  // Focus must not vanish with the link.
+  if (gone && document.activeElement === all) picker.focus({ preventScroll: true });
+  all.hidden = gone;
+  return problem;
+}
+
 // Says how the photos on the page are doing, what went wrong first. Call it whenever the list changes.
 function report() {
   clear.hidden = items.length === 0;
+  const unzipped = offerAll();
   if (down) return say(DOWN, { problem: true });
   if (items.length === 0) return say('');
 
@@ -84,9 +110,13 @@ function report() {
 
   const [ready, loose, failed] = ['ready', 'loose', 'failed'].map(count);
   const photos = (n, more = '') => `${n} ${more}${n === 1 ? 'photo' : 'photos'}`;
-  if (loose + failed === 0) return say(`Done: ${photos(ready)} ready.`);
+  if (loose + failed === 0 && !unzipped) return say(`Done: ${photos(ready)} ready.`);
   const parts = [];
-  if (failed > 0) parts.push(`${failed} ${failed === 1 ? 'file was' : 'files were'} not prepared.`);
+  if (unzipped) parts.push(`Could not make one .zip file: ${unzipped}. Download the photos one by one.`);
+  if (failed > 0) {
+    const without = all.hidden ? '' : ` and ${failed === 1 ? 'is' : 'are'} not in the .zip file`;
+    parts.push(`${failed} ${failed === 1 ? 'file was' : 'files were'} not prepared${without}.`);
+  }
   if (loose > 0) parts.push(`${photos(loose)} ${loose === 1 ? 'is' : 'are'} ready, but not as close to the original as you asked.`);
   if (ready > 0) parts.push(`${photos(ready, loose > 0 ? 'more ' : '')} ready.`);
   say(parts.join(' '), { problem: true });
@@ -132,13 +162,19 @@ function syncControls() {
   fixedRow.hidden = !targetRow.hidden;
 }
 
-// "<base>-web.<ext>", with -2, -3… when another row already has that name.
+// Mac and Windows disks take names that differ only in case, or in how an accent is spelled, for the same file.
+const sameFile = (name) => name.normalize('NFC').toUpperCase();
+
+// "<base>-web.<ext>", with -2, -3… when another row already has that name. What Windows refuses in a name, and a dot
+// that would hide the file, become "_", as browsers do when they save: nothing does that for a name inside a .zip.
 function outputName(item, format) {
-  const base = (item.file.name || '').replace(/\.[^./\\]*$/, '') || 'photo';
+  const base = (item.file.name || '')
+    .replace(/\.[^./\\]*$/, '')
+    .replace(/^\.|[\\/:*?"<>|\p{Cc}\p{Cs}]/gu, '_') || 'photo';
   const ext = { jpeg: 'jpg', 'webp-lossless': 'webp' }[format] ?? format;
-  const taken = new Set(items.filter((other) => other !== item).map((other) => other.saveAs));
+  const taken = new Set(items.filter((other) => other !== item && other.ready).map((other) => sameFile(other.ready.name)));
   let name = `${base}-web.${ext}`;
-  for (let n = 2; taken.has(name); n += 1) name = `${base}-web-${n}.${ext}`;
+  for (let n = 2; taken.has(sameFile(name)); n += 1) name = `${base}-web-${n}.${ext}`;
   return name;
 }
 
@@ -164,9 +200,8 @@ function change(before, after) {
 }
 
 function release(item) {
-  if (item.url) URL.revokeObjectURL(item.url);
-  item.url = null;
-  item.saveAs = null;
+  if (item.ready) URL.revokeObjectURL(item.ready.url);
+  item.ready = null;
 }
 
 // Fills a file's row. `outcome` is { waiting }, { error } or a prepared picture.
@@ -189,12 +224,13 @@ function show(item, outcome) {
     return;
   }
 
-  item.url = URL.createObjectURL(new Blob([outcome.bytes], { type: outcome.mime }));
+  const blob = new Blob([outcome.bytes], { type: outcome.mime });
+  const url = URL.createObjectURL(blob);
   const saveAs = outputName(item, outcome.format);
-  item.saveAs = saveAs;
+  item.ready = { name: saveAs, blob, crc: outcome.crc, url };
 
   const preview = el('img');
-  preview.src = item.url;
+  preview.src = url;
   preview.alt = `Preview of ${saveAs}`;
   preview.width = 72;
   preview.height = 72;
@@ -213,7 +249,7 @@ function show(item, outcome) {
 
   const actions = el('div', 'actions');
   const download = el('a', 'button', 'Download');
-  download.href = item.url;
+  download.href = url;
   download.download = saveAs;
   download.setAttribute('aria-label', `Download ${saveAs}`);
   actions.append(download);
@@ -249,7 +285,7 @@ function add(files) {
   const list = Array.from(files ?? []);
   if (list.length === 0) return;
   for (const file of list) {
-    const item = { file, row: el('li', 'row'), url: null, saveAs: null, stale: !down };
+    const item = { file, row: el('li', 'row'), ready: null, stale: !down };
     show(item, down ? { error: DOWN } : { waiting: true });
     items.push(item);
     results.prepend(item.row);
