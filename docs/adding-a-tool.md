@@ -15,6 +15,10 @@ shape:
 - a thin WASM binding over it (`crates/<tool>-wasm`), and at most a small demo page built from it. A tool with heavy
   work takes the same device choice (`jw_device::Choice`, `"auto"` by default) and returns what ran.
 
+`just new <tool> "<what it does>"` makes one in this shape, which passes `just <tool> check` as it is: the folder, its
+crates in Cargo.lock, and its lines in the root justfile and the README's table. It holds a small example to replace.
+Its files are in [cli/template](../cli/template): change them together with this page (`cli/tests/new.rs`).
+
 An app built on a tool (a game, a designer, a site) lives in its own repository and depends on the tool.
 
 A tool is a folder `tools/<tool>/` (lower-case, hyphens) with:

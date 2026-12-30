@@ -1,0 +1,19 @@
+[package]
+name = "__tool__-wasm"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "JavaScript bindings for __tool__"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+__tool__ = { path = "../__tool__" }
+wasm-bindgen = { workspace = true }
+
+[lints]
+workspace = true

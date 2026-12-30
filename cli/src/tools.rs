@@ -117,7 +117,7 @@ pub struct Crates {
 
 #[derive(Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LockedPackage {
-    name: String,
+    pub name: String,
     version: String,
     source: Option<String>,
     checksum: Option<String>,
@@ -190,9 +190,10 @@ fn is_privacy_file(path: &str) -> bool {
 /// `lock_changed` the packages whose Cargo.lock entries changed. A changed file inside a crate changes that crate,
 /// and a changed crate or locked package checks every workspace crate that uses it, directly or not, and so the
 /// tools (or the CLI and shared crates) those live in. Any other file in tools/<tool>/ checks that tool. Docs check
-/// nothing, the root justfile, .github/ and any crate's Cargo.toml check the CLI, deny.toml and notices/ check only the
-/// dependencies, the privacy check's own files only run `just privacy`, and every other file (the root Cargo.toml, the
-/// toolchain, .gitignore, the scripts tools share) checks everything. What `just deps` runs for: `is_dependency_file`.
+/// nothing, the root justfile, the README, docs/adding-a-tool.md, .github/ and any crate's Cargo.toml check the CLI,
+/// deny.toml and notices/ check only the dependencies, the privacy check's own files only run `just privacy`, and every
+/// other file (the root Cargo.toml, the toolchain, .gitignore, the scripts tools share) checks everything. What
+/// `just deps` runs for: `is_dependency_file`.
 pub fn affected(
     tools: &[Tool],
     crates: &Crates,
@@ -232,6 +233,9 @@ pub fn affected(
             core = true;
         } else if path == "justfile" {
             // Every tool's recipes live in its own justfile; this one holds check-cli and the jw recipes.
+            core = true;
+        } else if path == "README.md" || path == "docs/adding-a-tool.md" {
+            // cli/tests/new.rs adds a tool to the one's table and holds it to the other.
             core = true;
         } else if is_doc(path) {
         } else {
@@ -283,7 +287,7 @@ pub fn affected(
     }
 }
 
-/// Docs, the README and the licences change nothing a tool builds.
+/// Docs and the licences change nothing a tool builds.
 fn is_doc(path: &str) -> bool {
     !path.contains('/') && (path.ends_with(".md") || path.starts_with("LICENSE"))
         || path.starts_with("docs/")
@@ -487,12 +491,14 @@ checksum = "aa"
     #[test]
     fn docs_check_nothing_and_other_shared_files_everything() {
         assert_eq!(
-            check(&["README.md", "docs/x.md", "LICENSE-MIT"], &[]),
+            check(&["ROADMAP.md", "docs/x.md", "LICENSE-MIT"], &[]),
             (false, vec![])
         );
         let all = (true, vec!["a".into(), "b".into(), "c".into(), "d".into()]);
         for f in [
             "justfile",
+            "README.md",
+            "docs/adding-a-tool.md",
             ".github/workflows/ci.yml",
             ".github/dependabot.yml",
         ] {

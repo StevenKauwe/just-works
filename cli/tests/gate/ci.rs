@@ -204,7 +204,7 @@ fn a_check_runs_again_only_when_what_it_depends_on_changed() {
     assert_eq!(s.passes(), ["deps", "b"]);
 
     // What no tool builds from, then a root file nobody knows.
-    s.write("README.md", "two\n");
+    s.write("ROADMAP.md", "two\n");
     assert_eq!(s.passes(), ["deps"]);
     s.write("some-file", "");
     assert_eq!(s.passes(), ["privacy", "deps", "cli", "a", "b", "c", "d"]);
@@ -506,7 +506,7 @@ fn a_refused_commit_identity_stops_the_run_before_every_check_even_with_nothing_
 fn nothing_to_check_is_recorded_too() {
     let s = workspace("nothing");
     s.git(&["reset", "--quiet", "--hard", "origin/main"]);
-    s.write("README.md", "two\n");
+    s.write("ROADMAP.md", "two\n");
     let head = s.push();
     let (out, ran) = s.ci_with(&[], &[]);
     let text = said(&out);

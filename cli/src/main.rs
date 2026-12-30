@@ -3,6 +3,7 @@
 mod ci;
 mod doctor;
 mod gate;
+mod new;
 mod notices;
 mod passes;
 mod tools;
@@ -33,6 +34,14 @@ enum Cmd {
     Doctor {
         #[arg(long)]
         json: bool,
+    },
+    /// Make a tool that passes its check: the folder tools/<TOOL>/ with an example to replace, its crates in Cargo.lock,
+    /// and its lines in the root justfile and the README's table.
+    New {
+        /// Lower case, with hyphens.
+        tool: String,
+        /// One line: what it does.
+        summary: String,
     },
     /// Install the Rust targets and the wasm-bindgen and cargo-deny CLIs the tools need, turn on this clone's privacy
     /// hooks, and say what is still missing.
@@ -144,6 +153,7 @@ fn main() -> ExitCode {
         Cmd::List { json } => list(&root, json),
         Cmd::Doctor { json } => doctor::doctor(&root, json),
         Cmd::Setup => setup(&root),
+        Cmd::New { tool, summary } => enter_repository().and_then(|()| new::new(&tool, &summary)),
         Cmd::Affected { base, all, json } => {
             enter_repository().and_then(|()| ci::affected(&base, all, json))
         }

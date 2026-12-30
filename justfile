@@ -31,6 +31,12 @@ setup:
 doctor:
     cargo run -q -p jw -- doctor
 
+# Make a tool that passes its check, with an example to replace: `just new photoworks "Photos safe to share."`
+# (docs/adding-a-tool.md).
+[positional-arguments]
+new tool summary:
+    @cargo run -q -p jw -- new "$@"
+
 # List the tools.
 list:
     cargo run -q -p jw -- list
