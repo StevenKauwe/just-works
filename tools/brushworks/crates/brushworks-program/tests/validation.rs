@@ -40,6 +40,36 @@ fn both_program_decoders_reject_repeated_top_level_fields() {
 }
 
 #[test]
+fn both_program_decoders_reject_repeated_named_entries() {
+    let source = example().to_string();
+    for (map, name, escaped, first) in [
+        ("palette", "blue", r"bl\u0075e", json!("#ff0000")),
+        ("brushes", "broad", r"br\u006fad", json!({"tool":"round"})),
+        (
+            "regions",
+            "water",
+            r"wa\u0074er",
+            json!({"points":[[0,0],[144,0],[144,96]]}),
+        ),
+    ] {
+        let start = format!(r#""{map}":{{"#);
+        assert!(source.contains(&start));
+        for spelling in [name, escaped] {
+            let duplicate = source.replacen(&start, &format!(r#"{start}"{spelling}":{first},"#), 1);
+            let expected = format!("duplicate field `{name}`");
+            for error in [
+                Program::from_json(&duplicate).unwrap_err().to_string(),
+                serde_json::from_str::<Program>(&duplicate)
+                    .unwrap_err()
+                    .to_string(),
+            ] {
+                assert!(error.contains(map) && error.contains(&expected), "{error}");
+            }
+        }
+    }
+}
+
+#[test]
 fn unknown_fields_name_their_object_and_key() {
     for (pointer, path) in [
         ("", "bogus"),
