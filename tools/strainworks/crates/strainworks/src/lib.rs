@@ -2,9 +2,11 @@
 //!
 //! - [`Part::bend`]: hold a model somewhere, push it somewhere else, and see how far it goes, how hard that is and
 //!   whether the plastic can take it.
+//! - [`Part::ways`]: the same for each way up it could be printed, the strongest first.
 //! - [`Clip::check`]: the same for a clip's arm from five sizes, with what it takes to push it in and pull it out.
 //! - [`Shrinkage::from_sizes`] and [`Part::scaled`]: from calipers on a test print ([`gauge`]) to a part that comes out
 //!   the size it was drawn.
+//! - [`Material::measured`]: your own plastic's figures, from two printed [`bars`] and some weights.
 //!
 //! ```
 //! use strainworks::{Clip, Material, Verdict};
@@ -13,6 +15,7 @@
 //! assert_eq!(snap.verdict, Verdict::SpringsBack);
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+mod bars;
 mod bend;
 mod dense;
 mod element;
@@ -28,7 +31,9 @@ mod snap;
 mod solve;
 mod strip;
 mod voxels;
+mod ways;
 
+pub use bars::{BAR, Hung, bars};
 pub use bend::{Bent, Case, Doubt, Options, Push, Report, Shape, Stretch, Verdict};
 pub use fill::Fill;
 pub use jw_device::{Choice, Ran};
@@ -37,6 +42,7 @@ pub use parts::Triangle;
 pub use region::{Region, direction};
 pub use shrink::{GAUGE, Shrinkage, Size, What, factors, gauge};
 pub use snap::{Clip, Printed, Snap};
+pub use ways::Way;
 
 use std::fmt;
 

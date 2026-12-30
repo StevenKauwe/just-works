@@ -9,8 +9,8 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 use strainworks::{
-    Case, Choice, Clip, Fill, Material, Options, Pair, Part, Printed, Push, Region, Shrinkage,
-    Size, What,
+    Case, Choice, Clip, Fill, Hung, Material, Options, Pair, Part, Printed, Push, Region,
+    Shrinkage, Size, What,
 };
 
 const TOOL: &str = "strainworks";
@@ -28,6 +28,14 @@ enum Command {
     /// can take it. Saves the report and the bent shape. Exits with 0 when it springs back, 3 when it may not, and 1
     /// when it can't be worked out.
     Bend(Bend),
+    /// Find the way up to print a model so that it stands a push best: bends it as printed with x, y and z up. Exits
+    /// like `bend`, for the best of the three.
+    Ways {
+        #[command(flatten)]
+        load: Load,
+        #[arg(long)]
+        json: bool,
+    },
     /// Check a clip's arm: whether it survives, and what it takes to push it in and pull it out. Exits like `bend`.
     Snap(Snap),
     /// Make a model larger by what its plastic shrinks, so that it comes out the size it was drawn.
@@ -63,6 +71,26 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Make two test bars for your own plastic's figures: print them solid (100% infill), with a brim.
+    Bars {
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        save: Save,
+    },
+    /// Turn what the test bars did into a file for --material. Clamp a bar to a table with its single ridge at the
+    /// edge and hang a weight in the groove.
+    Calibrate {
+        #[command(flatten)]
+        material: Plastic,
+        /// The bar printed lying down, as KG:SAG or KG:SAG:BREAKS: a weight in kg, how far it brings the groove down in
+        /// mm, and the weight in kg that broke it.
+        #[arg(long, value_parser = hung, required_unless_present = "standing")]
+        lying: Option<Hung>,
+        /// The bar printed standing up, written the same way.
+        #[arg(long, value_parser = hung)]
+        standing: Option<Hung>,
+    },
     /// List the plastics known by name, with where their figures are from. With --json, each is a file for
     /// --material.
     Materials {
@@ -80,8 +108,9 @@ struct Plastic {
     material: String,
 }
 
+/// A model, and how it is held and pushed.
 #[derive(Args)]
-struct Bend {
+struct Load {
     /// STL or 3MF path, store id or @name. It lies the way it is printed.
     input: String,
     #[command(flatten)]
@@ -111,20 +140,32 @@ struct Bend {
     /// How thick the solid skins at its top and bottom are, in mm: layers times their height.
     #[arg(long, default_value_t = Fill::default().skins)]
     skins: f64,
+    /// How wide a printed line is, in mm.
+    #[arg(long, default_value_t = Fill::default().line)]
+    line: f64,
+    /// How high a layer is, in mm.
+    #[arg(long, default_value_t = Fill::default().layer)]
+    layer: f64,
     /// The size of the boxes the model is cut into, in mm. Two or more to the thinnest wall is best.
     #[arg(long)]
     cell: Option<f64>,
     /// About how many boxes, when --cell isn't given.
     #[arg(long, default_value_t = Options::default().cells)]
     cells: usize,
+    #[command(flatten)]
+    device: jw_device::cli::Device,
+}
+
+#[derive(Args)]
+struct Bend {
+    #[command(flatten)]
+    load: Load,
     /// Skip the second run with larger boxes, which says how far to trust the first.
     #[arg(long)]
     once: bool,
     /// Print the report as JSON.
     #[arg(long)]
     json: bool,
-    #[command(flatten)]
-    device: jw_device::cli::Device,
     #[command(flatten)]
     save: Save,
 }
@@ -174,6 +215,30 @@ fn main() -> ExitCode {
         eprintln!("{TOOL}: {error}");
         ExitCode::FAILURE
     })
+}
+
+fn hung(text: &str) -> Result<Hung, String> {
+    let numbers: Vec<f64> = text
+        .split(':')
+        .map(|t| {
+            t.trim()
+                .parse()
+                .map_err(|_| format!("{t:?} is not a number"))
+        })
+        .collect::<Result<_, _>>()?;
+    match numbers[..] {
+        [kg, sag] => Ok(Hung {
+            kg,
+            sag,
+            breaks: None,
+        }),
+        [kg, sag, breaks] => Ok(Hung {
+            kg,
+            sag,
+            breaks: Some(breaks),
+        }),
+        _ => Err("write it as KG:SAG or KG:SAG:BREAKS, like 0.5:4.9:2.4".into()),
+    }
 }
 
 fn size(text: &str) -> Result<Size, String> {
@@ -236,6 +301,34 @@ fn run(command: Command) -> Result<ExitCode, String> {
         Command::Store(verb) => verb.run(TOOL)?,
         Command::Bend(bend) => return bend.run(),
         Command::Snap(snap) => return snap.run(),
+        Command::Ways { load, json } => return load.ways(json),
+        Command::Bars { json, save } => {
+            let spec = Spec::new(
+                "strainworks.model",
+                env!("CARGO_PKG_VERSION"),
+                json!({ "bars": 1 }),
+            );
+            let saved = save.file(spec, "bars.stl", |to| write(to, &strainworks::bars().stl()))?;
+            if !json {
+                eprintln!(
+                    "Print both solid (100% infill), as they stand, with a brim. Clamp a bar flat on a table with its \
+                     single ridge at the edge, hang half a kilogram in the groove and measure how far the groove sinks. \
+                     Then add weight until the bar breaks. Then: {TOOL} calibrate --material pla --lying KG:SAG:BREAKS \
+                     --standing KG:SAG:BREAKS > my-pla.json"
+                );
+            }
+            saved.print(json, json!({}));
+        }
+        Command::Calibrate {
+            material,
+            lying,
+            standing,
+        } => print(
+            &material
+                .read()?
+                .measured(lying, standing)
+                .map_err(|e| e.to_string())?,
+        )?,
         Command::Shrink {
             input,
             material,
@@ -357,8 +450,29 @@ fn notes(of: &Value) {
     }
 }
 
-impl Bend {
-    fn run(self) -> Result<ExitCode, String> {
+/// Work on the GPU waits its turn; on the CPU it need not.
+fn queued<T>(
+    device: Choice,
+    what: String,
+    key: String,
+    work: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    match device {
+        Choice::Cpu => work(),
+        _ => jw_queue::run(
+            Lane::Gpu,
+            Job {
+                tool: TOOL.into(),
+                what,
+                key,
+            },
+            work,
+        ),
+    }
+}
+
+impl Load {
+    fn read(&self) -> Result<(Material, Case, Options), String> {
         let material = self.material.read()?;
         let by = match (self.newtons, self.mm) {
             (Some(force), _) => Push::Newtons(force),
@@ -366,44 +480,98 @@ impl Bend {
             (None, None) => return Err("say how hard (--newtons) or how far (--mm)".into()),
         };
         let case = Case {
-            hold: self.hold,
-            push: self.push,
+            hold: self.hold.clone(),
+            push: self.push.clone(),
             toward: self.toward,
             by,
             fill: Fill {
                 infill: self.infill / 100.0,
                 walls: self.walls,
                 skins: self.skins,
+                line: self.line,
+                layer: self.layer,
             },
         };
         let options = Options {
             cell: self.cell,
             cells: self.cells,
-            compare: !self.once,
+            compare: false,
         };
+        Ok((material, case, options))
+    }
+
+    fn ways(self, json: bool) -> Result<ExitCode, String> {
+        let (material, case, options) = self.read()?;
+        let (path, _) = Store::open().input(TOOL, "model", &self.input)?;
         let device = self.device.device;
-        let (path, recorded) = Store::open().input(TOOL, "model", &self.input)?;
+        let key = json!({ "material": material, "case": case, "options": options });
+        let part = read(&path)?;
+        let ways = queued(
+            device,
+            format!("ways up for {}", self.input),
+            format!("ways {} {key}", path.display()),
+            || {
+                pollster::block_on(part.ways(&material, &case, &options, device))
+                    .map_err(|e| e.to_string())
+            },
+        )?;
+        if json {
+            print(&ways)?;
+        } else {
+            for way in &ways {
+                let r = &way.report;
+                println!(
+                    "{} up: gives way at {:.2} times this push; moves {:.2} mm; {}",
+                    way.up,
+                    r.margin,
+                    r.moved,
+                    verdict(&json!(r.verdict))
+                );
+            }
+            let [best, .., worst] = &ways[..] else {
+                return Err("no way up was tried".into());
+            };
+            let gain = best.report.margin / worst.report.margin;
+            println!(
+                "{}",
+                if gain < 1.1 {
+                    "it matters little: print it whichever way is easiest".to_owned()
+                } else {
+                    format!(
+                        "best with {} up, {gain:.1} times as strong as with {} up",
+                        best.up, worst.up
+                    )
+                }
+            );
+        }
+        Ok(exit(&json!(ways[0].report.verdict)))
+    }
+}
+
+impl Bend {
+    fn run(self) -> Result<ExitCode, String> {
+        let (material, case, options) = self.load.read()?;
+        let options = Options {
+            compare: !self.once,
+            ..options
+        };
+        let device = self.load.device.device;
+        let input = &self.load.input;
+        let (path, recorded) = Store::open().input(TOOL, "model", input)?;
         let how = json!({ "material": material, "case": case, "options": options });
         let spec =
             Spec::new("strainworks.bend", env!("CARGO_PKG_VERSION"), how.clone()).input(recorded);
         let saved = self.save.folder(spec, |to| {
             let part = read(&path)?;
-            let work = || {
-                pollster::block_on(part.bend(&material, &case, &options, device))
-                    .map_err(|e| e.to_string())
-            };
-            let bent = match device {
-                Choice::Cpu => work()?,
-                _ => jw_queue::run(
-                    Lane::Gpu,
-                    Job {
-                        tool: TOOL.into(),
-                        what: format!("bend {}", self.input),
-                        key: format!("bend {} {how}", path.display()),
-                    },
-                    work,
-                )?,
-            };
+            let bent = queued(
+                device,
+                format!("bend {input}"),
+                format!("bend {} {how}", path.display()),
+                || {
+                    pollster::block_on(part.bend(&material, &case, &options, device))
+                        .map_err(|e| e.to_string())
+                },
+            )?;
             let mut report = json!(bent.report);
             report["device"] = json!(bent.device);
             fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;

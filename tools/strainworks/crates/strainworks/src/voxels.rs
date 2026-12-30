@@ -20,6 +20,8 @@ pub struct Voxels {
     pub full: Vec<f32>,
     /// How stiff each is as a share of a solid box: as `full`, but for infill.
     pub stiff: Vec<f32>,
+    /// A box whose `kind` is less than this is infill, not wall or skin.
+    pub wall: f32,
 }
 
 pub fn bounds(triangles: &[[[f64; 3]; 3]]) -> ([f64; 3], [f64; 3]) {
@@ -139,6 +141,7 @@ impl Voxels {
             at,
             stiff: full.clone(),
             full,
+            wall: 0.0,
         };
         if fill.infill < 1.0 {
             let columns = Columns {
@@ -147,8 +150,14 @@ impl Voxels {
                 spans: spans.into_iter().flatten().collect(),
             };
             voxels.stiff = fill::stiffness(&voxels, &columns, fill);
+            voxels.wall = fill.wall(size) as f32;
         }
         Ok(voxels)
+    }
+
+    /// How solid the plastic in a box is: 1 in a wall, the infill's stiffness inside it.
+    pub fn kind(&self, e: usize) -> f32 {
+        self.stiff[e] / self.full[e]
     }
 }
 

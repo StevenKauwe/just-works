@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { example } from "../site/example.js";
 
-const { Model, gauge, materials, shrinkage, snap } = createRequire(import.meta.url)("../pkg/node/strainworks_wasm.js");
+const { Model, bars, gauge, materials, measured, shrinkage, snap } = createRequire(import.meta.url)("../pkg/node/strainworks_wasm.js");
 const target = process.env.CARGO_TARGET_DIR || resolve(import.meta.dirname, "../../../target");
 const dir = mkdtempSync(join(tmpdir(), "strainworks-"));
 
@@ -69,6 +69,14 @@ try {
   alike(materials(), JSON.parse(await native("materials", "--json")), "materials");
   await native("gauge", "--no-store", "--out", "gauge.stl");
   assert.ok(readFileSync(join(dir, "gauge.stl")).equals(Buffer.from(gauge())), "the same test print");
+  await native("bars", "--no-store", "--out", "bars.stl");
+  assert.ok(readFileSync(join(dir, "bars.stl")).equals(Buffer.from(bars())), "the same test bars");
+  const mine = measured("pla", { kg: 0.5, sag: 4, breaks: 2.6 }, { kg: 0.5, sag: 5 });
+  alike(mine, JSON.parse(await native("calibrate", "--lying", "0.5:4:2.6", "--standing", "0.5:5")), "measured");
+  alike(snap(clip, mine).aside / snap(clip, "pla").aside, mine.young.along / 2680, "own figures", 1e-6);
+  const ways = await model.ways({ ...at, newtons: 10, cells: 2000 }, "cpu");
+  assert.deepEqual(ways.map((w) => w.up).sort(), ["x", "y", "z"]);
+  assert.ok(ways[0].report.margin >= ways[1].report.margin && ways[1].report.margin >= ways[2].report.margin);
   await native("shrink", "hook.stl", "--along", "0.4", "--across", "0.3", "--no-store", "--out", "larger.stl");
   assert.ok(readFileSync(join(dir, "larger.stl")).equals(Buffer.from(model.scaled(0.004, 0.003))), "the same scaled model");
 

@@ -17,6 +17,7 @@
       <button type="button" role="tab" id="tab-bend" aria-controls="bend" aria-selected="true">Push on a part</button>
       <button type="button" role="tab" id="tab-clip" aria-controls="clip" aria-selected="false" tabindex="-1">Check a clip</button>
       <button type="button" role="tab" id="tab-size" aria-controls="size" aria-selected="false" tabindex="-1">Fix the size</button>
+      <button type="button" role="tab" id="tab-own" aria-controls="own" aria-selected="false" tabindex="-1">Your plastic</button>
     </nav>
   </header>
 
@@ -56,6 +57,7 @@
             <label>Infill (%) <input id="infill" type="number" min="0" max="100" step="any" value="15" required></label>
             <label>Walls (mm) <input id="walls" type="number" min="0" step="any" value="0.85" required></label>
             <label>Top and bottom (mm) <input id="skins" type="number" min="0" step="any" value="1" required></label>
+            <label>Layer height (mm) <input id="layer" type="number" min="0.01" max="10" step="any" value="0.2" required></label>
             <label>Spot radius (mm) <input id="radius" type="number" min="0.1" step="any" value="5" required></label>
           </div>
           <button class="button main" id="go" type="submit">Push it</button>
@@ -65,6 +67,9 @@
           <p id="verdict" class="verdict"></p>
           <dl id="facts"></dl>
           <ul id="notes" class="notes"></ul>
+          <button class="button" id="ways" type="button">Which way up is strongest?</button>
+          <dl id="ways-facts"></dl>
+          <p id="ways-status" role="status" class="muted"></p>
         </section>
       </div>
     </div>
@@ -121,6 +126,36 @@
         <p>Type them into your slicer, or scale the model here. Do one, not both.</p>
         <button class="button" id="scaled" type="button">Download the model, scaled</button>
         <p id="scaled-by" class="muted"></p>
+      </li>
+    </ol>
+  </main>
+
+  <main id="own" role="tabpanel" aria-labelledby="tab-own" hidden>
+    <p class="muted intro">Nothing here is needed: the plastics listed work as they are. But spools and printers differ, and two small bars tell you about yours.</p>
+    <ol class="steps">
+      <li class="card">
+        <h2>Print the two bars</h2>
+        <p>Print both as they stand: solid (100% infill) and with a brim. One tells how strong the plastic is along its layers, the other how well the layers hold together.</p>
+        <button class="button" id="bars" type="button">Download the bars</button>
+      </li>
+      <li class="card">
+        <h2>Hang a weight on each</h2>
+        <p>Clamp the bar flat to a table, its single ridge at the edge. Hang about half a kilogram in the groove and measure how far the groove sinks. Then, if you like, add weight until the bar breaks. Wear glasses, and keep your feet clear.</p>
+        <div class="fields three">
+          <label>Lying bar: weight (kg) <input id="lying-kg" type="number" min="0" step="any" placeholder="0.5"></label>
+          <label>it sinks (mm) <input id="lying-sag" type="number" min="0" step="any" placeholder="4.9"></label>
+          <label>it breaks at (kg) <input id="lying-breaks" type="number" min="0" step="any" placeholder="if tried"></label>
+          <label>Standing bar: weight (kg) <input id="standing-kg" type="number" min="0" step="any" placeholder="0.5"></label>
+          <label>it sinks (mm) <input id="standing-sag" type="number" min="0" step="any" placeholder="6.1"></label>
+          <label>it breaks at (kg) <input id="standing-breaks" type="number" min="0" step="any" placeholder="if tried"></label>
+        </div>
+      </li>
+      <li class="card">
+        <h2>Use it</h2>
+        <div class="fields"><label>It is a kind of <select id="own-material" class="materials"></select></label></div>
+        <button class="button main" id="own-use" type="button">Use my figures</button>
+        <p id="own-status" role="status" class="muted">They stay in this browser.</p>
+        <dl id="own-facts"></dl>
       </li>
     </ol>
   </main>

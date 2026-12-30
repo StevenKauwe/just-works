@@ -55,7 +55,7 @@ and manages only its own kinds; it makes another tool's kind only through that t
 | MeshWorks | `check` | `meshworks.report` (report.json) |
 | PriorWorks | `convert`, `fit` | `priorworks.weights` (weights.tirs), `priorworks.model` (model.tirs) |
 | SpeechWorks | `transcribe` | `speechworks.transcript` (transcript.json) |
-| StrainWorks | `bend`, `shrink`, `gauge` | `strainworks.bend` (report.json, bent.stl), `strainworks.model` (model.stl or gauge.stl) |
+| StrainWorks | `bend`, `shrink`, `gauge`, `bars` | `strainworks.bend` (report.json, bent.stl), `strainworks.model` (model.stl, gauge.stl or bars.stl) |
 
 `jw store list|du|gc|config` covers the whole store: every tool's results, the space by kind, collection, and the
 settings (`jw store config budget 50GB`).

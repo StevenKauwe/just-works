@@ -13,7 +13,17 @@ pub struct Fill {
     pub walls: f64,
     /// How thick the solid skins are at its top and bottom, in mm: layers times their height.
     pub skins: f64,
+    /// How wide a printed line is, in mm.
+    pub line: f64,
+    /// How high a layer is, in mm.
+    pub layer: f64,
 }
+
+/// How much of the first layer over infill is lost: it is printed in the air between the lines, and its own lines hang
+/// apart. The one figure that fits the bent beams of Porter and others (2019), with 5 to 70% infill.
+const HANGING: f64 = 0.8;
+/// Over a hollow further across than twice this, in mm, the layer above it is lost as well.
+const WIDE: f64 = 10.5;
 
 /// What slicers do unless told otherwise, about: 15%, two lines, and five layers.
 impl Default for Fill {
@@ -22,6 +32,8 @@ impl Default for Fill {
             infill: 0.15,
             walls: 0.85,
             skins: 1.0,
+            line: 0.45,
+            layer: 0.2,
         }
     }
 }
@@ -32,6 +44,8 @@ impl Fill {
         infill: 1.0,
         walls: 0.0,
         skins: 0.0,
+        line: 0.45,
+        layer: 0.2,
     };
 
     pub(crate) fn check(&self) -> Result<(), Error> {
@@ -43,6 +57,14 @@ impl Fill {
             .all(|t| t.is_finite() && *t >= 0.0)
         {
             return Err(Error::new("walls and skins can't be thinner than nothing"));
+        }
+        if ![self.line, self.layer]
+            .iter()
+            .all(|t| (0.01..=10.0).contains(t))
+        {
+            return Err(Error::new(
+                "lines and layers must be from 0.01 to 10 mm thick",
+            ));
         }
         if self.infill == 0.0 && (self.walls == 0.0 || self.skins == 0.0) {
             return Err(Error::new(
@@ -56,6 +78,19 @@ impl Fill {
     /// whose struts bend (Gibson and Ashby). Never quite nothing, so that the inside of a hollow part stays joined.
     pub(crate) fn stiffness(&self) -> f64 {
         self.infill.powi(2).max(1e-3)
+    }
+
+    /// How far a line printed over the infill hangs before it meets the next below, halved, in mm. Half of the infill's
+    /// lines run each way, so they are twice as far apart as if all were side by side.
+    fn hangs(&self) -> f64 {
+        self.line / self.infill
+    }
+
+    /// What a box half wall and half infill has for stiffness; less when the walls or skins are thinner than a box.
+    pub(crate) fn wall(&self, size: [f64; 3]) -> f64 {
+        let part = (self.walls / size[0].max(size[1])).min(self.skins / size[2]);
+        let soft = self.stiffness();
+        soft + (1.0 - soft) * 0.5 * part.min(1.0) * 0.98
     }
 }
 
@@ -88,6 +123,16 @@ pub(crate) fn stiffness(voxels: &Voxels, columns: &Columns, fill: &Fill) -> Vec<
                 .map(|s| s.iter().any(|[from, to]| (*from..*to).contains(&(k + 0.5))))
                 .collect();
             let away = to_outside(&inside, nx, ny, columns.step);
+            // Where the hollow is wide: near a place that is far from all walls, with nothing to rest on.
+            let wide = (fill.hangs() > WIDE).then(|| {
+                let not: Vec<bool> = away.iter().map(|a| a - fill.walls < WIDE).collect();
+                to_place(&not, nx, ny, columns.step)
+            });
+            let hanging = move |column: usize| {
+                let second = wide.as_ref().is_some_and(|w| w[column] <= WIDE);
+                let first = HANGING * fill.hangs().min(1.0);
+                (first + if second { 1.0 } else { 0.0 }) * fill.layer / voxels.size[2]
+            };
             boxes.iter().map(move |at| {
                 let mut stiff = 0.0;
                 for n in 0..lines * lines {
@@ -105,7 +150,8 @@ pub(crate) fn stiffness(voxels: &Voxels, columns: &Columns, fill: &Fill) -> Vec<
                         let skins = if to - from <= 2.0 * skin {
                             all
                         } else {
-                            part(*from, from + skin) + part(to - skin, *to)
+                            let sound = (to - skin + hanging(column) * (1.0 - wall)).min(*to);
+                            part(*from, from + skin) + part(sound, *to)
                         };
                         let solid = skins + (all - skins) * wall;
                         stiff += solid + (all - solid) * soft;
@@ -121,6 +167,16 @@ pub(crate) fn stiffness(voxels: &Voxels, columns: &Columns, fill: &Fill) -> Vec<
 /// For each place on a grid the distance to the nearest that is outside, or beyond the grid, middle to middle: exact,
 /// one row and then one column at a time (Felzenszwalb and Huttenlocher).
 fn to_outside(inside: &[bool], nx: usize, ny: usize, step: [f64; 2]) -> Vec<f64> {
+    distances(inside, nx, ny, step, 0.0)
+}
+
+/// The same, but beyond the grid there is nothing to be near to.
+fn to_place(not: &[bool], nx: usize, ny: usize, step: [f64; 2]) -> Vec<f64> {
+    distances(not, nx, ny, step, f64::INFINITY)
+}
+
+/// To the nearest place that is not `inside`, with what is `beyond` the grid's edges.
+fn distances(inside: &[bool], nx: usize, ny: usize, step: [f64; 2], beyond: f64) -> Vec<f64> {
     let mut far: Vec<f64> = inside
         .iter()
         .map(|&i| if i { f64::INFINITY } else { 0.0 })
@@ -129,31 +185,33 @@ fn to_outside(inside: &[bool], nx: usize, ny: usize, step: [f64; 2]) -> Vec<f64>
     for j in 0..ny {
         row.clear();
         row.extend_from_slice(&far[j * nx..][..nx]);
-        far[j * nx..][..nx].copy_from_slice(&nearest(&row, step[0]));
+        far[j * nx..][..nx].copy_from_slice(&nearest(&row, step[0], beyond));
     }
     for i in 0..nx {
         row.clear();
         row.extend((0..ny).map(|j| far[j * nx + i]));
-        for (j, d) in nearest(&row, step[1]).into_iter().enumerate() {
+        for (j, d) in nearest(&row, step[1], beyond).into_iter().enumerate() {
             far[j * nx + i] = d;
         }
     }
     far.iter().map(|d| d.sqrt()).collect()
 }
 
-/// The least of `from[m]` and the square of the way from m, for each place; just beyond both ends it is 0.
-fn nearest(from: &[f64], step: f64) -> Vec<f64> {
+/// The least of `from[m]` and the square of the way from m, for each place; just beyond both ends it is `beyond`.
+fn nearest(from: &[f64], step: f64, beyond: f64) -> Vec<f64> {
     let count = from.len();
     let value = |m: usize| match m {
-        0 => 0.0,
-        m if m == count + 1 => 0.0,
+        0 => beyond,
+        m if m == count + 1 => beyond,
         m => from[m - 1] / (step * step),
     };
     // The parabolas that are lowest somewhere, and from where each is.
-    let mut low: Vec<(usize, f64)> = vec![(0, f64::NEG_INFINITY)];
-    for m in (1..count + 2).filter(|m| value(*m).is_finite()) {
+    let mut low: Vec<(usize, f64)> = Vec::new();
+    for m in (0..count + 2).filter(|m| value(*m).is_finite()) {
         let start = loop {
-            let &(p, begins) = low.last().expect("the first is never beaten everywhere");
+            let Some(&(p, begins)) = low.last() else {
+                break f64::NEG_INFINITY;
+            };
             let (a, b) = (m as f64, p as f64);
             let meet = ((value(m) + a * a) - (value(p) + b * b)) / (2.0 * (a - b));
             if meet > begins {
@@ -162,6 +220,9 @@ fn nearest(from: &[f64], step: f64) -> Vec<f64> {
             low.pop();
         };
         low.push((m, start));
+    }
+    if low.is_empty() {
+        return vec![f64::INFINITY; count];
     }
     let mut n = 0;
     (1..=count)
@@ -211,13 +272,15 @@ mod tests {
             infill: 0.5,
             walls: 1.5,
             skins: 1.0,
+            ..Fill::default()
         };
+        let lost = HANGING * 0.9 * fill.layer;
         for cell in [0.5, 1.0, 1.7] {
             let v = Voxels::new(&block([0.0; 3], [30.0, 20.0, 10.0]), cell, &fill).unwrap();
             let sum = v.stiff.iter().map(|&s| f64::from(s)).sum::<f64>();
             let got = sum * v.size.iter().product::<f64>();
             let core = 27.0 * 17.0 * 8.0;
-            let want = 6000.0 - core * 0.75;
+            let want = 6000.0 - (core + 27.0 * 17.0 * lost) * 0.75;
             assert!((got / want - 1.0).abs() < 0.02, "{cell}: {got} and {want}");
         }
         let solid = Voxels::new(&block([0.0; 3], [2.0, 20.0, 10.0]), 0.5, &fill).unwrap();

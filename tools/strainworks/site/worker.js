@@ -1,5 +1,5 @@
 // StrainWorks worker: the engine, off the page's thread. One question in, one answer out, in turn.
-import init, { Model, gauge, materials, shrinkage, snap } from './pkg/strainworks_wasm.js';
+import init, { Model, bars, gauge, materials, measured, shrinkage, snap } from './pkg/strainworks_wasm.js';
 
 const words = (error) => error?.message || String(error);
 let model = null;
@@ -28,6 +28,8 @@ const answers = {
   snap: ({ clip, material }) => [snap(clip, material)],
   shrinkage: ({ sizes }) => [shrinkage(sizes)],
   gauge: () => [gauge()],
+  bars: () => [bars()],
+  measured: ({ material, lying, standing }) => [measured(material, lying, standing)],
   async open({ file }) {
     await read(file);
     const positions = model.positions();
@@ -36,6 +38,11 @@ const answers = {
   async scaled({ file, along, across }) {
     await read(file);
     return [model.scaled(along, across)];
+  },
+  async ways({ file, options }) {
+    await read(file);
+    many ??= await cells();
+    return [await model.ways({ cells: Math.round(many / 3), ...options })];
   },
   async bend({ file, options }) {
     await read(file);
