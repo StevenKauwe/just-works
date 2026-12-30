@@ -1,3 +1,7 @@
 summary = "The subject of a photo cut out of its background: a transparent picture and its mask, natively or in WebAssembly."
 needs = []
 web = "dist"
+
+# The page also carries the threaded engine.
+[wasm]
+features = ["cutoutworks-wasm/wasm-threads"]

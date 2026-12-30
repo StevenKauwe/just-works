@@ -65,6 +65,25 @@ jobs:
           done | jq -Rnc '[inputs]')
           echo "threads=$threads" >> "$GITHUB_OUTPUT"
 
+  # No commit the change adds may publish a private address. The pull request's own head, since the merge commit GitHub
+  # tests with is not one anybody pushes.
+  commits:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: just
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: just commits "$BASE"
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+
   # The privacy check itself, when it, its allow list or its hooks changed.
   privacy:
     needs: plan
@@ -187,7 +206,7 @@ jobs:
   # The one required check: green when the plan passed and every check it asked for passed; a check the change
   # does not touch is skipped, which counts as passing.
   ci:
-    needs: [plan, privacy, deps, cli, check, threads]
+    needs: [plan, commits, privacy, deps, cli, check, threads]
     if: always()
     runs-on: ubuntu-24.04
     permissions: {}

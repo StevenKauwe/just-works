@@ -25,7 +25,9 @@ The hooks (`.githooks/`, needs [uv](https://docs.astral.sh/uv/)) run `scripts/pr
 lines and message: path and email rules, private names you list in `.git/info/privacy-terms` (untracked), and OpenAI's
 local [Privacy Filter](https://github.com/openai/privacy-filter) model (on your own machine only, on the GPU on a Mac;
 cloud agent sessions skip it). `just privacy` scans the whole tree. A finding
-that is meant to be public goes in `.privacy-allow`.
+that is meant to be public goes in `.privacy-allow`. A commit's author and committer addresses must pass the same email
+rule (use your GitHub no-reply address): the hooks refuse one when you commit and when you push, and `just ci` checks
+every commit the branch adds.
 
 `just doctor` says what is missing and how to fix it, down to the programs only some tools need. `jw` (in
 `cli/`) is the command line behind the recipes; `cargo run -q -p jw -- --help` lists it, and `--json` makes its output
@@ -49,6 +51,7 @@ shows it, and `jw queue run gpu -- <command>` puts any command in it: [docs/queu
 | [ImageWorks](tools/imageworks) | Pictures ready for the web: turned upright, shrunk to fit with Lanczos3 and encoded as JPEG, PNG or WebP with nothing but the pixels and the colour profile, at a quality chosen by how close to the original it looks, natively or in the browser. |
 | [InverseDesignWorks](tools/inversedesignworks) | A workbook-driven decision engine: inputs with bounds and constraints, outcomes predicted by TabICL, and an evolutionary search for the rows that best meet your goals. |
 | [LatticeWorks](tools/latticeworks) | Solve integer and Boolean models with ranked objectives and named conflicts. Independent LPs run in parallel on CPU cores natively and in WebAssembly. |
+| [MeshWorks](tools/meshworks) | Will this 3D model print, and where won't it? STL and 3MF checked layer by layer for what starts in mid-air, hangs too far, bridges too long a gap or is too thin, natively or in the browser. |
 | [OCRWorks](tools/ocrworks) | The text in photos and scans (OCR), in lines and words with their boxes, natively or in the browser. |
 | [PDFWorks](tools/pdfworks) | PDFs read, shrunk and redacted on the device: each page's text in words and lines, page thumbnails as PNG, smaller PDFs that look the same, and new PDFs without the words or areas you black out, natively or in the browser. |
 | [PhotoWorks](tools/photoworks) | Photos safe to share: strips location, camera and editing details from JPEG, PNG and WebP without re-encoding a pixel, natively or in the browser (50 KB of WebAssembly). |
@@ -78,10 +81,11 @@ Monorepo, not mono-deploy: a change checks only what it touches, with `just ci`.
 to crates, follows Cargo.lock to every crate that uses them (so a change to a shared crate checks its users, and a
 dependency bump checks only what uses that dependency), and runs `just <tool> check` for those tools and `just
 check-cli` for the CLI and `shared/`. Docs check nothing, except this page and docs/adding-a-tool.md, which check the
-CLI; `just check-all` checks every tool. A change to Cargo.lock, a Cargo.toml or [deny.toml](deny.toml) also runs `just
-deps`: the licences, sources and banned crates of everything locked. A change to the privacy check itself
-(`scripts/privacy-check.py`, `.privacy-allow`, `.githooks/`) only runs `just privacy`. `just advisories` looks for known
-vulnerabilities, which appear without any change here, so it is run on its own and nightly.
+CLI; `just check-all` checks every tool. A change to Cargo.lock, a Cargo.toml, a tool.toml, [deny.toml](deny.toml) or
+`notices/` also runs `just deps`: the licences, sources and banned crates of everything locked, and a licence text for
+every crate shipped. A change to the privacy check itself (`scripts/privacy-check.py`, `.privacy-allow`, `.githooks/`)
+only runs `just privacy`. `just advisories` looks for known vulnerabilities, which appear without any change here, so it
+is run on its own and nightly.
 
 `just ci` stops at the first check that fails, and remembers the ones that passed, so the next run goes on from there:
 a tool's check or `just check-cli` that passed on this machine is not run again until `jw affected` says that
@@ -113,3 +117,8 @@ can't pin what a merge goes into, so `just merge` looks afterwards and fails lou
 
 MIT OR Apache-2.0, at your option ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)). Third-party code
 and model weights keep their own licences, kept beside them in each tool.
+
+The Rust crates compiled into a tool bring their own notices, which are generated, never committed: `just site` writes
+them beside each page as `THIRD_PARTY_NOTICES.txt`, and `just notices <tool> --target <triple>` prints those to ship
+with a command line. The texts are the files each crate's package holds; for a package with none, the text its authors
+publish is kept in [notices/](notices/notices.toml).

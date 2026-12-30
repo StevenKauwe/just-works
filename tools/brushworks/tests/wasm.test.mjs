@@ -26,6 +26,25 @@ test("paint_program paints a program to RGBA", () => {
   assert.throws(() => paint_program("{}"), /missing field/);
 });
 
+test("paint_program rejects a second passes array and duplicate pass fields", () => {
+  const start = '{"format":"brushworks-program/1","canvas":{"width":48,"height":32,"ground":"#336699"},"passes":';
+  const pass = '{"name":"sky","items":[]}';
+  assert.throws(() => paint_program(start + '[' + pass + '],"pa\\u0073ses":[]}'), /duplicate field .passes./);
+  assert.throws(() => paint_program(start + '[{"name":"sky","items":[],"items":[]}]}'), /duplicate field .items./);
+});
+
+test("paint_program rejects repeated names in its palette, brushes and regions", () => {
+  const start = '{"format":"brushworks-program/1","canvas":{"width":48,"height":32,"ground":"#336699"},"passes":[]';
+  for (const [map, name, escaped, value] of [
+    ["palette", "blue", String.raw`bl\u0075e`, '"#336699"'],
+    ["brushes", "broad", String.raw`br\u006fad`, '{"tool":"round"}'],
+    ["regions", "water", String.raw`wa\u0074er`, '{"points":[[0,0],[48,0],[48,32]]}'],
+  ]) {
+    const duplicate = `${start},"${map}":{"${name}":${value},"${escaped}":${value}}}`;
+    assert.throws(() => paint_program(duplicate), new RegExp("duplicate field ."+name+"."));
+  }
+});
+
 test("paint_shapes paints flat shapes, showing its steps", async () => {
   // one shape: r g b flags id n x0 y0 ... (see brushworks_wasm::scene::encode), a square in the middle of 64 x 36
   const marks = new Float32Array([200, 120, 60, 1, 1, 4, 16, 6, 48, 6, 48, 30, 16, 30]);

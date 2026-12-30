@@ -12,6 +12,9 @@ mod b 'tools/b'
 mod c 'tools/c'
 mod d 'tools/d'
 
+commits base:
+    @test "$FAIL" != commits
+
 privacy:
     @echo privacy >> "$CALLS"
 
@@ -482,6 +485,20 @@ fn what_is_not_exactly_a_pushed_commit_is_not_recorded() {
     ] {
         s.fail(code, message);
         not_recorded(&[], why);
+    }
+}
+
+#[test]
+fn a_refused_commit_identity_stops_the_run_before_every_check_even_with_nothing_to_check() {
+    let s = workspace("identity");
+    for _ in 0..2 {
+        let (out, ran) = s.ci_with(&[], &[("FAIL", "commits")]);
+        let text = said(&out);
+        assert!(!out.status.success(), "{text}");
+        assert!(ran.is_empty(), "{ran:?}");
+        assert!(text.contains("just commits origin/main"), "{text}");
+        assert!(!text.contains("ci: recorded"), "{text}");
+        s.git(&["reset", "--quiet", "--hard", "origin/main"]);
     }
 }
 
