@@ -251,7 +251,9 @@ No code was taken from any of them.
 A solid block of 180,000 boxes bent twice, on a Core i7-11700K (16 threads) and an RTX 3090, with the machine busy with
 other work (load average about 55, so an idle one is quicker): 8.8 s with the GPU, 19.4 s on the CPU. The page's example
 hook, solid, in Chromium on the same busy machine: 127,566 boxes on the GPU in 12 s, or 27,192 on one CPU thread in 13
-s. Under 10,000 boxes the CPU is quicker, and `auto` uses it.
+s. Those are without `breaks`. With everything, the example hook at the default size takes 13 to 14 s with the GPU and
+about 70 s on the busy CPU, and 27,192 boxes in the page on one CPU thread 16 s; `--once` leaves out all but the bend
+itself (5 to 6 s with the GPU). Under 10,000 boxes the CPU is quicker, and `auto` uses it.
 
 ## Licences
 
