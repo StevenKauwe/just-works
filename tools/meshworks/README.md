@@ -119,8 +119,9 @@ where the outlines of one layer cross one another (some 700 bars by 700 through 
 - **What your slicer does.** Seams, thin-wall modes and automatic bridging differ. Some slicers print a wall narrower
   than a line by laying a narrower line.
 - **Holes and turned triangles.** What is inside an open mesh is a guess; mend it first.
-- **3MF beyond the core.** Colours are passed over. A file that says it requires an extension is refused. Slicers'
-  private settings are not read, so a modifier or negative volume saved as an ordinary object counts as solid.
+- **3MF beyond the core.** Colours are passed over. A file that says it requires an extension is refused. Of slicers'
+  own settings only the kind of each part is read (Bambu Studio, OrcaSlicer, PrusaSlicer): modifiers and support
+  blockers and enforcers are left out, as they are not plastic, and a file with negative parts is refused.
 - **Width across layers.** Walls are measured in each layer: a thin flat plate is judged only by the layers it has.
 
 ## Next to other tools

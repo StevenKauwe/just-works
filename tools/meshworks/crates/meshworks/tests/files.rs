@@ -2,7 +2,7 @@
 mod made;
 
 use made::*;
-use meshworks::{Error, Kind, MAX_TRIANGLES, Mesh, Options, Report};
+use meshworks::{Error, Kind, MAX_TRIANGLES, Mesh, Options, Report, Verdict};
 use std::io::Write;
 use zip::write::SimpleFileOptions;
 
@@ -501,4 +501,73 @@ fn a_tangle_is_checked() {
     assert_eq!((r.mesh.shells, r.mesh.nested_shells), (20_000, None));
     assert_eq!(r.findings.len(), meshworks::MAX_FINDINGS);
     assert!(r.omitted > 0);
+}
+
+/// Two posts under a beam, and a block that fills the gap: plastic if it is a part, nothing if it only sets how the
+/// gap's surroundings are filled.
+#[test]
+fn parts_that_only_carry_settings_are_not_plastic() {
+    let posts = [
+        block([0.0; 3], [2.0, 10.0, 10.0]),
+        block([32.0, 0.0, 0.0], [34.0, 10.0, 10.0]),
+        block([0.0, 0.0, 10.0], [34.0, 10.0, 12.0]),
+    ]
+    .concat();
+    let filler = block([1.0, 0.0, 0.0], [33.0, 10.0, 11.0]);
+    let verdict = |file: &[u8]| check(file).map(|r| (r.verdict, r.mesh.triangles));
+
+    // An object made of others, each named in the settings.
+    let whole = |config: &str| {
+        let objects = object(1, &mesh(&posts))
+            + &object(2, &mesh(&filler))
+            + &object(
+                3,
+                "<components><component objectid=\"1\"/><component objectid=\"2\"/></components>",
+            );
+        let model = model("", &objects, "<item objectid=\"3\"/>");
+        zipped(&[
+            ("3D/3dmodel.model", model.as_bytes()),
+            ("Metadata/model_settings.config", config.as_bytes()),
+        ])
+    };
+    let config = |object: u32, kind: &str| {
+        format!(
+            "<config><object id=\"{object}\"><part id=\"1\" subtype=\"normal_part\"/><part id=\"2\" subtype=\"{kind}\"><metadata key=\"name\" value=\"a\"/></part></object></config>"
+        )
+    };
+    assert_eq!(
+        verdict(&whole(&config(3, "normal_part"))),
+        Ok((Verdict::Good, 48))
+    );
+    for kind in ["modifier_part", "support_blocker", "support_enforcer"] {
+        assert_eq!(
+            verdict(&whole(&config(3, kind))),
+            Ok((Verdict::Errors, 36)),
+            "{kind}"
+        );
+    }
+    // Said of another object, it is not about this one.
+    assert_eq!(
+        verdict(&whole(&config(4, "modifier_part"))),
+        Ok((Verdict::Good, 48))
+    );
+    refused(&whole(&config(3, "negative_part")), "negative parts");
+
+    // One mesh, with the settings telling its parts by their triangles.
+    let whole = |kind: &str| {
+        let all = [filler.clone(), posts.clone()].concat();
+        let model = model("", &object(1, &mesh(&all)), "<item objectid=\"1\"/>");
+        let config = format!(
+            "<config><object id=\"1\"><metadata type=\"object\" key=\"name\" value=\"a\"/><volume firstid=\"0\" lastid=\"11\"><metadata type=\"volume\" key=\"volume_type\" value=\"{kind}\"/></volume><volume firstid=\"12\" lastid=\"47\"><metadata type=\"volume\" key=\"volume_type\" value=\"ModelPart\"/></volume></object></config>"
+        );
+        zipped(&[
+            ("3D/3dmodel.model", model.as_bytes()),
+            ("Metadata/Slic3r_PE_model.config", config.as_bytes()),
+        ])
+    };
+    assert_eq!(verdict(&whole("ModelPart")), Ok((Verdict::Good, 48)));
+    for kind in ["ParameterModifier", "SupportBlocker", "SupportEnforcer"] {
+        assert_eq!(verdict(&whole(kind)), Ok((Verdict::Errors, 36)), "{kind}");
+    }
+    refused(&whole("NegativeVolume"), "negative parts");
 }
