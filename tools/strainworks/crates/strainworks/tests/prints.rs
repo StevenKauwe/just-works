@@ -1,8 +1,10 @@
 //! Bent and pulled prints against what laboratories measured, with nothing tuned to them but the two figures in
-//! `fill.rs` for skin that hangs over infill, which are from the beams.
+//! `fill.rs` for skin that hangs over infill, which are from the beams. Each has the infill pattern it was printed with.
 //!
 //! `cargo test --profile release-test -p strainworks --test prints -- --ignored --nocapture` prints the README's tables.
-use strainworks::{Bent, Case, Choice, Fill, Material, Options, Pair, Part, Push, Triangle};
+use strainworks::{
+    Bent, Case, Choice, Fill, Material, Options, Pair, Part, Pattern, Push, Triangle,
+};
 
 /// A flat shape as wide as `half` says on both sides of the x axis at each x, `high` thick.
 fn plate(half: &[[f64; 2]], high: f64) -> Vec<Triangle> {
@@ -79,6 +81,7 @@ fn beam([high, infill, _]: [f64; 3], device: Choice) -> f64 {
         by: Push::Newtons(0.5),
         fill: Fill {
             infill: infill / 100.0,
+            pattern: Pattern::Grid,
             walls: 1.0,
             skins: 0.6375,
             line: 0.5,
@@ -130,8 +133,12 @@ const BARS: [Bar; 13] = [
 ];
 
 /// The stiffness of one of `BARS`, and the stress at which it starts to give and breaks, of the PLA StrainWorks knows.
-fn bar(&(_, shape, [walls, skins, layer], infill, ..): &Bar, device: Choice) -> [f64; 3] {
+fn bar(&(name, shape, [walls, skins, layer], infill, ..): &Bar, device: Choice) -> [f64; 3] {
     let [wide, high, straight, round, head] = shape;
+    // Where a paper names none it is a grid, the slicer's own choice.
+    let pattern = (name.split(", ").nth(1))
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(Pattern::Grid);
     let pla = Material::named("pla").unwrap();
     let case = Case {
         hold: vec!["x=min".parse().unwrap()],
@@ -140,6 +147,7 @@ fn bar(&(_, shape, [walls, skins, layer], infill, ..): &Bar, device: Choice) -> 
         by: Push::Newtons(10.0 * wide * high),
         fill: Fill {
             infill: infill / 100.0,
+            pattern,
             walls,
             skins,
             layer,

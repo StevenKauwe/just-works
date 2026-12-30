@@ -89,7 +89,7 @@ pub(crate) async fn find(
             stiff = uses(model, element, material, &u, &still)
                 .par_iter()
                 .zip(&voxels.stiff)
-                .map(|(uses, stiff)| stiff * left_of(uses) as f32)
+                .map(|(uses, stiff)| stiff.map(|s| s * left_of(uses) as f32))
                 .collect();
             if !force.is_finite() {
                 return Ok(best);

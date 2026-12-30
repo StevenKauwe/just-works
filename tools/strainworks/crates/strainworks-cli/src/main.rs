@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 use strainworks::{
-    Case, Choice, Clip, Fill, Hung, Material, Options, Pair, Part, Printed, Push, Region,
+    Case, Choice, Clip, Fill, Hung, Material, Options, Pair, Part, Pattern, Printed, Push, Region,
     Shrinkage, Size, What,
 };
 
@@ -134,6 +134,10 @@ struct Load {
     /// How much of the inside is plastic, in percent, as in the slicer: 100 is solid.
     #[arg(long, default_value_t = 15.0)]
     infill: f64,
+    /// The way the lines of the infill run, as in the slicer: grid, triangles, cubic or gyroid. Take gyroid for one that
+    /// isn't here.
+    #[arg(long, default_value = "gyroid")]
+    pattern: Pattern,
     /// How thick the solid walls at its sides are, in mm: lines times their width.
     #[arg(long, default_value_t = Fill::default().walls)]
     walls: f64,
@@ -487,6 +491,7 @@ impl Load {
             by,
             fill: Fill {
                 infill: self.infill / 100.0,
+                pattern: self.pattern,
                 walls: self.walls,
                 skins: self.skins,
                 line: self.line,

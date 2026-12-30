@@ -3,12 +3,69 @@ use crate::Error;
 use crate::voxels::Voxels;
 use serde::{Deserialize, Serialize};
 
+/// The way the lines of the infill run, as slicers call it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Pattern {
+    /// Upright walls that cross at right angles, at 45° to x and y.
+    Grid,
+    /// Upright walls three ways, 60° apart.
+    Triangles,
+    /// Three ways as well, leaning so that they make cubes that stand on a corner.
+    Cubic,
+    /// Curved sheets, about as stiff every way. Also the one to take for a pattern that isn't here.
+    #[default]
+    Gyroid,
+}
+
+impl Pattern {
+    pub const NAMES: [&str; 4] = ["grid", "triangles", "cubic", "gyroid"];
+
+    /// Which way each of its families of walls faces.
+    fn faces(self) -> Vec<[f64; 3]> {
+        let around = |ways: u32, turn: f64, up: f64| {
+            (0..ways)
+                .map(|n| {
+                    let angle = (45.0 + turn * f64::from(n)).to_radians();
+                    let flat = (1.0 - up * up).sqrt();
+                    [flat * angle.cos(), flat * angle.sin(), up]
+                })
+                .collect()
+        };
+        match self {
+            Pattern::Grid => around(2, 90.0, 0.0),
+            Pattern::Triangles => around(3, 60.0, 0.0),
+            Pattern::Cubic => around(3, 120.0, 1.0 / 3f64.sqrt()),
+            Pattern::Gyroid => Vec::new(),
+        }
+    }
+}
+
+impl std::str::FromStr for Pattern {
+    type Err = Error;
+    fn from_str(name: &str) -> Result<Pattern, Error> {
+        Ok(match name {
+            "grid" => Pattern::Grid,
+            "triangles" => Pattern::Triangles,
+            "cubic" => Pattern::Cubic,
+            "gyroid" => Pattern::Gyroid,
+            _ => {
+                return Err(Error::new(format!(
+                    "no infill pattern \"{name}\": there are {}",
+                    Pattern::NAMES.join(", ")
+                )));
+            }
+        })
+    }
+}
+
 /// How a part is filled when it is printed. What is thinner than its walls or skins together is solid.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Fill {
     /// How much of the inside is plastic: 0.15 is 15%, 1 is solid.
     pub infill: f64,
+    pub pattern: Pattern,
     /// How thick the solid walls are at its sides, in mm: lines times their width.
     pub walls: f64,
     /// How thick the solid skins are at its top and bottom, in mm: layers times their height.
@@ -22,14 +79,18 @@ pub struct Fill {
 /// How much of the first layer over infill is lost: it is printed in the air between the lines, and its own lines hang
 /// apart. The one figure that fits the bent beams of Porter and others (2019), with 5 to 70% infill.
 const HANGING: f64 = 0.8;
-/// Over a hollow further across than twice this, in mm, the layer above it is lost as well.
-const WIDE: f64 = 10.5;
+/// The further the lines hang, the more of the layer above is lost as well: all of it where they hang this far from what
+/// they rest on, in mm. From the same beams.
+const WIDE: f64 = 16.5;
+/// In how many steps that is told, from nothing to as far as the infill lets them hang.
+const STEPS: u32 = 4;
 
 /// What slicers do unless told otherwise, about: 15%, two lines, and five layers.
 impl Default for Fill {
     fn default() -> Fill {
         Fill {
             infill: 0.15,
+            pattern: Pattern::Gyroid,
             walls: 0.85,
             skins: 1.0,
             line: 0.45,
@@ -42,6 +103,7 @@ impl Fill {
     /// Plastic all through.
     pub const SOLID: Fill = Fill {
         infill: 1.0,
+        pattern: Pattern::Gyroid,
         walls: 0.0,
         skins: 0.0,
         line: 0.45,
@@ -80,6 +142,40 @@ impl Fill {
         self.infill.powi(2).max(1e-3)
     }
 
+    /// The infill's stiffness against strain, where solid plastic's is `solid`, or nothing where it is only
+    /// [`Fill::stiffness`] times as stiff. Each family of walls is stiff in its own plane and does nothing across it: thin
+    /// honeycombs are so. The fuller, the more the walls hold each other, and at 100% it is solid.
+    pub(crate) fn pattern(&self, solid: &[[f64; 6]; 6]) -> Option<[[f64; 6]; 6]> {
+        let faces = self.pattern.faces();
+        if faces.is_empty() || self.infill >= 1.0 {
+            return None;
+        }
+        let soft = self.stiffness();
+        let mut all = solid.map(|row| row.map(|c| c * soft));
+        let share = (1.0 - soft) * self.infill / faces.len() as f64;
+        for face in &faces {
+            // The strains that a wall's neighbours don't hinder: stretching and sliding across its own thickness.
+            let free: [[f64; 6]; 3] =
+                std::array::from_fn(|axis| crate::element::column(*face, axis));
+            let pull: [[f64; 6]; 3] = free.map(|f| {
+                std::array::from_fn(|r| solid[r].iter().zip(&f).map(|(c, f)| c * f).sum())
+            });
+            let across: Vec<f64> = (0..9)
+                .map(|n| (0..6).map(|r| free[n / 3][r] * pull[n % 3][r]).sum())
+                .collect();
+            let give = crate::dense::inverse(across, 3).expect("solid plastic is stiff");
+            for r in 0..6 {
+                for c in 0..6 {
+                    let lost: f64 = (0..9)
+                        .map(|n| pull[n / 3][r] * give[n] * pull[n % 3][c])
+                        .sum();
+                    all[r][c] += share * (solid[r][c] - lost);
+                }
+            }
+        }
+        Some(all)
+    }
+
     /// How far a line printed over the infill hangs before it meets the next below, halved, in mm. Half of the infill's
     /// lines run each way, so they are twice as far apart as if all were side by side.
     fn hangs(&self) -> f64 {
@@ -104,10 +200,9 @@ pub(crate) struct Columns {
     pub spans: Vec<Vec<[f64; 2]>>,
 }
 
-/// How stiff each box is as a share of a solid one.
-pub(crate) fn stiffness(voxels: &Voxels, columns: &Columns, fill: &Fill) -> Vec<f32> {
+/// How full each box is of solid plastic, and of infill.
+pub(crate) fn parts(voxels: &Voxels, columns: &Columns, fill: &Fill) -> Vec<[f32; 2]> {
     use rayon::prelude::*;
-    let soft = fill.stiffness();
     let skin = fill.skins / voxels.size[2];
     let [nx, ny] = columns.count;
     let lines = nx / voxels.dims[0];
@@ -123,18 +218,27 @@ pub(crate) fn stiffness(voxels: &Voxels, columns: &Columns, fill: &Fill) -> Vec<
                 .map(|s| s.iter().any(|[from, to]| (*from..*to).contains(&(k + 0.5))))
                 .collect();
             let away = to_outside(&inside, nx, ny, columns.step);
-            // Where the hollow is wide: near a place that is far from all walls, with nothing to rest on.
-            let wide = (fill.hangs() > WIDE).then(|| {
-                let not: Vec<bool> = away.iter().map(|a| a - fill.walls < WIDE).collect();
-                to_place(&not, nx, ny, columns.step)
-            });
+            // How far lines hang at each place: no further than to the next of the infill's, nor than the hollow is
+            // wide there. They run at 45°, so a hollow is √2 times as wide for them.
+            let far = fill.hangs().min(WIDE);
+            let mut hang = vec![0.0; away.len()];
+            for step in 1..=STEPS {
+                let hangs = far * f64::from(step) / f64::from(STEPS);
+                let half = hangs / 2f64.sqrt();
+                let not: Vec<bool> = away.iter().map(|a| a - fill.walls < half).collect();
+                let near = to_place(&not, nx, ny, columns.step);
+                for (hang, near) in hang.iter_mut().zip(near) {
+                    if near <= half {
+                        *hang = hangs;
+                    }
+                }
+            }
             let hanging = move |column: usize| {
-                let second = wide.as_ref().is_some_and(|w| w[column] <= WIDE);
                 let first = HANGING * fill.hangs().min(1.0);
-                (first + if second { 1.0 } else { 0.0 }) * fill.layer / voxels.size[2]
+                (first + hang[column] / WIDE) * fill.layer / voxels.size[2]
             };
             boxes.iter().map(move |at| {
-                let mut stiff = 0.0;
+                let (mut sound, mut soft) = (0.0, 0.0);
                 for n in 0..lines * lines {
                     let x = at[0] as usize * lines + n % lines;
                     let column = (at[1] as usize * lines + n / lines) * nx + x;
@@ -150,15 +254,20 @@ pub(crate) fn stiffness(voxels: &Voxels, columns: &Columns, fill: &Fill) -> Vec<
                         let skins = if to - from <= 2.0 * skin {
                             all
                         } else {
-                            let sound = (to - skin + hanging(column) * (1.0 - wall)).min(*to);
-                            part(*from, from + skin) + part(sound, *to)
+                            let under = (to - skin + hanging(column) * (1.0 - wall)).min(*to);
+                            part(*from, from + skin) + part(under, *to)
                         };
                         let solid = skins + (all - skins) * wall;
-                        stiff += solid + (all - solid) * soft;
+                        sound += solid;
+                        soft += all - solid;
                     }
                 }
-                let stiff = stiff / (lines * lines) as f64;
-                if stiff > 0.9999 { 1.0 } else { stiff as f32 }
+                let [sound, soft] = [sound, soft].map(|v| v / (lines * lines) as f64);
+                if sound > 0.9999 {
+                    [1.0, 0.0]
+                } else {
+                    [sound as f32, soft as f32]
+                }
             })
         })
         .collect()
@@ -265,6 +374,43 @@ mod tests {
         }
     }
 
+    /// Young's modulus along x and z of thin infill, next to solid plastic's.
+    fn young(pattern: Pattern, infill: f64) -> [f64; 2] {
+        let pla = crate::Material::named("pla").unwrap();
+        let fill = Fill {
+            infill,
+            pattern,
+            ..Fill::default()
+        };
+        let of = |c: &[[f64; 6]; 6]| {
+            let flex = crate::dense::inverse(c.concat(), 6).unwrap();
+            [1.0 / flex[0], 1.0 / flex[14]]
+        };
+        let solid = pla.stiffness();
+        let (all, own) = (of(&solid), of(&fill.pattern(&solid).unwrap()));
+        [own[0] / all[0], own[1] / all[1]]
+    }
+
+    /// Gibson and Ashby's honeycombs: along its own height each is stiff as its share of plastic; pulled from the side,
+    /// triangles are a third of that, and squares pulled from corner to corner fold.
+    #[test]
+    fn patterns_are_as_stiff_as_honeycombs() {
+        let thin = 0.02;
+        // What every infill is given.
+        let soft = 1e-3;
+        let [side, up] = young(Pattern::Triangles, thin);
+        assert!((side / (thin / 3.0 + soft) - 1.0).abs() < 0.08, "{side}");
+        assert!((up / (thin + soft) - 1.0).abs() < 0.03, "{up}");
+        let [side, up] = young(Pattern::Grid, thin);
+        assert!(side < thin / 10.0, "{side}");
+        assert!((up / (thin + soft) - 1.0).abs() < 0.03, "{up}");
+        let [side, up] = young(Pattern::Cubic, thin);
+        assert!(side > thin / 5.0 && up > thin / 5.0, "{side} {up}");
+        for pattern in [Pattern::Grid, Pattern::Triangles, Pattern::Cubic] {
+            assert!(young(pattern, 0.999).iter().all(|y| (y - 1.0).abs() < 0.01));
+        }
+    }
+
     /// The plastic of a block's walls and skins, whether or not the boxes line up with them.
     #[test]
     fn walls_and_skins_are_as_thick_as_asked() {
@@ -274,10 +420,12 @@ mod tests {
             skins: 1.0,
             ..Fill::default()
         };
-        let lost = HANGING * 0.9 * fill.layer;
+        let lost = (HANGING * 0.9 + 0.9 / WIDE) * fill.layer;
         for cell in [0.5, 1.0, 1.7] {
             let v = Voxels::new(&block([0.0; 3], [30.0, 20.0, 10.0]), cell, &fill).unwrap();
-            let sum = v.stiff.iter().map(|&s| f64::from(s)).sum::<f64>();
+            let sum = (0..v.at.len())
+                .map(|e| f64::from(v.kind(e) * v.full[e]))
+                .sum::<f64>();
             let got = sum * v.size.iter().product::<f64>();
             let core = 27.0 * 17.0 * 8.0;
             let want = 6000.0 - (core + 27.0 * 17.0 * lost) * 0.75;
@@ -285,7 +433,7 @@ mod tests {
         }
         let solid = Voxels::new(&block([0.0; 3], [2.0, 20.0, 10.0]), 0.5, &fill).unwrap();
         assert!(
-            solid.stiff.iter().all(|&s| s > 0.999),
+            solid.stiff.iter().all(|&[s, _]| s > 0.999),
             "thin parts are solid"
         );
     }

@@ -205,13 +205,13 @@ pub(crate) async fn bend(
     };
     let model = Model::new(triangles, case, toward, cell)?;
     let mut runner = Runner::open(device, model.voxels.at.len() as f64).await?;
-    let element = Element::new(material, model.voxels.size);
+    let element = Element::new(material, model.voxels.size, &case.fill);
     let settled = settle(&model, &element, material, case.by, &mut runner).await?;
     let mut bent = tell(model, &element, material, settled, runner.ran());
     if options.compare {
         let again = async {
             let model = Model::new(triangles, case, toward, cell * 4.0 / 3.0)?;
-            let element = Element::new(material, model.voxels.size);
+            let element = Element::new(material, model.voxels.size, &case.fill);
             let settled = settle(&model, &element, material, case.by, &mut runner).await?;
             Ok::<_, Error>(tell(model, &element, material, settled, runner.ran()).report)
         };
@@ -234,7 +234,7 @@ pub(crate) async fn bend(
     }
     if let (true, Some(most)) = (options.breaks, material.strain_break) {
         let model = Model::new(triangles, case, toward, cell * COARSE)?;
-        let element = Element::new(material, model.voxels.size);
+        let element = Element::new(material, model.voxels.size, &case.fill);
         bent.report.breaks = breaks::find(&model, &element, material, most, &mut runner).await?;
     }
     Ok(bent)
@@ -444,8 +444,8 @@ impl Runner {
     }
 
     /// The boxes are only so stiff now. The coarser copies stay as they were: they only lead the way to the answer.
-    pub fn soften(&self, ready: &mut Ready<'_>, stiff: &[f32]) {
-        ready.problem.full.copy_from_slice(stiff);
+    pub fn soften(&self, ready: &mut Ready<'_>, stiff: &[[f32; 2]]) {
+        ready.problem.stiff.copy_from_slice(stiff);
         if let (Ok(gpu), Some(loaded)) = (&self.gpu, &ready.loaded) {
             gpu.turn(loaded, &ready.problem);
         }
@@ -548,7 +548,7 @@ pub(crate) fn turns(model: &Model, u: &[f64]) -> Vec<Turn> {
 pub(crate) fn holding(
     model: &Model,
     element: &Element,
-    stiff: &[f32],
+    stiff: &[[f32; 2]],
     u: &[f64],
     turns: &[Turn],
 ) -> Vec<f64> {
@@ -562,16 +562,15 @@ pub(crate) fn holding(
         .map(|((corners, turn), stiff)| {
             let d = own(&gather(corners, u), turn, element.size);
             let mut f = [0.0; 24];
-            for (row, d) in element.k.iter().zip(d) {
-                (0..24).for_each(|i| f[i] += row[i] * d);
+            for (k, stiff) in [&element.k, &element.infill].into_iter().zip(stiff) {
+                if *stiff == 0.0 {
+                    continue;
+                }
+                for (row, d) in k.iter().zip(d) {
+                    (0..24).for_each(|i| f[i] += f64::from(*stiff) * row[i] * d);
+                }
             }
-            let stiff = f64::from(*stiff);
-            std::array::from_fn(|i| {
-                stiff
-                    * (0..3)
-                        .map(|m| turn[i % 3 * 3 + m] * f[i / 3 * 3 + m])
-                        .sum::<f64>()
-            })
+            std::array::from_fn(|i| (0..3).map(|m| turn[i % 3 * 3 + m] * f[i / 3 * 3 + m]).sum())
         })
         .collect();
     model

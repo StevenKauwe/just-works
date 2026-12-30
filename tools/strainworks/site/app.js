@@ -212,7 +212,7 @@ function question() {
   if (!push) return missing('Click on the part where it is pushed.');
   const much = $('much').valueAsNumber;
   const by = { newtons: { newtons: much }, kilograms: { newtons: much * 9.80665 }, mm: { mm: much } }[$('unit').value];
-  const fill = { infill: $('infill').valueAsNumber / 100, walls: $('walls').valueAsNumber, skins: $('skins').valueAsNumber, layer: $('layer').valueAsNumber };
+  const fill = { infill: $('infill').valueAsNumber / 100, pattern: $('pattern').value, walls: $('walls').valueAsNumber, skins: $('skins').valueAsNumber, layer: $('layer').valueAsNumber };
   return { material: plastic('material'), hold, push, toward: toward(), fill, ...by };
 }
 
@@ -314,7 +314,7 @@ $('ways').addEventListener('click', wayUp);
 $('whole').addEventListener('click', () => viewer?.whole());
 $('click-hold').addEventListener('click', () => clicks('hold'));
 $('click-push').addEventListener('click', () => clicks('push'));
-for (const id of ['material', 'hold', 'push', 'toward', 'much', 'unit', 'radius', 'infill', 'walls', 'skins', 'layer']) $(id).addEventListener('input', changed);
+for (const id of ['material', 'hold', 'push', 'toward', 'much', 'unit', 'radius', 'infill', 'pattern', 'walls', 'skins', 'layer']) $(id).addEventListener('input', changed);
 for (const id of ['hold', 'push']) $(id).addEventListener('input', () => { if ($(id).value === 'spots') clicks(id); });
 $('amount').addEventListener('input', () => { stop(); pose(); });
 $('true-size').addEventListener('input', pose);

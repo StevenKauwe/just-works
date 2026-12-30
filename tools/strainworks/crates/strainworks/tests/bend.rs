@@ -1,6 +1,6 @@
 //! Bent parts against answers that are known without a computer.
 use strainworks::{
-    Bent, Case, Choice, Fill, Material, Options, Pair, Part, Push, Triangle, Verdict,
+    Bent, Case, Choice, Fill, Material, Options, Pair, Part, Pattern, Push, Triangle, Verdict,
 };
 
 /// A box from one corner to the other.
@@ -32,6 +32,7 @@ fn even(young: f64, poisson: f64) -> Material {
         across: young,
     };
     m.poisson = poisson;
+    m.strain_break = None;
     m.strain_once = Pair {
         along: 1e3,
         across: 1e3,
@@ -250,14 +251,48 @@ fn the_gpu_agrees_with_the_cpu() {
     part.extend(block([0.0, 8.0, 1.0], [15.0, 11.0, 6.0]));
     let part = Part::new(part).unwrap();
     let m = Material::named("petg").unwrap();
-    let push = case("x=min", "near=30,3,1,4", DOWN, Push::Newtons(20.0));
+    let mut push = case("x=min", "near=30,3,1,4", DOWN, Push::Newtons(20.0));
+    push.fill = Fill {
+        infill: 0.4,
+        pattern: Pattern::Grid,
+        walls: 0.9,
+        ..Fill::default()
+    };
+    let options = Options {
+        breaks: true,
+        ..cells(0.75)
+    };
     let [cpu, gpu] = [Choice::Cpu, Choice::Gpu]
-        .map(|device| pollster::block_on(part.bend(&m, &push, &cells(0.75), device)).unwrap());
+        .map(|device| pollster::block_on(part.bend(&m, &push, &options, device)).unwrap());
     assert!(matches!(gpu.device, strainworks::Ran::Gpu { .. }));
     let apart = (gpu.report.moved / cpu.report.moved - 1.0).abs();
     let strain = (gpu.report.stretched.strain / cpu.report.stretched.strain - 1.0).abs();
     println!("apart: movement {apart:.1e}, strain {strain:.1e}");
     assert!(apart < 5e-4 && strain < 2e-3, "{apart} {strain}");
+    let [cpu, gpu] = [cpu, gpu].map(|b| b.report.breaks.unwrap().force);
+    println!("breaks at {cpu:.2} N and {gpu:.2} N");
+    assert!((gpu / cpu - 1.0).abs() < 2e-3, "{gpu} {cpu}");
+}
+
+/// A solid bar pulled: it breaks when all of its middle gives, a little after its most strained place does.
+#[test]
+fn a_pulled_bar_breaks_when_all_of_it_gives() {
+    let bar = block([0.0; 3], [40.0, 6.0, 4.0]);
+    let m = Material::named("pla").unwrap();
+    let options = Options {
+        breaks: true,
+        ..cells(1.0)
+    };
+    let pull = case("x=min", "x=max", [1.0, 0.0, 0.0], Push::Newtons(100.0));
+    let r = bend(&bar, &m, &pull, &options).report;
+    near(r.breaks.unwrap().force, 39.0 * 24.0, 0.06);
+    // Held and pushed the same way, a plastic with no such figure says nothing.
+    assert!(
+        bend(&bar, &Material::named("tpu").unwrap(), &pull, &options)
+            .report
+            .breaks
+            .is_none()
+    );
 }
 
 #[test]
