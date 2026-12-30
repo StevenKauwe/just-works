@@ -54,4 +54,5 @@ web: wasm threads
 
 # The page in a real Chrome or Chromium, on one thread and on many (not part of `check`, which needs no browser).
 browser: web
+    cargo build -p cutoutworks-cli --release --locked
     node scripts/test-browser.mjs
