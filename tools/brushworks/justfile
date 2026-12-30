@@ -10,7 +10,7 @@ check: wasm
     node --test web/engine-loader.test.mjs tests/wasm.test.mjs
     cargo fmt {{crates}} --check
     cargo clippy {{crates}} --all-targets --locked -- -D warnings
-    cargo test {{crates}} --locked --release
+    cargo test {{crates}} --locked --profile release-test
     cargo check --locked --target wasm32-unknown-unknown -p brushworks -p brushworks-kit -p brushworks-paint -p brushworks-program
     cargo clippy --locked --target wasm32-unknown-unknown -p brushworks-wasm -p brushworks-web -- -D warnings
 
@@ -39,7 +39,7 @@ web:
     rm -rf dist && mkdir -p dist
     RUSTFLAGS="" cargo build --release --locked --target wasm32-unknown-unknown -p brushworks-web
     wasm-bindgen --target web --no-typescript --out-dir dist {{target}}/wasm32-unknown-unknown/release/brushworks_web.wasm
-    RUSTFLAGS="-C target-feature=+simd128" CARGO_TARGET_DIR={{target}}/wasm-simd cargo build --release --locked --target wasm32-unknown-unknown -p brushworks-web
+    RUSTFLAGS="-C target-feature=+simd128" cargo build --release --locked --target wasm32-unknown-unknown -p brushworks-web --target-dir {{target}}/wasm-simd
     wasm-bindgen --target web --no-typescript --out-dir {{target}}/wasm-simd/glue {{target}}/wasm-simd/wasm32-unknown-unknown/release/brushworks_web.wasm
     # Both variants share one loader, so their JS must be the same.
     cmp dist/brushworks_web.js {{target}}/wasm-simd/glue/brushworks_web.js

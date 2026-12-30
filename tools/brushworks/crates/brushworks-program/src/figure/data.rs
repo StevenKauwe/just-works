@@ -1,38 +1,15 @@
 //! The authored form. Mirroring and posing work on a copy, so serialization keeps the original canon.
-use std::{collections::BTreeMap, fmt, marker::PhantomData};
+use std::collections::BTreeMap;
 
-use serde::{Deserialize, Deserializer, Serialize, de};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::pose::V3;
-use crate::schema::{Color, Named, Object, objects, read_object, supplied};
+use crate::schema::{Color, Named, Object, objects, read_object, supplied, unique};
 
 fn optional_object<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
     de: D,
 ) -> Result<Option<T>, D::Error> {
     read_object(de).map(Some)
-}
-
-fn unique<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
-    de: D,
-) -> Result<BTreeMap<String, T>, D::Error> {
-    struct Entries<T>(PhantomData<T>);
-    impl<'de, T: Deserialize<'de>> de::Visitor<'de> for Entries<T> {
-        type Value = BTreeMap<String, T>;
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("an object with unique names")
-        }
-        fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-            let mut entries = BTreeMap::new();
-            while let Some(name) = map.next_key::<String>()? {
-                if entries.contains_key(&name) {
-                    return Err(de::Error::custom(format!("duplicate field `{name}`")));
-                }
-                entries.insert(name, map.next_value()?);
-            }
-            Ok(entries)
-        }
-    }
-    de.deserialize_map(Entries(PhantomData))
 }
 
 fn named_objects<'de, T: Deserialize<'de>, D: Deserializer<'de>>(

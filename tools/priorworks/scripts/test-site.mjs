@@ -209,7 +209,7 @@ for (const sep of ["\n", "\t", "\r"]) {
     const lines = app.sampleCsv().trim().split("\n"), fresh7 = Array.from({ length: 7 }, () => app.seedling(Math.random));
     check(lines.length === 151 && lines[0] === app.SEEDLING_COLUMNS.join(",") && fresh7.every((r) => r.length === 5 && /^(thrived|survived|died)$/.test(r[4])), "the example table and fresh example rows come from the same generator");
   }
-  const bin = path.join(target, "release/priorworks");
+  const bin = path.join(target, "release-test/priorworks");
   if (fs.existsSync(bin)) {
     const dir = fs.mkdtempSync(path.join(scratch, "site-test-"));
     fs.writeFileSync(path.join(dir, "train.csv"), train);

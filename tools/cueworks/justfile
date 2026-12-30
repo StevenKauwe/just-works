@@ -13,7 +13,7 @@ check: wasm
     cargo fmt {{crates}} --check
     cargo clippy {{crates}} --all-targets --locked -- -D warnings
     cargo clippy --locked --target wasm32-unknown-unknown -p cueworks-timing -p cueworks -p cueworks-wasm -- -D warnings
-    cargo test {{crates}} --locked --release
+    cargo test {{crates}} --locked --profile release-test
     node --test tests/wasm.test.mjs
 
 # The command line, run where you are: `just cueworks cli analyze song.m4a --out timing.json`.

@@ -1,0 +1,31 @@
+# __tool__: __summary__ Recipes run in tools/__tool__.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+crates := "-p __tool__ -p __tool__-cli -p __tool__-wasm"
+target := env("CARGO_TARGET_DIR", "../../target")
+
+default:
+    @just --list __tool__
+
+# What CI runs: formatting, lints (native and wasm), the tests, and the WebAssembly build under Node against the
+# native command line, byte for byte.
+check: wasm
+    cargo fmt {{crates}} --check
+    cargo clippy {{crates}} --all-targets --locked -- -D warnings
+    cargo clippy -p __tool__-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+    cargo test {{crates}} --locked
+    cargo build -p __tool__-cli --release --locked
+    node scripts/test-wasm.mjs
+
+# The command line, run where you are: `just __tool__ cli tidy notes.txt`.
+[no-cd]
+[positional-arguments]
+cli *args:
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/__tool__-cli/Cargo.toml" -- "$@"
+
+# The engine for the browser (pkg/web) and for Node (pkg/node).
+wasm:
+    cargo build --locked --release -p __tool__-wasm --target wasm32-unknown-unknown
+    rm -rf pkg
+    wasm-bindgen --target web --remove-name-section --out-dir pkg/web "{{target}}/wasm32-unknown-unknown/release/__ident___wasm.wasm"
+    wasm-bindgen --target nodejs --out-dir pkg/node "{{target}}/wasm32-unknown-unknown/release/__ident___wasm.wasm"

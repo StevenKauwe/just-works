@@ -30,6 +30,23 @@ wasm-bindgen = "=0.2.129"
 lto = "thin"
 codegen-units = 1
 
+# What the checks' native tests build with (`--profile release-test`): release as cargo has it by default, without the
+# optimisation across crates that every test binary would repeat. `lto = "off"` would make the numeric code a third
+# slower. What ships is built with `--release`.
+[profile.release-test]
+inherits = "release"
+lto = false
+codegen-units = 16
+
 # brushworks: the painter is slow unoptimised, so its unoptimised builds (plain `cargo test`) optimise the engine.
-[profile.dev.package.brushworks]
-opt-level = 3
+# imageworks: its tests encode hundreds of pictures. The codecs it calls are optimised with it; the overflow checks of
+# a plain `cargo test` stay on.
+[profile.dev.package]
+brushworks.opt-level = 3
+imageworks.opt-level = 3
+image.opt-level = 3
+image-webp.opt-level = 3
+jpeg-encoder.opt-level = 3
+zune-jpeg.opt-level = 3
+zlib-rs.opt-level = 3
+fast_image_resize.opt-level = 3

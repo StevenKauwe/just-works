@@ -15,6 +15,10 @@ shape:
 - a thin WASM binding over it (`crates/<tool>-wasm`), and at most a small demo page built from it. A tool with heavy
   work takes the same device choice (`jw_device::Choice`, `"auto"` by default) and returns what ran.
 
+`just new <tool> "<what it does>"` makes one in this shape, which passes `just <tool> check` as it is: the folder, its
+crates in Cargo.lock, and its lines in the root justfile and the README's table. It holds a small example to replace.
+Its files are in [cli/template](../cli/template): change them together with this page (`cli/tests/new.rs`).
+
 An app built on a tool (a game, a designer, a site) lives in its own repository and depends on the tool.
 
 A tool is a folder `tools/<tool>/` (lower-case, hyphens) with:
@@ -32,6 +36,8 @@ A tool is a folder `tools/<tool>/` (lower-case, hyphens) with:
   kept sorted). Recipes run in the tool's folder. Every tool has:
   - `check`: exactly what CI runs: `cargo fmt --check`, `cargo clippy ... -D warnings` and `cargo test` for its own
     crates (`-p`), plus a `wasm32-unknown-unknown` check of its web crate, plus any node or browser tests.
+    Tests too slow unoptimised run with `cargo test --profile release-test` (root Cargo.toml), not `--release`, whose
+    link-time optimisation every test binary would repeat; what ships is built with `--release`.
   - `cli`: the tool's command line, run in the folder the user is in, with the arguments exactly as typed:
 
     ```just
@@ -64,6 +70,10 @@ Rules:
   Crates two or more tools share live in `shared/` (`just check-cli` checks them).
 - Dependencies come from crates.io under a licence [deny.toml](../deny.toml) allows (`just deps`). A licence or crate
   that asks for more than that gets its own line there, saying why it is fine to ship.
+- Every crate shipped needs its licence text (`just notices <tool>`, checked by `just deps`). For one whose package
+  holds none, add the file its authors publish to `notices/` and name it in `notices/notices.toml`. A page built from
+  something other than `<tool>-wasm` with its default features says so under `[wasm]` in tool.toml. Code, weights,
+  fonts or data copied into a tool keep a hand-written notice beside them: Cargo can't see them.
 - A tool uses another tool's crates by path. CI follows those dependencies through Cargo.lock by itself
   (`jw affected`); `needs` lists only what Cargo can't see, such as another tool's command line that this one's tests
   run. When a check reads a file that neither covers, changing that file doesn't run the check: `jw affected` can't

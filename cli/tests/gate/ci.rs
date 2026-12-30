@@ -12,6 +12,9 @@ mod b 'tools/b'
 mod c 'tools/c'
 mod d 'tools/d'
 
+commits base:
+    @test "$FAIL" != commits
+
 privacy:
     @echo privacy >> "$CALLS"
 
@@ -201,7 +204,7 @@ fn a_check_runs_again_only_when_what_it_depends_on_changed() {
     assert_eq!(s.passes(), ["deps", "b"]);
 
     // What no tool builds from, then a root file nobody knows.
-    s.write("README.md", "two\n");
+    s.write("ROADMAP.md", "two\n");
     assert_eq!(s.passes(), ["deps"]);
     s.write("some-file", "");
     assert_eq!(s.passes(), ["privacy", "deps", "cli", "a", "b", "c", "d"]);
@@ -486,10 +489,24 @@ fn what_is_not_exactly_a_pushed_commit_is_not_recorded() {
 }
 
 #[test]
+fn a_refused_commit_identity_stops_the_run_before_every_check_even_with_nothing_to_check() {
+    let s = workspace("identity");
+    for _ in 0..2 {
+        let (out, ran) = s.ci_with(&[], &[("FAIL", "commits")]);
+        let text = said(&out);
+        assert!(!out.status.success(), "{text}");
+        assert!(ran.is_empty(), "{ran:?}");
+        assert!(text.contains("just commits origin/main"), "{text}");
+        assert!(!text.contains("ci: recorded"), "{text}");
+        s.git(&["reset", "--quiet", "--hard", "origin/main"]);
+    }
+}
+
+#[test]
 fn nothing_to_check_is_recorded_too() {
     let s = workspace("nothing");
     s.git(&["reset", "--quiet", "--hard", "origin/main"]);
-    s.write("README.md", "two\n");
+    s.write("ROADMAP.md", "two\n");
     let head = s.push();
     let (out, ran) = s.ci_with(&[], &[]);
     let text = said(&out);

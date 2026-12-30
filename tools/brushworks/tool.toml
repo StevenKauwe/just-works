@@ -1,3 +1,7 @@
 summary = "An oil painter in pure Rust: repaints flat shapes, film frames or a photo as bristle strokes, steady from frame to frame."
 needs = []
 web = "dist"
+
+# The page is built from this crate, not from brushworks-wasm.
+[wasm]
+package = "brushworks-web"
