@@ -23,6 +23,14 @@ file = "LICENSE-gazebo"
 crates = ["display_container"]
 
 [[text]]
+file = "LICENSE-i-key-sort"
+crates = ["i_key_sort"]
+
+[[text]]
+file = "LICENSE-i-overlay"
+crates = ["i_overlay"]
+
+[[text]]
 file = "LICENSE-objc2"
 crates = [
     "block2",
