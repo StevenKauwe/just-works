@@ -182,8 +182,17 @@ fn is_dependency_file(path: &str) -> bool {
 fn is_privacy_file(path: &str) -> bool {
     matches!(
         path,
-        ".privacy-allow" | "scripts/privacy-check.py" | "scripts/privacy_check_test.py"
+        ".privacy-allow"
+            | "scripts/privacy-check.py"
+            | "scripts/privacy-check.py.lock"
+            | "scripts/privacy_check_test.py"
     ) || path.starts_with(".githooks/")
+}
+
+/// A Python script or its lock, wherever it is: cli/tests/scripts.rs holds every script with its own packages to a
+/// lock, and `just privacy` asks uv whether the locks are current.
+fn is_script_file(path: &str) -> bool {
+    path.ends_with(".py") || path.ends_with(".py.lock")
 }
 
 /// What a change touches. `changed` is the changed files (`None`: unknown, which checks everything) and
@@ -191,7 +200,8 @@ fn is_privacy_file(path: &str) -> bool {
 /// and a changed crate or locked package checks every workspace crate that uses it, directly or not, and so the
 /// tools (or the CLI and shared crates) those live in. Any other file in tools/<tool>/ checks that tool. Docs check
 /// nothing, the root justfile, the README, docs/adding-a-tool.md, .github/ and any crate's Cargo.toml check the CLI,
-/// deny.toml and notices/ check only the dependencies, the privacy check's own files only run `just privacy`, and every
+/// deny.toml and notices/ check only the dependencies, the privacy check's own files only run `just privacy`, a Python
+/// script or its lock also checks the CLI and runs `just privacy`, and every
 /// other file (the root Cargo.toml, the toolchain, .gitignore, the scripts tools share) checks everything. What
 /// `just deps` runs for: `is_dependency_file`.
 pub fn affected(
@@ -207,6 +217,7 @@ pub fn affected(
     let mut core = false;
     let mut seeds: BTreeSet<String> = lock_changed.clone();
     for path in changed {
+        core |= is_script_file(path);
         let owner = crates
             .dirs
             .iter()
@@ -277,7 +288,9 @@ pub fn affected(
         }
     }
     Affected {
-        privacy: changed.iter().any(|p| is_privacy_file(p)),
+        privacy: changed
+            .iter()
+            .any(|p| is_privacy_file(p) || is_script_file(p)),
         deps: changed.iter().any(|p| is_dependency_file(p)),
         core,
         tools: tools
@@ -494,12 +507,7 @@ checksum = "aa"
         let (tools, crates) = workspace();
         let plan =
             |files: &[&str]| affected(&tools, &crates, Some(&paths(files)), &BTreeSet::new());
-        for f in [
-            ".privacy-allow",
-            "scripts/privacy-check.py",
-            "scripts/privacy_check_test.py",
-            ".githooks/pre-commit",
-        ] {
+        for f in [".privacy-allow", ".githooks/pre-commit"] {
             let only_privacy = Affected {
                 privacy: true,
                 ..Affected::default()
@@ -509,6 +517,22 @@ checksum = "aa"
             let with_tool = plan(&[f, "tools/b/justfile"]);
             assert!(with_tool.privacy && with_tool.tools == ["b"], "{f}");
             assert_eq!(plan(&[f, "Cargo.toml"]), Affected::all(&tools), "{f}");
+        }
+        // A script or its lock: the scan, and the CLI's test of the locks. A tool's also checks its tool.
+        for (f, tool) in [
+            ("scripts/privacy-check.py", None),
+            ("scripts/privacy-check.py.lock", None),
+            ("scripts/privacy_check_test.py", None),
+            ("tools/b/scripts/x.py", Some("b")),
+            ("tools/b/scripts/x.py.lock", Some("b")),
+        ] {
+            let expected = Affected {
+                privacy: true,
+                core: true,
+                tools: tool.into_iter().map(String::from).collect(),
+                ..Affected::default()
+            };
+            assert_eq!(plan(&[f]), expected, "{f}");
         }
         assert!(Affected::all(&tools).privacy);
         assert!(!plan(&["tools/b/justfile"]).privacy);

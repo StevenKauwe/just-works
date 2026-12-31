@@ -24,10 +24,11 @@ From a folder outside this repository, say where it is: `just -f path/to/just-wo
 The hooks (`.githooks/`, needs [uv](https://docs.astral.sh/uv/)) run `scripts/privacy-check.py` on every commit's added
 lines and message: path and email rules, private names you list in `.git/info/privacy-terms` (untracked), and OpenAI's
 local [Privacy Filter](https://github.com/openai/privacy-filter) model (on your own machine only, on the GPU on a Mac;
-cloud agent sessions skip it). `just privacy` scans the whole tree. A finding
-that is meant to be public goes in `.privacy-allow`. A commit's author and committer addresses must pass the same email
-rule (use your GitHub no-reply address): the hooks refuse one when you commit and when you push, and `just ci` checks
-every commit the branch adds.
+cloud agent sessions skip it). Its packages and model are pinned by hash, what builds them from source by version. A
+Python script that names its own packages keeps them in a lock beside it (`uv lock --script <file>` after changing its
+header, `--upgrade` for newer ones). `just privacy` scans the whole tree. A finding that is meant to be public goes in
+`.privacy-allow`. A commit's author and committer addresses must pass the same email rule (use your GitHub no-reply
+address): the hooks refuse one when you commit and when you push, and `just ci` checks every commit the branch adds.
 
 `just doctor` says what is missing and how to fix it, down to the programs only some tools need. `jw` (in
 `cli/`) is the command line behind the recipes; `cargo run -q -p jw -- --help` lists it, and `--json` makes its output
@@ -84,9 +85,9 @@ dependency bump checks only what uses that dependency), and runs `just <tool> ch
 check-cli` for the CLI and `shared/`. Docs check nothing, except this page and docs/adding-a-tool.md, which check the
 CLI; `just check-all` checks every tool. A change to Cargo.lock, a Cargo.toml, a tool.toml, [deny.toml](deny.toml) or
 `notices/` also runs `just deps`: the licences, sources and banned crates of everything locked, and a licence text for
-every crate shipped. A change to the privacy check itself (`scripts/privacy-check.py`, `.privacy-allow`, `.githooks/`)
-only runs `just privacy`. `just advisories` looks for known vulnerabilities, which appear without any change here, so it
-is run on its own and nightly.
+every crate shipped. A change to the privacy check's allow list or hooks (`.privacy-allow`, `.githooks/`) only runs
+`just privacy`; a change to a Python script or its lock runs `just privacy` and `just check-cli`. `just advisories`
+looks for known vulnerabilities, which appear without any change here, so it is run on its own and nightly.
 
 `just ci` stops at the first check that fails, and remembers the ones that passed, so the next run goes on from there:
 a tool's check or `just check-cli` that passed on this machine is not run again until `jw affected` says that

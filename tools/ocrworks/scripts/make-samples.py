@@ -1,7 +1,9 @@
-#!/usr/bin/env -S uv run --script
+#!/usr/bin/env -S uv run --script --locked
 # /// script
 # requires-python = ">=3.12"
 # dependencies = ["pillow==12.0.0"]
+# [tool.uv]
+# exclude-newer = "7 days"
 # ///
 """Draw the test images in crates/ocrworks/tests/data: made-up lines of text, once straight on white, once tilted
 on a grey, uneven background and once on a page the size of a photo, in Pillow's built-in font (Aileron, CC0). Run it
