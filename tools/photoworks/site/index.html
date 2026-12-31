@@ -82,8 +82,9 @@
   .drop.over { background: var(--good-bg); }
   .drop:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 
-  .bar { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: 1.5rem; }
-  .bar p { margin: 0; min-width: 0; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; min-height: 1.5rem; }
+  .bar .button { padding: .3rem .7rem; font-size: .9rem; }
+  .bar p { flex: 1 1 12rem; margin: 0; min-width: 0; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
 
   #results { list-style: none; margin: 0; padding: 0; display: grid; gap: .75rem; }
   .row {
@@ -140,7 +141,7 @@
     text-decoration: none;
     cursor: pointer;
   }
-  .button.quiet { background: transparent; color: var(--text); border-color: var(--line); font-weight: 400; padding: .3rem .7rem; font-size: .9rem; }
+  .button.quiet { background: transparent; color: var(--text); border-color: var(--line); font-weight: 400; }
   .button:hover { filter: brightness(1.08); }
   .button:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
   @media (max-width: 26rem) {
@@ -168,6 +169,7 @@
 
     <div class="bar">
       <p><span id="status" role="status" aria-live="polite"></span> <span id="progress"></span></p>
+      <a class="button" id="all" download="photos-clean.zip" hidden>Download all as .zip</a>
       <button class="button quiet" id="clear" type="button" hidden>Clear</button>
     </div>
 
