@@ -1,5 +1,6 @@
 // A plain .zip of files that are already compressed: stored as they are, names in UTF-8. The format is PKWARE's
-// APPNOTE.TXT, sections 4.3.7 (local header), 4.3.12 (central directory) and 4.3.16 (its end).
+// APPNOTE.TXT, sections 4.3.7 (local header), 4.3.12 (central directory) and 4.3.16 (its end). PhotoWorks' page uses
+// this file too.
 
 const TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
   let c = n;
@@ -11,6 +12,20 @@ export function crc32(bytes) {
   let crc = 0xffffffff;
   for (let i = 0; i < bytes.length; i += 1) crc = TABLE[(crc ^ bytes[i]) & 255] ^ (crc >>> 8);
   return (crc ^ 0xffffffff) >>> 0;
+}
+
+// Mac and Windows disks take names that differ only in case, or in how an accent is spelled, for the same file.
+const sameFile = (name) => name.normalize('NFC').toUpperCase();
+
+// `stem` + `end` as a name for a file beside `files`, with -2, -3… before the `end` when one of them already has it.
+// What Windows refuses in a name, and a dot that would hide the file, become "_", as browsers do when they save:
+// nothing does that for a name inside a .zip.
+export function freeName(stem, end, files) {
+  const [first, last] = [stem.replace(/^\./, '_'), end].map((part) => part.replace(/[\\/:*?"<>|\p{Cc}\p{Cs}]/gu, '_'));
+  const taken = new Set(files.map(({ name }) => sameFile(name)));
+  let name = first + last;
+  for (let n = 2; taken.has(sameFile(name)); n += 1) name = `${first}-${n}${last}`;
+  return name;
 }
 
 // `values` are [bytes, number] pairs, little-endian.
