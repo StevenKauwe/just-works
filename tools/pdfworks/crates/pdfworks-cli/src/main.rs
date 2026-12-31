@@ -84,7 +84,7 @@ enum Command {
         /// from 0 to 100.
         #[arg(long, value_parser = pdfworks::target, default_value = "very-high")]
         target: f64,
-        /// Leave every picture as it is, and only pack the file better.
+        /// Keep every pixel as it is, and only pack the file and its 1-bit pictures better.
         #[arg(long, conflicts_with_all = ["dpi", "target"])]
         lossless: bool,
         /// Print the report as JSON.
@@ -302,8 +302,8 @@ fn shrunk(report: &pdfworks::ShrinkReport) {
     }
     let mut notes = vec![
         format!(
-            "{} coded again ({} with fewer pixels)",
-            report.recoded, report.resized
+            "{} coded again ({} of 1 bit, exactly the same; {} with fewer pixels)",
+            report.recoded, report.exact, report.resized
         ),
         format!("{} small already", report.small_already),
     ];

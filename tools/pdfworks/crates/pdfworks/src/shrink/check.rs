@@ -1,5 +1,5 @@
 //! The new file against the old, before anyone gets it.
-use super::graph::Graph;
+use super::{bits, graph::Graph};
 use crate::{Document, Error};
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::object::{Dict, MaybeRef, Name, Object, ObjectIdentifier as Id, Stream};
@@ -123,7 +123,8 @@ fn furthest(a: &Drawn, b: &Drawn) -> f64 {
 }
 
 /// Whether both files hold the same objects, joined the same way, whatever their numbers. Streams must unpack to the
-/// same bytes, except pictures, which are judged by eye above unless they have to be `exact` too.
+/// same bytes, and pictures of one bit to the same bits. Other pictures are judged by eye above, unless they have to be
+/// `exact` too.
 fn same_objects(old: &Graph<'_>, new: &Graph<'_>, exact: bool) -> bool {
     let mut pairs: HashMap<Id, Id> = HashMap::new();
     let mut next = vec![(old.root, new.root)];
@@ -221,6 +222,13 @@ fn same_object(old: &Graph<'_>, a: &Object<'_>, b: &Object<'_>, next: &mut Next)
 fn same_stream(a: &Stream<'_>, b: &Stream<'_>, exact: bool) -> bool {
     if a.raw_data() == b.raw_data() && super::filters(a) == super::filters(b) {
         return true;
+    }
+    if bits::is(a) {
+        // Coded again without loss, or packed as it was.
+        return match (bits::read(a), bits::read(b)) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => a.decoded().ok() == b.decoded().ok(),
+        };
     }
     if super::picture::is(a.dict()) {
         // Coded again: seen on the pages. Still, it must be a picture that can be read, or one packed without loss.

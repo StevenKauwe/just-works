@@ -1,6 +1,6 @@
 //! What the tests from outside can't reach: the check against files that are wrong, what happens when it refuses new
 //! pictures, and the sum LZW data comes to.
-use super::{New, Report, Shrunk, check, graph::Graph, lzw_length, repack};
+use super::{New, Report, Shrunk, check, graph::Graph, largest, lzw_length, repack};
 use crate::{Error, open};
 use std::collections::HashMap;
 
@@ -90,7 +90,7 @@ fn pictures_that_spoil_a_page_are_put_back() {
             ..Report::default()
         };
         let new = repack(&graph).unwrap();
-        old.settle(&graph, new, coded, &HashMap::new(), report)
+        old.settle(&graph, largest(&graph), new, coded, &HashMap::new(), report)
             .unwrap()
     };
     let counts = |s: &Shrunk| (s.report.recoded, s.report.resized, s.report.put_back);

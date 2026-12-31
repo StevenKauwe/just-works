@@ -7,7 +7,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { extname, resolve, sep } from "node:path";
 import { inflateSync } from "node:zlib";
-import { photoPdf } from "./photo-pdf.mjs";
+import { photoPdf, scanPdf } from "./photo-pdf.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
@@ -127,6 +127,19 @@ try {
   await page.getByLabel("Picture quality").selectOption("0");
   await page.getByRole("button", { name: "Make a smaller PDF" }).click();
   await page.getByText("This PDF is already about as small as it gets here").waitFor();
+
+  // A black and white scan, with every pixel it had.
+  const scan = scanPdf();
+  await page.setInputFiles("#picker", { name: "sheet.pdf", mimeType: "application/pdf", buffer: scan });
+  await page.waitForSelector("#shrink:not([hidden])");
+  await page.getByLabel("Picture quality").selectOption("0");
+  await page.getByRole("button", { name: "Make a smaller PDF" }).click();
+  await smaller.waitFor();
+  const [less] = await Promise.all([page.waitForEvent("download"), smaller.click()]);
+  assert.equal(less.suggestedFilename(), "sheet-smaller.pdf");
+  const coded = readFileSync(await less.path());
+  assert.ok(coded.length < scan.length / 3 && coded.includes("/JBIG2Decode"), `${coded.length} of ${scan.length}`);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace(".png", "-scan.png") });
 
   // A phone.
   await page.setViewportSize({ width: 375, height: 800 });
