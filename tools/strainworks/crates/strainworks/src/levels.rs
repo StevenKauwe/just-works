@@ -329,30 +329,34 @@ fn coarser<const R: usize>(
     let force: Vec<Row<R, 6>> = (0..clump.len())
         .into_par_iter()
         .with_min_len(64)
-        .map_init(Vec::new, |line, n| {
-            line.clear();
-            row(n, line);
-            let mut out: Row<R, 6> = Vec::with_capacity(27);
-            for (j, block) in line.iter() {
-                for (c, up) in &up[*j as usize] {
-                    add(at(&mut out, *c), 1.0, block, up);
+        .map_init(
+            Default::default,
+            |(line, out): &mut (Row<R, R>, Row<R, 6>), n| {
+                line.clear();
+                row(n, line);
+                out.clear();
+                for (j, block) in line.iter() {
+                    for (c, up) in &up[*j as usize] {
+                        add(at(out, *c), 1.0, block, up);
+                    }
                 }
-            }
-            out
-        })
+                // A row of its own size: room to spare here, over all the nodes, would be hundreds of megabytes.
+                out.to_vec()
+            },
+        )
         .collect();
     let down = flipped(&up, count);
     let rows = down
         .par_iter()
         .with_min_len(16)
-        .map(|down| {
-            let mut out: Row<6, 6> = Vec::with_capacity(27);
+        .map_init(Vec::new, |out: &mut Row<6, 6>, down| {
+            out.clear();
             for (n, down) in down {
                 for (c, force) in &force[*n as usize] {
-                    add(at(&mut out, *c), 1.0, down, force);
+                    add(at(out, *c), 1.0, down, force);
                 }
             }
-            out
+            out.to_vec()
         })
         .collect();
     Coarser {
