@@ -1,4 +1,4 @@
-# strainworks: How a printed part bends, shrinks and snaps, before you print it: push on an STL or 3MF, check a clip, make up for cooling, natively or in the browser. Recipes run in tools/strainworks.
+# strainworks: How a printed part bends, warps, shrinks and snaps, before you print it: push on an STL or 3MF, check a clip, make up for cooling, natively or in the browser. Recipes run in tools/strainworks.
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 crates := "-p strainworks -p strainworks-cli -p strainworks-wasm"

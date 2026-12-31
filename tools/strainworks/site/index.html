@@ -12,7 +12,7 @@
 <div class="page">
   <header>
     <h1>Will this printed part hold?</h1>
-    <p>Push on a part, check a clip or make up for shrinkage before you print. Your files stay on this device.</p>
+    <p>Push on a part, see how it warps, check a clip or make up for shrinkage before you print. Your files stay on this device.</p>
     <nav role="tablist" aria-label="What to do">
       <button type="button" role="tab" id="tab-bend" aria-controls="bend" aria-selected="true">Push on a part</button>
       <button type="button" role="tab" id="tab-clip" aria-controls="clip" aria-selected="false" tabindex="-1">Check a clip</button>
@@ -34,11 +34,11 @@
           <button class="small" id="whole" type="button">Show all</button>
         </div>
         <div class="pose" id="pose" hidden>
-          <label for="amount">Push</label>
+          <label for="amount" id="amount-name">Push</label>
           <input id="amount" type="range" min="0" max="1" step="0.01" value="1">
           <button class="small" id="play" type="button">Play</button>
           <label class="check"><input id="true-size" type="checkbox"> <span id="larger"></span></label>
-          <div class="legend" aria-hidden="true"><span>at rest</span><i></i><span>gives way</span></div>
+          <div class="legend" aria-hidden="true"><span id="least">at rest</span><i></i><span id="most">gives way</span></div>
         </div>
       </div>
       <div class="right">
@@ -61,7 +61,10 @@
             <label>Layer height (mm) <input id="layer" type="number" min="0.01" max="10" step="any" value="0.2" required></label>
             <label>Spot radius (mm) <input id="radius" type="number" min="0.1" step="any" value="5" required></label>
           </div>
-          <button class="button main" id="go" type="submit">Push it</button>
+          <div class="row">
+            <button class="button main" id="go" type="submit">Push it</button>
+            <button class="button" id="warp" type="button">Will it warp?</button>
+          </div>
           <p id="status" role="status">Starting…</p>
         </form>
         <section id="result" class="card" aria-label="What happens" hidden>
@@ -150,6 +153,8 @@
           <label>it sinks (mm) <input id="standing-sag" type="number" min="0" step="any" placeholder="6.1"></label>
           <label>it breaks at (kg) <input id="standing-breaks" type="number" min="0" step="any" placeholder="if tried"></label>
         </div>
+        <p>For warping, before any weight: lay the lying bar on something flat, ridges up, and measure how far its ends rise.</p>
+        <div class="fields three"><label>Its ends rise (mm) <input id="rises" type="number" min="0" step="any" placeholder="0.4"></label></div>
       </li>
       <li class="card">
         <h2>Use it</h2>

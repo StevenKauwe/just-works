@@ -11,6 +11,8 @@ const ENDS: [f64; 2] = [30.0, 8.0];
 /// A bar that is bent breaks later than one that is pulled: its surface gives, and what lies deeper takes over. By
 /// this much, going by a data sheet that gives both: 76 and 39 MPa along the layers of PLA, 68 and 35 across them.
 const BENT: f64 = 2.0;
+/// The length and width of the bar that is printed lying down.
+const LYING: [f64; 2] = [ENDS[0] + BAR[0] + ENDS[1], BAR[1]];
 /// N to a kilogram.
 const WEIGHT: f64 = 9.80665;
 
@@ -102,6 +104,30 @@ impl Material {
         );
         own.check()?;
         Ok(own)
+    }
+}
+
+impl Material {
+    /// This plastic with the `curl` your printer gives it, from the bar that was printed lying down: how far its ends
+    /// rise off a flat table, in mm, before anything is hung on it.
+    pub fn curled(&self, rises: f64) -> Result<Material, Error> {
+        // A sheet that shrinks more the higher up, evenly, bends into a part of a ball.
+        let curl = 8.0 * rises / LYING.iter().map(|l| l * l).sum::<f64>();
+        if !(rises >= 0.0 && curl < 0.005) {
+            return Err(Error::new(
+                "the bar's ends rise by some tenths of a millimetre, up to a few: is that in mm?",
+            ));
+        }
+        let measured = " (measured)";
+        Ok(Material {
+            name: format!("{}{measured}", self.name.trim_end_matches(measured)),
+            curl: Some(curl),
+            source: format!(
+                "curling: a bar whose ends rose {rises} mm; the rest: {}",
+                self.source
+            ),
+            ..self.clone()
+        })
     }
 }
 

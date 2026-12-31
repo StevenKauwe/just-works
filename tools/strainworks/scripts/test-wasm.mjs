@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { example } from "../site/example.js";
 
-const { Model, bars, gauge, materials, measured, shrinkage, snap } = createRequire(import.meta.url)("../pkg/node/strainworks_wasm.js");
+const { Model, bars, curled: ownCurl, gauge, materials, measured, shrinkage, snap } = createRequire(import.meta.url)("../pkg/node/strainworks_wasm.js");
 const target = process.env.CARGO_TARGET_DIR || resolve(import.meta.dirname, "../../../target");
 const dir = mkdtempSync(join(tmpdir(), "strainworks-"));
 
@@ -60,6 +60,18 @@ try {
     console.log(`hook: ${report.cells} boxes, ${report.force.toFixed(1)} N, ${report.moved.toFixed(2)} mm, ${report.verdict}, ${ms} ms on one thread`);
     bent.free();
   }
+
+  // How it curls on a table, and with a curl of one's own.
+  const curled = await model.warp({ cells: 6000, material: "abs" });
+  const { device: here, ...curl } = curled.report();
+  const { device: there, id, reused, ...same } = JSON.parse(await native("warp", "hook.stl", "--cells", "6000", "--material", "abs", "--device", "cpu", "--no-store", "--json", "--out", "curled"));
+  assert.deepEqual([here.kind, there.kind], ["cpu", "cpu"]);
+  assert.equal(curl.corners.length, same.corners.length);
+  for (const r of [curl, same]) delete r.corners;
+  alike(curl, same, "warp", 1e-3);
+  assert.ok(curl.rises > 0 && curled.shape(1).positions.length === curled.shape(0).positions.length);
+  curled.free();
+  alike(ownCurl("pla", 0.5), JSON.parse(await native("calibrate", "--rises", "0.5")), "curled");
 
   const clip = { length: 15, thickness: 2, width: 6, catch: 1.5, back: 45 };
   alike(snap(clip, "tpu"), JSON.parse(await native("snap", ..."--length 15 --thickness 2 --width 6 --catch 1.5 --back 45 --material tpu --json".split(" "))), "snap");

@@ -36,6 +36,8 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// See how a print curls once it is off the bed: how far each corner rises. Saves the report and the curled shape.
+    Warp(Warp),
     /// Check a clip's arm: whether it survives, and what it takes to push it in and pull it out. Exits like `bend`.
     Snap(Snap),
     /// Make a model larger by what its plastic shrinks, so that it comes out the size it was drawn.
@@ -85,11 +87,15 @@ enum Command {
         material: Plastic,
         /// The bar printed lying down, as KG:SAG or KG:SAG:BREAKS: a weight in kg, how far it brings the groove down in
         /// mm, and the weight in kg that broke it.
-        #[arg(long, value_parser = hung, required_unless_present = "standing")]
+        #[arg(long, value_parser = hung, required_unless_present_any = ["standing", "rises"])]
         lying: Option<Hung>,
         /// The bar printed standing up, written the same way.
         #[arg(long, value_parser = hung)]
         standing: Option<Hung>,
+        /// How far the ends of the bar printed lying down rise off a flat table before anything is hung on it, in mm.
+        /// This one is for `warp`.
+        #[arg(long)]
+        rises: Option<f64>,
     },
     /// List the plastics known by name, with where their figures are from. With --json, each is a file for
     /// --material.
@@ -103,7 +109,7 @@ enum Command {
 
 #[derive(Args)]
 struct Plastic {
-    /// pla, petg or tpu, or a JSON file of your own (`materials --json` shows what one holds).
+    /// pla, petg, abs or tpu, or a JSON file of your own (`materials --json` shows what one holds).
     #[arg(long, default_value = "pla")]
     material: String,
 }
@@ -131,11 +137,20 @@ struct Load {
     /// Push until it has moved so far, in mm.
     #[arg(long)]
     mm: Option<f64>,
+    #[command(flatten)]
+    filled: Filled,
+    #[command(flatten)]
+    boxes: Boxes,
+}
+
+/// What is inside it.
+#[derive(Args)]
+struct Filled {
     /// How much of the inside is plastic, in percent, as in the slicer: 100 is solid.
     #[arg(long, default_value_t = 15.0)]
     infill: f64,
-    /// The way the lines of the infill run, as in the slicer: grid, triangles, cubic, adaptive-cubic or gyroid. Take gyroid for one that
-    /// isn't here.
+    /// The way the lines of the infill run, as in the slicer: grid, triangles, cubic, adaptive-cubic or gyroid. Take
+    /// gyroid for one that isn't here.
     #[arg(long, default_value = "gyroid")]
     pattern: Pattern,
     /// How thick the solid walls at its sides are, in mm: lines times their width.
@@ -150,6 +165,11 @@ struct Load {
     /// How high a layer is, in mm.
     #[arg(long, default_value_t = Fill::default().layer)]
     layer: f64,
+}
+
+/// How finely it is worked out, and where.
+#[derive(Args)]
+struct Boxes {
     /// The size of the boxes the model is cut into, in mm. Two or more to the thinnest wall is best.
     #[arg(long)]
     cell: Option<f64>,
@@ -168,6 +188,23 @@ struct Bend {
     /// until it breaks.
     #[arg(long)]
     once: bool,
+    /// Print the report as JSON.
+    #[arg(long)]
+    json: bool,
+    #[command(flatten)]
+    save: Save,
+}
+
+#[derive(Args)]
+struct Warp {
+    /// STL or 3MF path, store id or @name. It lies the way it is printed.
+    input: String,
+    #[command(flatten)]
+    material: Plastic,
+    #[command(flatten)]
+    filled: Filled,
+    #[command(flatten)]
+    boxes: Boxes,
     /// Print the report as JSON.
     #[arg(long)]
     json: bool,
@@ -306,6 +343,7 @@ fn run(command: Command) -> Result<ExitCode, String> {
         Command::Store(verb) => verb.run(TOOL)?,
         Command::Bend(bend) => return bend.run(),
         Command::Snap(snap) => return snap.run(),
+        Command::Warp(warp) => warp.run()?,
         Command::Ways { load, json } => return load.ways(json),
         Command::Bars { json, save } => {
             let spec = Spec::new(
@@ -328,12 +366,17 @@ fn run(command: Command) -> Result<ExitCode, String> {
             material,
             lying,
             standing,
-        } => print(
-            &material
-                .read()?
-                .measured(lying, standing)
-                .map_err(|e| e.to_string())?,
-        )?,
+            rises,
+        } => {
+            let mut own = material.read()?;
+            if lying.is_some() || standing.is_some() {
+                own = own.measured(lying, standing).map_err(|e| e.to_string())?;
+            }
+            if let Some(rises) = rises {
+                own = own.curled(rises).map_err(|e| e.to_string())?;
+            }
+            print(&own)?;
+        }
         Command::Shrink {
             input,
             material,
@@ -476,6 +519,30 @@ fn queued<T>(
     }
 }
 
+impl Filled {
+    fn read(&self) -> Fill {
+        Fill {
+            infill: self.infill / 100.0,
+            pattern: self.pattern,
+            walls: self.walls,
+            skins: self.skins,
+            line: self.line,
+            layer: self.layer,
+        }
+    }
+}
+
+impl Boxes {
+    fn read(&self) -> Options {
+        Options {
+            cell: self.cell,
+            cells: self.cells,
+            compare: false,
+            breaks: false,
+        }
+    }
+}
+
 impl Load {
     fn read(&self) -> Result<(Material, Case, Options), String> {
         let material = self.material.read()?;
@@ -489,28 +556,15 @@ impl Load {
             push: self.push.clone(),
             toward: self.toward,
             by,
-            fill: Fill {
-                infill: self.infill / 100.0,
-                pattern: self.pattern,
-                walls: self.walls,
-                skins: self.skins,
-                line: self.line,
-                layer: self.layer,
-            },
+            fill: self.filled.read(),
         };
-        let options = Options {
-            cell: self.cell,
-            cells: self.cells,
-            compare: false,
-            breaks: false,
-        };
-        Ok((material, case, options))
+        Ok((material, case, self.boxes.read()))
     }
 
     fn ways(self, json: bool) -> Result<ExitCode, String> {
         let (material, case, options) = self.read()?;
         let (path, _) = Store::open().input(TOOL, "model", &self.input)?;
-        let device = self.device.device;
+        let device = self.boxes.device.device;
         let key = json!({ "material": material, "case": case, "options": options });
         let part = read(&path)?;
         let ways = queued(
@@ -563,7 +617,7 @@ impl Bend {
             breaks: !self.once,
             ..options
         };
-        let device = self.load.device.device;
+        let device = self.load.boxes.device.device;
         let input = &self.load.input;
         let (path, recorded) = Store::open().input(TOOL, "model", input)?;
         let how = json!({ "material": material, "case": case, "options": options });
@@ -642,6 +696,63 @@ impl Bend {
             eprintln!("{}", verdict(&report["verdict"]));
         }
         Ok(exit(&report["verdict"]))
+    }
+}
+
+impl Warp {
+    fn run(self) -> Result<(), String> {
+        let (material, fill, options) =
+            (self.material.read()?, self.filled.read(), self.boxes.read());
+        let device = self.boxes.device.device;
+        let (path, recorded) = Store::open().input(TOOL, "model", &self.input)?;
+        let how = json!({ "material": material, "fill": fill, "options": options });
+        let spec =
+            Spec::new("strainworks.warp", env!("CARGO_PKG_VERSION"), how.clone()).input(recorded);
+        let saved = self.save.folder(spec, |to| {
+            let part = read(&path)?;
+            let warped = queued(
+                device,
+                format!("warp {}", self.input),
+                format!("warp {} {how}", path.display()),
+                || {
+                    pollster::block_on(part.warp(&material, &fill, &options, device))
+                        .map_err(|e| e.to_string())
+                },
+            )?;
+            let mut report = json!(warped.report);
+            report["device"] = json!(warped.device);
+            fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+            write(&to.join("report.json"), format!("{report}\n").as_bytes())?;
+            write(
+                &to.join("curled.stl"),
+                &warped.shape(part.triangles(), 1.0).stl(),
+            )
+        })?;
+        let text = fs::read_to_string(saved.path.join("report.json")).map_err(|e| e.to_string())?;
+        let mut report: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        if self.json {
+            report["id"] = json!(saved.id);
+            report["reused"] = json!(saved.reused);
+            println!("{report}");
+            return Ok(());
+        }
+        saved.print(false, Value::Null);
+        let n = |v: &Value| v.as_f64().unwrap_or(0.0);
+        eprintln!(
+            "off the bed, it rises {:.2} mm at most",
+            n(&report["rises"])
+        );
+        for corner in report["corners"].as_array().into_iter().flatten() {
+            let at = &corner["at"];
+            eprintln!(
+                "{:.2} mm at {:.1}, {:.1}",
+                n(&corner["rises"]),
+                n(&at[0]),
+                n(&at[1])
+            );
+        }
+        notes(&report);
+        Ok(())
     }
 }
 

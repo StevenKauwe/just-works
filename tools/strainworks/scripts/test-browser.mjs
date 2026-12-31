@@ -119,6 +119,16 @@ try {
   await page.getByText(/^Strongest .* times the weakest/).waitFor({ timeout: 120_000 });
   assert.match(await page.locator("#ways-facts dt").last().textContent(), /on its left or right end/);
   await shot(page, "ways");
+  // A plate 100 mm long curls off the bed: every corner by the same, by what a formula gives.
+  await page.setInputFiles("#file", file("plate.stl", stl(box([0, 0, 0], [100, 30, 3]))));
+  await page.getByText("plate.stl: 100.0 × 30.0 × 3.0 mm").waitFor();
+  await page.getByRole("button", { name: "Will it warp?" }).click();
+  await page.getByText(/^Off the bed, its underside rises up to/).waitFor({ timeout: 120_000 });
+  for (const corner of ["Front left", "Front right", "Back left", "Back right"]) {
+    const rises = await number(page, "facts", corner);
+    assert.ok(Math.abs(rises - 2.4e-4 * (100 ** 2 + 30 ** 2) / 8) < 0.02, `${corner} rises ${rises}`);
+  }
+  await shot(page, "warp");
   await page.setInputFiles("#file", file("notes.stl", "hello"));
   await page.getByText(/notes.stl: .*not an STL or a 3MF/).waitFor();
   await page.getByRole("button", { name: "Push it", exact: true }).click();

@@ -3,6 +3,7 @@
 //! - [`Part::bend`]: hold a model somewhere, push it somewhere else, and see how far it goes, how hard that is and
 //!   whether the plastic can take it.
 //! - [`Part::ways`]: the same for each way up it could be printed, the strongest first.
+//! - [`Part::warp`]: how far its corners rise once it is off the bed.
 //! - [`Clip::check`]: the same for a clip's arm from five sizes, with what it takes to push it in and pull it out.
 //! - [`Shrinkage::from_sizes`] and [`Part::scaled`]: from calipers on a test print ([`gauge`]) to a part that comes out
 //!   the size it was drawn.
@@ -32,6 +33,7 @@ mod snap;
 mod solve;
 mod strip;
 mod voxels;
+mod warp;
 mod ways;
 
 pub use bars::{BAR, Hung, bars};
@@ -44,6 +46,7 @@ pub use parts::Triangle;
 pub use region::{Region, direction};
 pub use shrink::{GAUGE, Shrinkage, Size, What, factors, gauge};
 pub use snap::{Clip, Printed, Snap};
+pub use warp::{Corner, Curled, Warped};
 pub use ways::Way;
 
 use std::fmt;
