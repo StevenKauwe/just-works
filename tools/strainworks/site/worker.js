@@ -1,5 +1,5 @@
 // StrainWorks worker: the engine, off the page's thread. One question in, one answer out, in turn.
-import init, { Model, bars, gauge, materials, measured, shrinkage, snap } from './pkg/strainworks_wasm.js';
+import init, { Model, bars, curled, gauge, materials, measured, shrinkage, snap } from './pkg/strainworks_wasm.js';
 
 const words = (error) => error?.message || String(error);
 let model = null;
@@ -29,6 +29,7 @@ const answers = {
   shrinkage: ({ sizes }) => [shrinkage(sizes)],
   gauge: () => [gauge()],
   bars: () => [bars()],
+  curled: ({ material, rises }) => [curled(material, rises)],
   measured: ({ material, lying, standing }) => [measured(material, lying, standing)],
   async open({ file }) {
     await read(file);
@@ -44,20 +45,24 @@ const answers = {
     many ??= await cells();
     return [await model.ways({ cells: Math.round(many / 3), ...options })];
   },
-  async bend({ file, options }) {
-    await read(file);
-    const started = performance.now();
-    many ??= await cells();
-    const bent = await model.bend({ cells: many, ...options });
-    const report = bent.report();
-    const [rest, full] = [bent.shape(0), bent.shape(1)];
-    const [positions, moves, share] = [rest.positions, full.positions, full.share];
-    for (let i = 0; i < moves.length; i++) moves[i] -= positions[i];
-    for (const used of [rest, full, bent]) used.free();
-    const ms = performance.now() - started;
-    return [{ report, positions, moves, share, ms }, [positions.buffer, moves.buffer, share.buffer]];
-  },
+  bend: (asked) => moved('bend', asked),
+  warp: (asked) => moved('warp', asked),
 };
+
+/** The part bent or curled: the report, and where each corner to draw is and goes. */
+async function moved(how, { file, options }) {
+  await read(file);
+  const started = performance.now();
+  many ??= await cells();
+  const bent = await model[how]({ cells: many, ...options });
+  const report = bent.report();
+  const [rest, full] = [bent.shape(0), bent.shape(1)];
+  const [positions, moves, share] = [rest.positions, full.positions, full.share];
+  for (let i = 0; i < moves.length; i++) moves[i] -= positions[i];
+  for (const used of [rest, full, bent]) used.free();
+  const ms = performance.now() - started;
+  return [{ report, positions, moves, share, ms }, [positions.buffer, moves.buffer, share.buffer]];
+}
 
 const ready = init().then(() => null, words);
 let turn = ready;

@@ -146,11 +146,18 @@ pub struct Doubt {
 pub struct Bent {
     pub report: Report,
     pub device: Ran,
-    voxels: Voxels,
-    grid: Grid,
-    moved: Vec<f64>,
-    /// For each node, the strain around it as a share of what the material takes once.
-    share: Vec<f32>,
+    drawn: Drawn,
+}
+
+/// What there is to draw of a part.
+pub(crate) struct Drawn {
+    pub voxels: Voxels,
+    pub grid: Grid,
+    /// How each node moves.
+    pub moved: Vec<f64>,
+    /// The share of each node, to colour it by: when it is bent, the strain around it next to what the material takes
+    /// once.
+    pub share: Vec<f32>,
 }
 
 /// Triangles to draw: nine numbers each, and for every corner a share of what the plastic takes once.
@@ -194,15 +201,7 @@ pub(crate) async fn bend(
             "the push must be more than 0 (turn its direction round instead)",
         ));
     }
-    let cell = match options.cell {
-        Some(cell) if cell.is_finite() && cell > 0.0 => cell,
-        Some(_) => return Err(Error::new("the size of a cell must be more than 0")),
-        None => {
-            // Overlapping shells count twice here: a little coarser, no more.
-            let volume = crate::parts::volume(triangles);
-            (volume / options.cells.max(1) as f64).cbrt().max(0.02)
-        }
-    };
+    let cell = options.size(triangles)?;
     let model = Model::new(triangles, case, toward, cell)?;
     let mut runner = Runner::open(device, model.voxels.at.len() as f64).await?;
     let element = Element::new(material, model.voxels.size, &case.fill);
@@ -336,7 +335,7 @@ impl Model {
 }
 
 /// Which piece each node belongs to, numbered from 0.
-fn pieces(grid: &Grid) -> Vec<u32> {
+pub(crate) fn pieces(grid: &Grid) -> Vec<u32> {
     let mut piece = vec![NONE; grid.nodes.len()];
     let mut count = 0;
     let mut next = Vec::new();
@@ -403,7 +402,7 @@ pub(crate) struct Ready<'a> {
 }
 
 impl Runner {
-    async fn open(choice: Choice, cells: f64) -> Result<Runner, Error> {
+    pub async fn open(choice: Choice, cells: f64) -> Result<Runner, Error> {
         let gpu = match choice {
             Choice::Auto if cells < GPU_CELLS => Err(format!(
                 "so small a part is quicker on the CPU: under {GPU_CELLS} cells"
@@ -466,7 +465,7 @@ impl Runner {
         ready.problem.solve(b, tolerance)
     }
 
-    fn ran(&self) -> Ran {
+    pub fn ran(&self) -> Ran {
         match &self.gpu {
             Ok(gpu) => gpu.ran.clone(),
             Err(why) => Ran::cpu(rayon::current_num_threads(), why.clone()),
@@ -1116,16 +1115,39 @@ fn tell(
     Bent {
         report,
         device,
-        voxels,
-        grid,
-        moved: settled.moved,
-        share,
+        drawn: Drawn {
+            voxels,
+            grid,
+            moved: settled.moved,
+            share,
+        },
     }
 }
 
 impl Bent {
     /// The part to draw, with its movements made `scale` times as large (1 is what happens, 0 is at rest). Long
     /// triangles are split, so that they can bend.
+    pub fn shape(&self, triangles: &[Triangle], scale: f64) -> Shape {
+        self.drawn.shape(triangles, scale)
+    }
+}
+
+impl Options {
+    /// How large the boxes of a model are to be.
+    pub(crate) fn size(&self, triangles: &[Triangle]) -> Result<f64, Error> {
+        match self.cell {
+            Some(cell) if cell.is_finite() && cell > 0.0 => Ok(cell),
+            Some(_) => Err(Error::new("the size of a cell must be more than 0")),
+            None => {
+                // Overlapping shells count twice here: a little coarser, no more.
+                let volume = crate::parts::volume(triangles);
+                Ok((volume / self.cells.max(1) as f64).cbrt().max(0.02))
+            }
+        }
+    }
+}
+
+impl Drawn {
     pub fn shape(&self, triangles: &[Triangle], scale: f64) -> Shape {
         let v = &self.voxels;
         let size = v.size.iter().copied().fold(0.0, f64::max);

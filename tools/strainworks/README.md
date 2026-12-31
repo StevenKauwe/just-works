@@ -1,10 +1,11 @@
 # StrainWorks
 
-How a printed part bends, shrinks and snaps, before you print it. Give StrainWorks an STL or a 3MF, say where it is held
-and where it is pushed, and it says how far that bends it, how stiff it is, whether the plastic springs back or stays
-bent, how hard a push breaks it, and which way up to print it so that it holds best. It also checks a clip from its sizes, and works out
-how much larger to draw a part that shrinks as it cools. It runs in Rust natively and in a browser as WebAssembly, on
-the GPU or the CPU, so a model never has to leave its owner's machine.
+How a printed part bends, warps, shrinks and snaps, before you print it. Give StrainWorks an STL or a 3MF, say where it
+is held and where it is pushed, and it says how far that bends it, how stiff it is, whether the plastic springs back or
+stays bent, how hard a push breaks it, and which way up to print it so that it holds best. It also says how far its
+corners rise once it is off the bed, checks a clip from its sizes, and works out how much larger to draw a part that
+shrinks as it cools. It runs in Rust natively and in a browser as WebAssembly, on the GPU or the CPU, so a model never
+has to leave its owner's machine.
 
 **Free to copy.** MIT OR Apache-2.0, like the rest of just-works. Take the code, the crate or just the idea.
 
@@ -13,6 +14,7 @@ the GPU or the CPU, so a model never has to leave its owner's machine.
 ```sh
 just strainworks cli bend hook.stl --hold x=min --push near=14,4,6,3.5 --toward=-y --newtons 20 --material petg --infill 15
 just strainworks cli ways hook.stl --hold x=min --push near=14,4,6,3.5 --toward=-y --newtons 20 --material petg
+just strainworks cli warp hook.stl --material petg --infill 15                # how far each corner rises off a table
 just strainworks cli snap --length 15 --thickness 1.5 --width 6 --catch 1 --material petg
 just strainworks cli gauge --out ring.stl                                     # print it, let it cool, measure it
 just strainworks cli measure outside=100:99.70 inside=80:79.58 height=40:39.88
@@ -21,7 +23,7 @@ just strainworks cli shrink hook.stl --along 0.4 --across 0.3 --out larger.stl
 
 `bend`, `ways` and `snap` exit with 0 when the part springs back, 3 when it may not, 1 when it can't be worked out and 2
 for a mistake in the command. `bend` keeps `report.json` and the bent shape, `bent.stl`, in the
-[store](../../docs/store.md); `--json` prints the report.
+[store](../../docs/store.md), and `warp` `report.json` and `curled.stl`; `--json` prints the report.
 
 ### Where it is held and pushed
 
@@ -55,15 +57,17 @@ const { verdict, moved, margin } = bent.report();                  // "springs-b
 const { positions, share } = bent.shape(1);                        // triangles to draw, and the strain at each corner
 bent.free();
 await model.ways({ hold: ['x=min'], push: 'z=max', toward: [0, 0, -1], newtons: 20 }); // [{ up: 'y', report }, ...], the strongest first
+const curled = await model.warp({ material: 'petg' });              // report() has rises, in mm, and corners; shape(1) as above
+curled.free();
 
 snap({ length: 15, thickness: 1.5, width: 6, catch: 1 }, 'petg');
 shrinkage([{ what: 'outside', drawn: 100, measured: 99.7 }, { what: 'inside', drawn: 80, measured: 79.58 }]);
 ```
 
-`just strainworks wasm` builds it into `pkg/web/` (about 1.2 MB, 385 KB gzipped) and `pkg/node/` for Node. Run it in a Web
-Worker, as a bend takes seconds: [site/worker.js](site/worker.js) is one to copy, and also asks for fewer boxes where
-there is no GPU. [site/viewer.js](site/viewer.js) draws the part bending, in plain WebGL 2. `just strainworks web` puts
-the demo page into `dist/`, for any static host.
+`just strainworks wasm` builds it into `pkg/web/` (about 1.2 MB, 385 KB gzipped) and `pkg/node/` for Node. Run it in a
+Web Worker, as a bend takes seconds: [site/worker.js](site/worker.js) is one to copy, and also asks for fewer boxes
+where there is no GPU. [site/viewer.js](site/viewer.js) draws the part bending, in plain WebGL 2. `just strainworks web`
+puts the demo page into `dist/`, for any static host.
 
 ## In Rust
 
@@ -101,11 +105,13 @@ println!("{:.2} mm, {:?}", bent.report.moved, bent.report.verdict);
 |---|---|---|---|
 | `pla` | 2680 / 2160 MPa | 0.9 / 0.9% | 1.5 / 1.5% |
 | `petg` | 1810 / 1540 MPa | 1.1 / 0.9% | 1.9 / 1.5% |
+| `abs` | 1880 / 1590 MPa | 1.3 / 1.2% | 2.2 / 2.0% |
 | `tpu` (68D, a hard one) | 1190 / 600 MPa | 6 / 3% | 10 / 5% |
 
-Stiffness, and strength for PLA and PETG, are from the makers' data sheets for one brand (Bambu PLA Basic, PETG HF and
-TPU for AMS), measured on solid test bars. "Takes once" is strength over stiffness, and "springs back" is 60% of that,
-the usual rule of snap-fit design guides. What TPU takes, and every shrinkage, friction and Poisson's ratio, are
+Stiffness, and strength for all but TPU, are from the makers' data sheets for one brand (Bambu PLA Basic, PETG HF, ABS
+and TPU for AMS; for ABS the stiffness in bending, as the one it gives for pulling is twice any other ABS's), measured
+on solid test bars. "Takes once" is strength over stiffness, and "springs back" is 60% of that, the usual rule of
+snap-fit design guides. What TPU takes, every shrinkage, friction and Poisson's ratio, and how much PETG curls, are
 estimates. `materials` prints it all with its sources. For another plastic, save one entry of `materials --json`, change
 its figures, and give the file to `--material`.
 
@@ -123,6 +129,22 @@ Clamp a bar flat to a table with its single ridge at the edge, hang a weight in 
 far the groove sinks: that is `KG:SAG`. Add weight until it breaks for `KG:SAG:BREAKS`. A bent bar breaks under about
 twice the stress that a pulled one does (1.9 times, in a data sheet that gives both), and that is taken off. On the page
 it is under "Your plastic".
+
+For `warp`, lay the lying bar on a flat table, ridges up, before you hang anything on it. How far its ends rise, in mm,
+is `--rises` (0.42 for the PLA above). It can be given with the others or alone, and it is the one that differs most
+from printer to printer.
+
+## Warping
+
+`warp` says how far each corner of the underside rises off a flat table once the part is off the bed, in mm, and draws
+it. A line shrinks as it sets, and the layers above come to pull together more than those that the bed held first.
+How much more is one figure, `curl`: 0.00024 for each millimetre up for PLA, 0.00028 for ABS, up to 4.5 mm above the
+bed, and alike from there. So long and flat parts curl most, with the square of their length, and thick ones hold
+themselves straight.
+
+It does not say whether a corner comes loose while it prints: that is up to the bed, its heat and how clean it is. A
+thick part hardly curls once it is off, yet pulls at the bed hardest, so a small number is no promise that it stays
+down. The figure for ABS is from a printer with a chamber at 75 °C: expect more without one. TPU has none, and `calibrate --rises` gives you your own.
 
 ## Clips
 
@@ -157,6 +179,8 @@ for: shrinkage, and contour and hole compensation. Use either the slicer's setti
    goes on pulling back as hard but hardly harder, so its neighbours take over, until the force stops growing or some of
    it is stretched to where the data sheet says it tears.
 
+For `warp` every box is let shrink by what its height says, with nothing held, and the balance found once.
+
 A clip's arm is a strip that may bend far and taper, solved along its length; the forces on its hook are the
 friction formula of the design guides.
 
@@ -190,9 +214,27 @@ the skin over infill, whose two figures are from the beams.
 | Bending strength of solid bars in the makers' data sheets, PLA and PETG, lying and standing | 4 to 10% under |
 
 No bar broke before StrainWorks says it starts to give, so that is the figure to design by. Where it breaks at last is
-nearer to the truth, but not always on the safe side. Beams: Porter, Cain, Fox and Harvey 2019 (most read from a figure).
-Bars: Pandžić, Hodžić and Kadrić 2021, Pandžić and Hodžić 2021, Gonabadi, Yadav and Bull 2020.
+nearer to the truth, but not always on the safe side. Beams: Porter, Cain, Fox and Harvey 2019 (most read from a
+figure). Bars: Pandžić, Hodžić and Kadrić 2021, Pandžić and Hodžić 2021, Gonabadi, Yadav and Bull 2020.
 [tests/prints.rs](crates/strainworks/tests/prints.rs) has every number and prints the whole table.
+
+### Against plates that warped
+
+33 kinds of ABS plate, two of each, 20 to 140 mm long, 20 or 60 wide and 1.5 to 5.5 high (Armillotta, Bellotti and
+Cavallaro 2018), and PLA plates 40 mm wide on an open printer (Budinoff, Sun and McMains 2020).
+
+| | Off by |
+|---|---|
+| ABS, all 33, with the curl and how rough a flat plate is (0.21 mm) fitted to them | 0.07 mm (root mean square), 0.14 mm at worst |
+| ABS, the 9 kinds 140 mm long, with both fitted only to the shorter ones | 0.08 mm, where they rose 0.7 to 1.1 mm |
+| PLA, thin plates 140 and 170 mm long, whose curl is fitted to them | under 7% |
+
+The rule itself, the same for every layer above 4.5 mm, was found on the ABS plates. PLA plates 15 mm high were measured
+to rise much less than thin ones and hardly more when longer; here they rise 0.26 mm where a thin one rises 0.91.
+In the paper of 2020 the two formulas from physics it tried were off by 0.78 and 0.51 mm, and "so much for each
+millimetre of length" by 0.14 mm, on 24 of these ABS plates and its own PLA ones. Layers of 0.18 mm curl a little less
+than ones of 0.25 mm; that is not told. No other shape was checked.
+[tests/warp.rs](crates/strainworks/tests/warp.rs) has the numbers.
 
 `just strainworks check` runs all but the longest of these, and the WebAssembly in Node against the command line; `just
 strainworks browser` runs the page in Chromium. No part of any other shape, no adaptive cubic and no TPU has
@@ -210,13 +252,13 @@ been checked against a print yet, and PETG and breaks across the layers only aga
   rounded corner cures it.
 - **Time, heat and wear.** Plastic creeps under a steady load, softens in a hot car and tires.
 - **Parts that touch.** Pieces that only rest on each other are not joined, and nothing stops them passing through.
-- **Warping** as a part cools on the bed. It is planned.
+- **Whether a corner comes off the bed** while it prints. `warp` is about the part once it is off.
 
 ## What adaptive cubic costs
 
-The same percentage is less plastic: even at the surface the slicer lays only about 0.74 of what is asked for. A PLA beam
-of 200 × 24 × 24 mm, held at one end and pushed at the other, with two lines of wall, reckoned here and weighed by Bambu
-Studio:
+The same percentage is less plastic: even at the surface the slicer lays only about 0.74 of what is asked for. A PLA
+beam of 200 × 24 × 24 mm, held at one end and pushed at the other, with two lines of wall, reckoned here and weighed by
+Bambu Studio:
 
 | | Weighs | Bends under 20 N | Starts to give at |
 |---|---|---|---|
@@ -249,10 +291,10 @@ LAMINAX publishes its numbers for the same 28 prints, from the G-code of each. O
 | Strength, 7 Sarajevo bars | -20 to -43% | -14 to -34% |
 | Bars said to be stronger than they were | 3 | 6, but none by where it starts to give |
 
-So LAMINAX is closer on the bent beams, and StrainWorks on the pulled bars and where they break, from the model and seven
-settings. LAMINAX knows most about a print that is already sliced. Feather takes more kinds of loading, such as parts
-that touch. StrainWorks is for a quick answer while you draw, on a page or in a script, and adds clips and shrinkage.
-No code was taken from any of them.
+So LAMINAX is closer on the bent beams, and StrainWorks on the pulled bars and where they break, from the model and
+seven settings. LAMINAX knows most about a print that is already sliced. Feather takes more kinds of loading, such as
+parts that touch. StrainWorks is for a quick answer while you draw, on a page or in a script, and adds clips and
+shrinkage. No code was taken from any of them.
 
 ## Where the methods are from
 
@@ -263,6 +305,7 @@ No code was taken from any of them.
 - Plastic that gives: von Mises' measure and the deformation theory of plasticity (Hencky, 1924).
 - Skin over infill: that it is weaker, and why, is LAMINAX's finding; the figures here were fitted anew.
 - Between layers, pull and shear are added as squares; the bond takes 1/√3 in shear of what it takes in tension.
+- Warping: that more shrinkage higher up is what curls a print is in Armillotta and others, 2018, whose formula this is not.
 - Clips: the cantilever and friction formulas, and the 60% rule for repeated use, of Bayer's snap-fit guide. BASF's also
   allows for a wall that gives under the arm; here the wall is stiff, which overstates the strain.
 

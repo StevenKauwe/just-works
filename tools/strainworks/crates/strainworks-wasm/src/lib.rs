@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 use std::str::FromStr;
 use strainworks::{
-    Bent, Case, Choice, Clip, Fill, Hung, Material, Options, Pair, Part, Push, Region, Size,
+    Bent, Case, Choice, Clip, Fill, Hung, Material, Options, Pair, Part, Push, Region, Size, Warped,
 };
 use wasm_bindgen::prelude::*;
 
@@ -26,6 +26,16 @@ struct Asked {
     cells: Option<usize>,
     compare: Option<bool>,
     breaks: Option<bool>,
+}
+
+/// What `warp` takes.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Lies {
+    material: Option<Plastic>,
+    fill: Option<Fill>,
+    cell: Option<f64>,
+    cells: Option<usize>,
 }
 
 /// A material by name, or all of its figures.
@@ -75,6 +85,22 @@ impl Model {
         to_js(&ways.map_err(told)?)
     }
 
+    /// See how it curls once it is off the bed: `{material, fill, cell, cells}`, any of them, as for `bend`.
+    pub async fn warp(&self, options: JsValue, device: Option<String>) -> Result<Warp, JsError> {
+        let part = Rc::clone(&self.0);
+        let asked: Lies = serde_wasm_bindgen::from_value(options)?;
+        let usual = Options::default();
+        let options = Options {
+            cell: asked.cell,
+            cells: asked.cells.unwrap_or(usual.cells),
+            ..usual
+        };
+        let (material, fill) = (plastic(asked.material)?, asked.fill.unwrap_or_default());
+        let warped = part.warp(&material, &fill, &options, choice(device)?).await;
+        let warped = warped.map_err(told)?;
+        Ok(Warp { part, warped })
+    }
+
     /// An STL of it made larger, for a plastic that shrinks by the shares `along` the bed and `across` the layers.
     pub fn scaled(&self, along: f64, across: f64) -> Result<Vec<u8>, JsError> {
         let by = strainworks::factors(Pair { along, across });
@@ -118,8 +144,15 @@ pub struct Bend {
     bent: Bent,
 }
 
+/// A part that curled. Call `free()` when done with it.
+#[wasm_bindgen]
+pub struct Warp {
+    part: Rc<Part>,
+    warped: Warped,
+}
+
 /// Triangles to draw: nine numbers to each in `positions`, and for every corner in `share` the strain there as a share
-/// of what the plastic takes once.
+/// of what the plastic takes once; or for a part that curled, how far it rises as a share of where it rises most.
 #[wasm_bindgen(getter_with_clone)]
 pub struct Shape {
     pub positions: Vec<f32>,
@@ -130,27 +163,46 @@ pub struct Shape {
 impl Bend {
     /// The report of the README, as plain objects, with the `device` that ran.
     pub fn report(&self) -> Result<JsValue, JsError> {
-        #[derive(Serialize)]
-        struct Ran<'a> {
-            #[serde(flatten)]
-            report: &'a strainworks::Report,
-            device: &'a strainworks::Ran,
-        }
-        to_js(&Ran {
-            report: &self.bent.report,
-            device: &self.bent.device,
-        })
+        told_with(&self.bent.report, &self.bent.device)
     }
 
     /// Its shape with the movements made `scale` times as large: 1 is what happens, 0 is at rest. The triangles come in
     /// the same order whatever the scale.
     pub fn shape(&self, scale: f64) -> Shape {
-        let shape = self.bent.shape(self.part.triangles(), scale);
+        self.bent.shape(self.part.triangles(), scale).into()
+    }
+}
+
+#[wasm_bindgen]
+impl Warp {
+    /// The report of the README, as plain objects, with the `device` that ran.
+    pub fn report(&self) -> Result<JsValue, JsError> {
+        told_with(&self.warped.report, &self.warped.device)
+    }
+
+    /// Its shape on a table, curled `scale` times as far as it does.
+    pub fn shape(&self, scale: f64) -> Shape {
+        self.warped.shape(self.part.triangles(), scale).into()
+    }
+}
+
+impl From<strainworks::Shape> for Shape {
+    fn from(shape: strainworks::Shape) -> Shape {
         Shape {
             positions: shape.positions,
             share: shape.share,
         }
     }
+}
+
+fn told_with(report: &impl Serialize, device: &strainworks::Ran) -> Result<JsValue, JsError> {
+    #[derive(Serialize)]
+    struct Ran<'a, R> {
+        #[serde(flatten)]
+        report: &'a R,
+        device: &'a strainworks::Ran,
+    }
+    to_js(&Ran { report, device })
 }
 
 /// Check a clip: `{length, thickness, width, catch}` in mm, and any of the README's other sizes.
@@ -188,6 +240,13 @@ pub fn measured(material: JsValue, lying: JsValue, standing: JsValue) -> Result<
     let lying: Option<Hung> = serde_wasm_bindgen::from_value(lying)?;
     let standing: Option<Hung> = serde_wasm_bindgen::from_value(standing)?;
     to_js(&plastic(given)?.measured(lying, standing).map_err(told)?)
+}
+
+/// A material with your printer's curl: how far the ends of the bar printed lying down rise off a flat table, in mm.
+#[wasm_bindgen]
+pub fn curled(material: JsValue, rises: f64) -> Result<JsValue, JsError> {
+    let given: Option<Plastic> = serde_wasm_bindgen::from_value(material)?;
+    to_js(&plastic(given)?.curled(rises).map_err(told)?)
 }
 
 /// The plastics known by name, with where their figures are from.

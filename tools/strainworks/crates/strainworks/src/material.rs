@@ -21,6 +21,10 @@ pub struct Material {
     pub strain_break: Option<Pair>,
     /// How much smaller it is once cooled (0.003 is 0.3%). It differs from spool to spool: measure it.
     pub shrink: Pair,
+    /// How much more a layer shrinks than one a millimetre beneath it, near the bed: what makes a print curl. It is the
+    /// printer's as much as the plastic's. Without it nothing is said of curling.
+    #[serde(default)]
+    pub curl: Option<f64>,
     /// Friction against the same plastic.
     pub friction: f64,
     /// Where the figures are from, and which are estimates.
@@ -44,26 +48,34 @@ const OFTEN: f64 = 0.6;
 
 impl Material {
     /// The names [`Material::named`] knows.
-    pub const NAMES: [&str; 3] = ["pla", "petg", "tpu"];
+    pub const NAMES: [&str; 4] = ["pla", "petg", "abs", "tpu"];
 
-    /// A plastic by name: `pla`, `petg` or `tpu` (a hard one, 68D).
+    /// A plastic by name: `pla`, `petg`, `abs` or `tpu` (a hard one, 68D).
     pub fn named(name: &str) -> Option<Material> {
         // Strain once: strength over stiffness, both from the data sheet. The real curve bends over before it
         // breaks, so this is on the safe side.
-        let made =
-            |name: &str, young: Pair, poisson, once: Pair, last, shrink, friction, source: &str| {
-                Material {
-                    name: name.into(),
-                    young,
+        let made = |name: &str,
+                    young: Pair,
                     poisson,
-                    strain_often: pair(once.along * OFTEN, once.across * OFTEN),
-                    strain_once: once,
-                    strain_break: last,
-                    shrink: pair(shrink, shrink),
+                    once: Pair,
+                    last,
+                    shrink,
+                    curl,
                     friction,
-                    source: source.into(),
-                }
-            };
+                    source: &str| {
+            Material {
+                name: name.into(),
+                young,
+                poisson,
+                strain_often: pair(once.along * OFTEN, once.across * OFTEN),
+                strain_once: once,
+                strain_break: last,
+                shrink: pair(shrink, shrink),
+                curl,
+                friction,
+                source: source.into(),
+            }
+        };
         Some(match name.to_ascii_lowercase().as_str() {
             "pla" => made(
                 "PLA",
@@ -72,9 +84,11 @@ impl Material {
                 pair(39.0 / 2680.0, 39.0 / 2680.0),
                 Some(pair(0.122, 0.075)),
                 0.003,
+                Some(2.4e-4),
                 0.45,
-                "stiffness and strength: Bambu PLA Basic data sheet V2.0 (solid, annealed specimens); shrinkage, \
-                 friction and Poisson's ratio: estimates",
+                "stiffness and strength: Bambu PLA Basic data sheet V2.0 (solid, annealed specimens); curling: \
+                 plates of Budinoff and others 2020, on an open printer; shrinkage, friction and Poisson's ratio: \
+                 estimates",
             ),
             "petg" => made(
                 "PETG",
@@ -83,9 +97,23 @@ impl Material {
                 pair(34.0 / 1810.0, 23.0 / 1540.0),
                 Some(pair(0.086, 0.051)),
                 0.004,
+                Some(2.5e-4),
                 0.45,
-                "stiffness and strength: Bambu PETG HF data sheet V1.0 (solid specimens); shrinkage, friction and \
-                 Poisson's ratio: estimates",
+                "stiffness and strength: Bambu PETG HF data sheet V1.0 (solid specimens); curling, shrinkage, \
+                 friction and Poisson's ratio: estimates",
+            ),
+            "abs" => made(
+                "ABS",
+                pair(1880.0, 1590.0),
+                0.35,
+                pair(41.0 / 1880.0, 32.0 / 1590.0),
+                Some(pair(0.105, 0.047)),
+                0.006,
+                Some(2.8e-4),
+                0.45,
+                "stiffness (in bending) and strength: Bambu ABS data sheet V2.0 (solid, annealed specimens); curling: \
+                 plates of Armillotta and others 2018, in a chamber at 75 °C, and more without one; shrinkage, \
+                 friction and Poisson's ratio: estimates",
             ),
             "tpu" => made(
                 "TPU",
@@ -94,6 +122,7 @@ impl Material {
                 pair(0.10, 0.05),
                 None,
                 0.008,
+                None,
                 0.6,
                 "stiffness: Bambu TPU for AMS data sheet V1.0 (68D, solid specimens); everything else: estimates. \
                  Softer TPU (95A) is many times less stiff",
@@ -146,6 +175,11 @@ impl Material {
             .all(|s| (-0.2..0.2).contains(s))
         {
             return Err(crate::Error::new("shrinkage must be within 20%"));
+        }
+        if self.curl.is_some_and(|c| !(0.0..0.01).contains(&c)) {
+            return Err(crate::Error::new(
+                "a layer may shrink by at most 1% more for each millimetre: `curl` is from 0 to 0.01",
+            ));
         }
         Ok(())
     }
