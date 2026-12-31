@@ -1,7 +1,13 @@
-#!/usr/bin/env -S uv run --quiet --script
+#!/usr/bin/env -S uv run --script --locked --quiet
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.10,<3.13"
 # dependencies = ["kokoro==0.9.4", "safetensors", "torch"]
+# [tool.uv]
+# exclude-newer = "7 days"
+# # docopt, under kokoro, has no wheel: what builds it is pinned to an exact version.
+# build-constraint-dependencies = [
+#     "setuptools==84.2.1",
+# ]
 # ///
 """PyTorch reference outputs for crates/tts/tests/reference.rs.
 

@@ -1,7 +1,15 @@
-#!/usr/bin/env -S uv run --script --quiet
+#!/usr/bin/env -S uv run --script --locked --quiet
 # /// script
 # requires-python = ">=3.12"
 # dependencies = ["opf @ git+https://github.com/openai/privacy-filter@f7f00ca7fb869683eb732c010299d901457f19c3"]
+# [tool.uv]
+# exclude-newer = "7 days"
+# # opf is built from source: what builds it (its build-system.requires) is pinned to exact versions.
+# build-constraint-dependencies = [
+#     "setuptools==84.2.1",
+#     "wheel==0.48.0",
+#     "packaging==26.4",
+# ]
 # ///
 """Refuse text that should not be public: secrets, personal data, private paths and names, and meta-documents.
 
@@ -17,6 +25,10 @@ Three layers, all local:
 
 Who made a commit is published with it, so its author and committer addresses must pass the same email rule.
 
+What this installs and loads is pinned: the packages, with their hashes, in privacy-check.py.lock beside it (after
+changing the header, `uv lock --script scripts/privacy-check.py`; with `--upgrade` to move to newer ones), what builds
+opf by version in the header, and the model, with its hashes, below.
+
 A finding that is meant to be public goes in `.privacy-allow`: one regular expression per line, matched against the
 whole flagged text, case-insensitive.
 
@@ -31,10 +43,13 @@ whole flagged text, case-insensitive.
 """
 
 import argparse
+import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 MAX_BYTES = 1_000_000
@@ -46,6 +61,18 @@ META_FILE = re.compile(r'(^|/)(HANDOFF|HANDOVER|NOTES|SCRATCH|DECISIONS|SESSION)
                        re.I)
 META_PHRASE = re.compile(r'\b(on this (Mac|laptop)|in-flight code|project-thread-[a-z0-9]+|handoff from|'
                          r'decision log|brief to hand to|no push or merge|candidate branch)\b', re.I)
+# Hashes by the thousand, nothing a person wrote: the rules read them, the model does not.
+LOCK = re.compile(r'\.py\.lock$')
+
+# The model: openai/privacy-filter on Hugging Face at one commit, and what each of its files must hash to.
+MODEL_REPO = 'openai/privacy-filter'
+MODEL_REVISION = '7ffa9a043d54d1be65afb281eddf0ffbe629385b'
+MODEL_FILES = {
+    'config.json': '048a20604a3622de208d30df57cd5424bb583639b9ba20ddd7da593d3f89a248',
+    'dtypes.json': 'e936acb3d039b35ec55438af2fffd424a53c7685b895775c186b26c7df79fcc7',
+    'model.safetensors': '9c262cbe68a0c8a50590a648ef8341a2b7d3be1fa11dfb79893fe0b03ce57b5c',
+    'viterbi_calibration.json': 'bbc8611ef08a55ed72d64856cbbbb9a91db8dfa881f0a92e2afbad6e4bbc775a',
+}
 
 
 def git(*args):
@@ -175,6 +202,55 @@ def check(files, terms, allow):
     return findings
 
 
+def unmatched(folder):
+    """The model files that are not in `folder` as pinned."""
+    wrong = []
+    for name, pinned in MODEL_FILES.items():
+        path = folder / name
+        if path.is_file():
+            with path.open('rb') as file:
+                if hashlib.file_digest(file, 'sha256').hexdigest() == pinned:
+                    continue
+        wrong.append(name)
+    return wrong
+
+
+def model_folder():
+    """The checked model. The folder gets this name only after every file in it matched, so a later run can trust the
+    name instead of hashing 2.8 GB on every commit."""
+    home = Path.home() / '.opf'
+    folder = home / f'privacy_filter-{MODEL_REVISION}'
+    if folder.is_dir():
+        return folder
+    home.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='unchecked-', dir=home) as unchecked:
+        new = Path(unchecked) / 'original'  # the model's folder in its repository
+        # Where opf itself downloads to: copied to save a download when it is there, never written to.
+        theirs = home / 'privacy_filter'
+        if all((theirs / name).is_file() for name in MODEL_FILES):
+            new.mkdir()
+            for name in MODEL_FILES:
+                if sys.platform == 'darwin':  # a clone: no second 2.8 GB on disk
+                    subprocess.run(['cp', '-c', theirs / name, new / name], check=True)
+                else:
+                    shutil.copyfile(theirs / name, new / name)
+        if unmatched(new):
+            from huggingface_hub import snapshot_download
+
+            print(f'privacy-check: downloading the model (2.8 GB) to {folder}', file=sys.stderr)
+            shutil.rmtree(new, ignore_errors=True)
+            snapshot_download(MODEL_REPO, revision=MODEL_REVISION, local_dir=unchecked,
+                              allow_patterns=[f'original/{name}' for name in MODEL_FILES])
+            if wrong := unmatched(new):
+                sys.exit(f'privacy-check: the downloaded model is not the pinned one: {", ".join(wrong)}')
+        try:
+            new.rename(folder)
+        except OSError:
+            if not folder.is_dir():  # else another commit got there first
+                raise
+    return folder
+
+
 def model_check(files, allow):
     if os.environ.get('CLAUDE_CODE_REMOTE') == 'true':
         print('privacy-check: cloud session, so the Privacy Filter model is left to local commits', file=sys.stderr)
@@ -184,10 +260,10 @@ def model_check(files, allow):
 
     os.environ.setdefault('OPF_MOE_TRITON', '0')  # Triton does not run on a Mac; opf turns it on for any GPU
     device = 'mps' if torch.backends.mps.is_available() else 'cpu'
-    redactor = OPF(device=device, context_window_length=4096)
+    redactor = OPF(model=model_folder(), device=device, context_window_length=4096)
     findings = []
     for path, lines in files:
-        if SKIP.search(path) or not lines:
+        if SKIP.search(path) or LOCK.search(path) or not lines:
             continue
         text = '\n'.join(t for _, t in lines)
         starts, pos = [], 0
