@@ -377,3 +377,49 @@ fn dot(a: &[f32], b: &[f32]) -> f64 {
         .iter()
         .sum()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Fill, Material};
+
+    /// Each coarser copy is the one above it seen through the way up: its force is that of the movements taken up,
+    /// taken back down. A block of boxes held at one end, large enough for two copies.
+    #[test]
+    fn coarser_copies_push_back_as_the_part_does() {
+        let boxes: Vec<[u32; 3]> = (0..6)
+            .flat_map(|z| (0..24).flat_map(move |y| (0..24).map(move |x| [x, y, z])))
+            .collect();
+        let grid = Grid::new(&boxes);
+        let free: Vec<f32> = grid
+            .nodes
+            .iter()
+            .flat_map(|n| [if n[0] == 0 { 0.0 } else { 1.0 }; 3])
+            .collect();
+        let element = Element::new(&Material::named("pla").unwrap(), [1.0; 3], &Fill::default());
+        let stiff = vec![[0.4, 0.6]; boxes.len()];
+        let straight = [[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]];
+        let turns = straight.repeat(boxes.len());
+        let problem = Problem::new(&grid, &stiff, &element, &turns, &free);
+        let levels = &problem.levels.levels;
+        assert!(levels.len() >= 2, "{} levels", levels.len());
+        for (l, level) in levels.iter().enumerate() {
+            let n = level.ties.rows() * 6;
+            let x: Vec<f32> = (0..n)
+                .map(|i| (i * 7919 % 1009) as f32 / 1009.0 - 0.5)
+                .collect();
+            let mut got = vec![0f32; n];
+            level.ties.times(&x, &mut got);
+            let mut up = vec![0f32; level.up.rows() * level.up.size[0]];
+            level.up.times(&x, &mut up);
+            let mut force = vec![0f32; up.len()];
+            problem.force(l, &up, &mut force);
+            let mut want = vec![0f32; n];
+            level.down.times(&force, &mut want);
+            let most = want.iter().fold(0f32, |m, v| m.max(v.abs()));
+            let apart = (got.iter().zip(&want)).fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+            // Single precision: measured 4e-7 of the largest.
+            assert!(apart <= 1e-5 * most, "level {l}: {apart} of {most}");
+        }
+    }
+}
