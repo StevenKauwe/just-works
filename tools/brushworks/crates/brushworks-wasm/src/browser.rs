@@ -62,7 +62,7 @@ pub async fn paint_shapes(
     on_step: Option<js_sys::Function>,
 ) -> Result<JsValue, JsError> {
     let o = Options::from_json(&options_json).map_err(|e| JsError::new(&e))?;
-    let marks = scene::decode(&marks);
+    let marks = scene::decode(&marks).map_err(|e| JsError::new(&e))?;
     let mut reveal = |k: usize, pixels: &[u8]| {
         if let Some(f) = &on_step {
             let _ = f.call3(
