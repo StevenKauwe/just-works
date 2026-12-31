@@ -251,27 +251,51 @@ fn the_gpu_agrees_with_the_cpu() {
     part.extend(block([0.0, 8.0, 1.0], [15.0, 11.0, 6.0]));
     let part = Part::new(part).unwrap();
     let m = Material::named("petg").unwrap();
-    let mut push = case("x=min", "near=30,3,1,4", DOWN, Push::Newtons(20.0));
-    push.fill = Fill {
-        infill: 0.4,
-        pattern: Pattern::Grid,
-        walls: 0.9,
-        ..Fill::default()
-    };
     let options = Options {
         breaks: true,
         ..cells(0.75)
     };
-    let [cpu, gpu] = [Choice::Cpu, Choice::Gpu]
-        .map(|device| pollster::block_on(part.bend(&m, &push, &options, device)).unwrap());
-    assert!(matches!(gpu.device, strainworks::Ran::Gpu { .. }));
-    let apart = (gpu.report.moved / cpu.report.moved - 1.0).abs();
-    let strain = (gpu.report.stretched.strain / cpu.report.stretched.strain - 1.0).abs();
-    println!("apart: movement {apart:.1e}, strain {strain:.1e}");
-    assert!(apart < 5e-4 && strain < 2e-3, "{apart} {strain}");
-    let [cpu, gpu] = [cpu, gpu].map(|b| b.report.breaks.unwrap().force);
-    println!("breaks at {cpu:.2} N and {gpu:.2} N");
-    assert!((gpu / cpu - 1.0).abs() < 2e-3, "{gpu} {cpu}");
+    for pattern in [Pattern::Grid, Pattern::AdaptiveCubic] {
+        let mut push = case("x=min", "near=30,3,1,4", DOWN, Push::Newtons(20.0));
+        push.fill = Fill {
+            infill: 0.4,
+            pattern,
+            walls: 0.9,
+            ..Fill::default()
+        };
+        let [cpu, gpu] = [Choice::Cpu, Choice::Gpu]
+            .map(|device| pollster::block_on(part.bend(&m, &push, &options, device)).unwrap());
+        assert!(matches!(gpu.device, strainworks::Ran::Gpu { .. }));
+        let apart = (gpu.report.moved / cpu.report.moved - 1.0).abs();
+        let strain = (gpu.report.stretched.strain / cpu.report.stretched.strain - 1.0).abs();
+        println!("apart: movement {apart:.1e}, strain {strain:.1e}");
+        assert!(apart < 5e-4 && strain < 2e-3, "{apart} {strain}");
+        let [cpu, gpu] = [cpu, gpu].map(|b| b.report.breaks.unwrap().force);
+        println!("breaks at {cpu:.2} N and {gpu:.2} N");
+        assert!((gpu / cpu - 1.0).abs() < 2e-3, "{gpu} {cpu}");
+    }
+}
+
+/// A thick block squeezed: adaptive cubic is emptier in its middle than cubic, and so softer, but not by as much as a
+/// block that is as thin as that all through.
+#[test]
+fn adaptive_cubic_is_softer_than_cubic() {
+    let part = block([0.0; 3], [60.0, 50.0, 40.0]);
+    let m = Material::named("pla").unwrap();
+    let moved = |infill, pattern| {
+        let mut push = case("z=min", "z=max", DOWN, Push::Newtons(1000.0));
+        push.fill = Fill {
+            infill,
+            pattern,
+            ..Fill::default()
+        };
+        bend(&part, &m, &push, &cells(2.0)).report.moved
+    };
+    let cubic = moved(0.3, Pattern::Cubic);
+    let adaptive = moved(0.3, Pattern::AdaptiveCubic);
+    let half = moved(0.12, Pattern::Cubic);
+    println!("{cubic:.5} {adaptive:.5} {half:.5}");
+    assert!(cubic * 1.2 < adaptive && adaptive < half);
 }
 
 /// A solid bar pulled: it breaks when all of its middle gives, a little after its most strained place does.

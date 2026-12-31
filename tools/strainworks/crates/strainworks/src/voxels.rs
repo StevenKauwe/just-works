@@ -161,6 +161,14 @@ impl Voxels {
                     *soft = 0.0;
                 }
             }
+            if fill.pattern == Pattern::AdaptiveCubic {
+                let parts = fill::adaptive(&voxels, fill);
+                for ([sound, soft], part) in voxels.stiff.iter_mut().zip(parts) {
+                    let [solid, own] = fill.thinner(part).map(|v| v as f32);
+                    *sound += *soft * solid;
+                    *soft *= own;
+                }
+            }
             voxels.wall = fill.wall(size) as f32;
         }
         Ok(voxels)

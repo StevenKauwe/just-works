@@ -134,7 +134,7 @@ struct Load {
     /// How much of the inside is plastic, in percent, as in the slicer: 100 is solid.
     #[arg(long, default_value_t = 15.0)]
     infill: f64,
-    /// The way the lines of the infill run, as in the slicer: grid, triangles, cubic or gyroid. Take gyroid for one that
+    /// The way the lines of the infill run, as in the slicer: grid, triangles, cubic, adaptive-cubic or gyroid. Take gyroid for one that
     /// isn't here.
     #[arg(long, default_value = "gyroid")]
     pattern: Pattern,

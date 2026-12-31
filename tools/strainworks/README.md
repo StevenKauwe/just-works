@@ -35,8 +35,9 @@ for a mistake in the command. `bend` keeps `report.json` and the bent shape, `be
 `--hold` can be given several times. `--toward` is `-z`, `+x` or `1,0,-2`. The push is `--newtons`, or `--mm` to move
 the place so far and see what force that takes. The model lies the way it is printed: its layers are flat in x and y.
 
-`--infill` (15%), `--pattern` (`grid`, `triangles`, `cubic` or `gyroid`, which also stands for any other), `--walls` (0.85 mm), `--skins` (1 mm, top and bottom), `--layer` (0.2 mm) and `--line` (0.45 mm) say
-how it is filled, as in the slicer. What is thinner than its walls is solid, and `--infill 100` is solid all through.
+`--infill` (15%), `--pattern` (`grid`, `triangles`, `cubic`, `adaptive-cubic` or `gyroid`, which also stands
+for any other), `--walls` (0.85 mm), `--skins` (1 mm, top and bottom), `--layer` (0.2 mm) and `--line` (0.45 mm) say how
+it is filled, as in the slicer. What is thinner than its walls is solid, and `--infill 100` is solid all through.
 
 `ways` does the same with x, y and z up from the bed in turn, and says which holds the hardest push. It looks at
 strength alone: supports and overhangs are yours to weigh.
@@ -141,7 +142,9 @@ for: shrinkage, and contour and hole compensation. Use either the slicer's setti
    lines through it. Overlapping shells are one solid.
 2. **Balance.** Each box resists as an 8-corner brick that can also curve, so a wall one box thick still bends rightly,
    and is stiffer along the layers than across. Grid, triangles and cubic infill are families of thin walls, each stiff
-   only in its own plane; gyroid counts as its density squared of solid plastic, the law of foams. The first layer over
+   only in its own plane; gyroid counts as its density squared of solid plastic, the law of foams. Adaptive cubic is
+   cubic whose cubes are twice as large, again and again, the further they are from the surface: they are laid out as
+   the slicer does it, and each box is as stiff as the walls it has left. The first layer over
    infill is laid in the air between its lines, so 0.8 of its thickness is left out, and up to a layer more the further
    its lines hang. Conjugate gradients find the movements at
    which every corner is in balance, helped by coarser and coarser copies of the part (smoothed-aggregation multigrid).
@@ -167,6 +170,7 @@ friction formula of the design guides.
 | A quarter ring (curved-beam formula) | under 4% |
 | How much longer a longer bar with walls, skins and 30% infill gets (the three side by side) | under 1% |
 | The GPU against the CPU | under 0.001% |
+| How much infill adaptive cubic has next to cubic, in four blocks at 15 and 30%, against what Bambu Studio slices | 1 to 8% less |
 
 
 ### Against real prints
@@ -191,8 +195,8 @@ Bars: Pandžić, Hodžić and Kadrić 2021, Pandžić and Hodžić 2021, Gonabad
 [tests/prints.rs](crates/strainworks/tests/prints.rs) has every number and prints the whole table.
 
 `just strainworks check` runs all but the longest of these, and the WebAssembly in Node against the command line; `just
-strainworks browser` runs the page in Chromium. No part of any other shape and no TPU has been checked
-yet, and PETG and breaks across the layers only against the makers' solid bars.
+strainworks browser` runs the page in Chromium. No part of any other shape, no adaptive cubic and no TPU has
+been checked against a print yet, and PETG and breaks across the layers only against the makers' solid bars.
 
 ## What it can't know
 
@@ -207,6 +211,22 @@ yet, and PETG and breaks across the layers only against the makers' solid bars.
 - **Time, heat and wear.** Plastic creeps under a steady load, softens in a hot car and tires.
 - **Parts that touch.** Pieces that only rest on each other are not joined, and nothing stops them passing through.
 - **Warping** as a part cools on the bed. It is planned.
+
+## What adaptive cubic costs
+
+The same percentage is less plastic: even at the surface the slicer lays only about 0.74 of what is asked for. A PLA beam
+of 200 × 24 × 24 mm, held at one end and pushed at the other, with two lines of wall, reckoned here and weighed by Bambu
+Studio:
+
+| | Weighs | Bends under 20 N | Starts to give at |
+|---|---|---|---|
+| Cubic, 15% | 39.1 g | 2.26 mm | 102 N |
+| Adaptive cubic, 15% | 34.2 g | 2.42 mm | 93 N |
+| Cubic, 30% | 57.5 g | 1.76 mm | 133 N |
+| Adaptive cubic, 30% | 45.9 g | 2.04 mm | 113 N |
+
+It suits parts that bend, whose middle does little. Where a push goes straight through the infill, as on the middle of a
+thick block's top, that block gives 1.7 times as far at 15% and 3 times at 30%.
 
 ## Next to other tools
 

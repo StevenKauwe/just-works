@@ -13,29 +13,32 @@ pub enum Pattern {
     Triangles,
     /// Three ways as well, leaning so that they make cubes that stand on a corner.
     Cubic,
+    /// The same cubes, twice as large again and again the further they are from the surface.
+    AdaptiveCubic,
     /// Curved sheets, about as stiff every way. Also the one to take for a pattern that isn't here.
     #[default]
     Gyroid,
 }
 
 impl Pattern {
-    pub const NAMES: [&str; 4] = ["grid", "triangles", "cubic", "gyroid"];
+    pub const NAMES: [&str; 5] = ["grid", "triangles", "cubic", "adaptive-cubic", "gyroid"];
 
     /// Which way each of its families of walls faces.
     fn faces(self) -> Vec<[f64; 3]> {
-        let around = |ways: u32, turn: f64, up: f64| {
+        let around = |ways: u32, first: f64, turn: f64, up: f64| {
             (0..ways)
                 .map(|n| {
-                    let angle = (45.0 + turn * f64::from(n)).to_radians();
+                    let angle = (first + turn * f64::from(n)).to_radians();
                     let flat = (1.0 - up * up).sqrt();
                     [flat * angle.cos(), flat * angle.sin(), up]
                 })
                 .collect()
         };
         match self {
-            Pattern::Grid => around(2, 90.0, 0.0),
-            Pattern::Triangles => around(3, 60.0, 0.0),
-            Pattern::Cubic => around(3, 120.0, 1.0 / 3f64.sqrt()),
+            Pattern::Grid => around(2, 45.0, 90.0, 0.0),
+            Pattern::Triangles => around(3, 45.0, 60.0, 0.0),
+            Pattern::Cubic => around(3, 15.0, 120.0, 1.0 / 3f64.sqrt()),
+            Pattern::AdaptiveCubic => around(3, 90.0, 120.0, 1.0 / 3f64.sqrt()),
             Pattern::Gyroid => Vec::new(),
         }
     }
@@ -48,6 +51,7 @@ impl std::str::FromStr for Pattern {
             "grid" => Pattern::Grid,
             "triangles" => Pattern::Triangles,
             "cubic" => Pattern::Cubic,
+            "adaptive-cubic" => Pattern::AdaptiveCubic,
             "gyroid" => Pattern::Gyroid,
             _ => {
                 return Err(Error::new(format!(
@@ -63,7 +67,8 @@ impl std::str::FromStr for Pattern {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Fill {
-    /// How much of the inside is plastic: 0.15 is 15%, 1 is solid.
+    /// How much of the inside is plastic: 0.15 is 15%, 1 is solid. The figure set in the slicer: adaptive cubic is
+    /// thinner than that, even at the surface.
     pub infill: f64,
     pub pattern: Pattern,
     /// How thick the solid walls are at its sides, in mm: lines times their width.
@@ -97,6 +102,10 @@ impl Default for Fill {
             layer: 0.2,
         }
     }
+}
+
+fn soft(dense: f64) -> f64 {
+    dense.powi(2).max(1e-3)
 }
 
 impl Fill {
@@ -136,10 +145,32 @@ impl Fill {
         Ok(())
     }
 
+    /// How much of the inside is plastic where that is most. Slicers draw adaptive cubic with its walls three line widths
+    /// apart over the infill that was asked for, and leave out that the walls lean and that lines have round sides.
+    pub(crate) fn dense(&self) -> f64 {
+        if self.pattern != Pattern::AdaptiveCubic || self.infill >= 1.0 {
+            return self.infill;
+        }
+        let round = 1.0 - (1.0 - std::f64::consts::FRAC_PI_4) * (self.layer / self.line).min(1.0);
+        self.infill * (2f64 / 3.0).sqrt() * round
+    }
+
     /// The stiffness of the infill as a share of solid plastic's: its density squared, the law of foams and lattices
     /// whose struts bend (Gibson and Ashby). Never quite nothing, so that the inside of a hollow part stays joined.
     pub(crate) fn stiffness(&self) -> f64 {
-        self.infill.powi(2).max(1e-3)
+        soft(self.dense())
+    }
+
+    /// How much of solid plastic and of the [`Fill::pattern`] make infill with only `part` of the walls: as stiff in its
+    /// walls as there are of them, and otherwise by the square law. The first may be a little less than nothing.
+    pub(crate) fn thinner(&self, part: f64) -> [f64; 2] {
+        let walls = |dense: f64| (1.0 - soft(dense)) * dense;
+        let (all, own) = (self.dense(), self.dense() * part);
+        if all == 0.0 {
+            return [0.0, 1.0];
+        }
+        let share = walls(own) / walls(all);
+        [soft(own) - share * soft(all), share]
     }
 
     /// The infill's stiffness against strain, where solid plastic's is `solid`, or nothing where it is only
@@ -152,7 +183,7 @@ impl Fill {
         }
         let soft = self.stiffness();
         let mut all = solid.map(|row| row.map(|c| c * soft));
-        let share = (1.0 - soft) * self.infill / faces.len() as f64;
+        let share = (1.0 - soft) * self.dense() / faces.len() as f64;
         for face in &faces {
             // The strains that a wall's neighbours don't hinder: stretching and sliding across its own thickness.
             let free: [[f64; 6]; 3] =
@@ -179,7 +210,7 @@ impl Fill {
     /// How far a line printed over the infill hangs before it meets the next below, halved, in mm. Half of the infill's
     /// lines run each way, so they are twice as far apart as if all were side by side.
     fn hangs(&self) -> f64 {
-        self.line / self.infill
+        self.line / self.dense()
     }
 
     /// What a box half wall and half infill has for stiffness; less when the walls or skins are thinner than a box.
@@ -188,6 +219,78 @@ impl Fill {
         let soft = self.stiffness();
         soft + (1.0 - soft) * 0.5 * part.min(1.0) * 0.98
     }
+}
+
+/// How much of the walls of adaptive cubic infill there are in each box, next to where they are all there.
+///
+/// Slicers cut the space around a part's middle into eight cubes that stand on a corner, and each cube that the part's
+/// surface runs through into eight again, down to the smallest. A cube's own cuts are the infill's walls. So the walls
+/// of the smallest cubes are half of all, of those twice as large a quarter, and so on.
+pub(crate) fn adaptive(voxels: &Voxels, fill: &Fill) -> Vec<f64> {
+    use rayon::prelude::*;
+    use std::collections::HashSet;
+    let faces = Pattern::AdaptiveCubic.faces();
+    let (dims, size) = (voxels.dims, voxels.size);
+    // In the smallest cubes, from the middle of the part.
+    let least = 2.0 * 3.0 * fill.line / fill.infill;
+    let cube = |at: [f64; 3]| -> [i32; 3] {
+        let from: [f64; 3] = std::array::from_fn(|k| (at[k] - dims[k] as f64 / 2.0) * size[k]);
+        std::array::from_fn(|n| {
+            let along: f64 = faces[n].iter().zip(from).map(|(f, x)| f * x).sum();
+            (along / least).floor() as i32
+        })
+    };
+    let there = |at: [i64; 3]| {
+        let on = (0..3).all(|k| (0..dims[k] as i64).contains(&at[k]));
+        let key = |[i, j, k]: [u32; 3]| (k, j, i);
+        on && (voxels.at)
+            .binary_search_by_key(&key(at.map(|a| a as u32)), |a| key(*a))
+            .is_ok()
+    };
+    // The cubes that the outer faces of the outermost boxes have a corner in.
+    let mut cut: HashSet<[i32; 3]> = voxels
+        .at
+        .par_iter()
+        .flat_map_iter(|at| {
+            let faces = (0..6).filter(|face| {
+                let mut next = at.map(i64::from);
+                next[face / 2] += (face % 2) as i64 * 2 - 1;
+                !there(next)
+            });
+            let corners = faces.flat_map(|face| {
+                (0..4).map(move |corner| {
+                    let mut p = at.map(f64::from);
+                    p[face / 2] += (face % 2) as f64;
+                    p[(face / 2 + 1) % 3] += f64::from(corner & 1);
+                    p[(face / 2 + 2) % 3] += f64::from(corner >> 1);
+                    p
+                })
+            });
+            corners.map(cube).collect::<Vec<_>>()
+        })
+        .collect();
+    let mut own: Vec<[i32; 3]> = (voxels.at.par_iter())
+        .map(|at| cube(at.map(|a| f64::from(a) + 0.5)))
+        .collect();
+    let mut all = vec![0.0; own.len()];
+    let across = (0..3)
+        .map(|k| (dims[k] as f64 * size[k]).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    let (mut walls, mut wide) = (0.5, least);
+    while wide < across {
+        for (all, own) in all.iter_mut().zip(&own) {
+            if cut.contains(own) {
+                *all += walls;
+            }
+        }
+        cut = cut.iter().map(|c| c.map(|n| n >> 1)).collect();
+        own.par_iter_mut().for_each(|c| *c = c.map(|n| n >> 1));
+        walls /= 2.0;
+        wide *= 2.0;
+    }
+    // Every larger one reaches out of the part.
+    all.iter().map(|all| all + 2.0 * walls).collect()
 }
 
 /// The lines up through a model that `Voxels` measures it by, and where each is inside it.
@@ -408,6 +511,66 @@ mod tests {
         assert!(side > thin / 5.0 && up > thin / 5.0, "{side} {up}");
         for pattern in [Pattern::Grid, Pattern::Triangles, Pattern::Cubic] {
             assert!(young(pattern, 0.999).iter().all(|y| (y - 1.0).abs() < 0.01));
+        }
+    }
+
+    /// Infill of adaptive cubic next to plain cubic's, as Bambu Studio 2 draws them: the width times the length of its
+    /// lines, summed over all layers. (1 to 8% more than here: it also lays bits of line along the walls to hold on to.)
+    #[test]
+    fn adaptive_cubic_is_as_thin_as_the_slicer_makes_it() {
+        for (size, want) in [
+            ([100.0, 80.0, 60.0], [0.710, 0.561]),
+            ([40.0, 40.0, 40.0], [0.744, 0.655]),
+            ([200.0, 24.0, 24.0], [0.750, 0.693]),
+            ([120.0, 30.0, 90.0], [0.723, 0.572]),
+        ] {
+            for (infill, want) in [0.15, 0.3].into_iter().zip(want) {
+                let fill = Fill {
+                    infill,
+                    pattern: Pattern::AdaptiveCubic,
+                    ..Fill::default()
+                };
+                let v = Voxels::new(&block([0.0; 3], size), 1.0, &fill).unwrap();
+                let part = adaptive(&v, &fill);
+                // Those that are infill, by the walls and skins there are.
+                let own: Vec<f64> = (v.at.iter().zip(&part))
+                    .filter(|(at, _)| (0..3).all(|k| (1..v.dims[k] as u32 - 1).contains(&at[k])))
+                    .map(|(_, part)| *part)
+                    .collect();
+                let got = own.iter().sum::<f64>() / own.len() as f64 * fill.dense() / infill;
+                println!("{size:?} {infill}: {got:.3}, sliced {want}");
+                assert!(
+                    (got / want - 1.0).abs() < 0.09,
+                    "{size:?} {infill}: {got}, {want}"
+                );
+            }
+        }
+    }
+
+    /// With all of the walls the pattern is itself, and with fewer it is stiff as one of that density.
+    #[test]
+    fn thinner_infill_is_softer() {
+        let pla = crate::Material::named("pla").unwrap().stiffness();
+        let fill = |infill| Fill {
+            infill,
+            pattern: Pattern::Cubic,
+            ..Fill::default()
+        };
+        assert_eq!(fill(0.2).thinner(1.0), [0.0, 1.0]);
+        let (all, half) = (
+            fill(0.2).pattern(&pla).unwrap(),
+            fill(0.1).pattern(&pla).unwrap(),
+        );
+        let [solid, own] = fill(0.2).thinner(0.5);
+        for r in 0..6 {
+            for c in 0..6 {
+                let got = solid * pla[r][c] + own * all[r][c];
+                assert!(
+                    (got - half[r][c]).abs() < 1e-9 * pla[0][0],
+                    "{got} and {}",
+                    half[r][c]
+                );
+            }
         }
     }
 

@@ -38,7 +38,7 @@ try {
   // The spot is pushed from the middle of the bend, where a bag's strap lies.
   const at = { hold: ["x=min"], push: "near=14,4,6,5", toward: [0, -1, 0], cells: 6000, material: "petg" };
   const flags = ["bend", "hook.stl", "--hold", "x=min", "--push", "near=14,4,6,5", "--toward=-y", "--cells", "6000", "--material", "petg", "--device", "cpu", "--no-store", "--json"];
-  const cases = [[{ newtons: 60, fill: { pattern: "grid" } }, ["--newtons", "60", "--pattern", "grid", "--out", "bent"]], [{ mm: 6 }, ["--mm", "6", "--out", "far"]]];
+  const cases = [[{ newtons: 60, fill: { pattern: "grid" } }, ["--newtons", "60", "--pattern", "grid", "--out", "bent"]], [{ mm: 6, fill: { pattern: "adaptive-cubic" } }, ["--mm", "6", "--pattern", "adaptive-cubic", "--out", "far"]]];
   const printed = Promise.all(cases.map(([, more]) => native(...flags, ...more)));
   for (const [i, [by]] of cases.entries()) {
     const started = performance.now();
