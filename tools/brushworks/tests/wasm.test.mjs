@@ -59,3 +59,29 @@ test("paint_shapes paints flat shapes, showing its steps", async () => {
   assert.deepEqual(steps, [[64 * 36 * 4, 1, 2]], "one step on the way, then the painting");
   await assert.rejects(paint_shapes(marks, '{"width": 0}', null), /above 0/);
 });
+
+
+test("paint_shapes rejects partial records before painting any marks", async () => {
+  const first = [200, 120, 60, 1, 1, 4, 16, 6, 48, 6, 48, 30, 16, 30];
+  const second = [40, 140, 220, 1, 2, 4, 26, 14, 44, 14, 44, 27, 26, 27];
+  const stroke = [240, 240, 240, 16, 1, 2, 4, 2, 20, 18, 44, 22];
+  const options = JSON.stringify({ width: 64, height: 36, steps: 2 });
+  await use_device("cpu");
+  const paint = async (marks, onStep = null) => paint_shapes(new Float32Array(marks), options, onStep);
+  const original = await paint(first);
+  for (const suffix of [
+    second.slice(0, 5), second.slice(0, -1),
+    stroke.slice(0, 7), stroke.slice(0, -1), [99],
+    ...[-1, 0.5, NaN, Infinity].map(n => [1, 2, 3, 0, 2, n]),
+  ]) {
+    let callbacks = 0;
+    await assert.rejects(paint([...first, ...suffix], () => callbacks++), /marks\[1\]:/);
+    assert.equal(callbacks, 0, "an invalid scene must not publish partial frames");
+  }
+  for (const suffix of [second, stroke]) {
+    const complete = await paint([...first, ...suffix]);
+    assert.notDeepEqual(complete.pixels, original.pixels);
+  }
+  assert.deepEqual((await paint(first)).pixels, original.pixels, "a failed request does not affect the next one");
+  assert.equal((await paint([])).pixels.length, 64 * 36 * 4, "an empty scene is not malformed");
+});

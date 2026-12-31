@@ -230,19 +230,26 @@ pub fn encode(marks: &[Mark]) -> Vec<f32> {
     v
 }
 
-pub fn decode(mut v: &[f32]) -> Vec<Mark> {
+/// Read a complete page-mark buffer. A malformed record must not silently paint a prefix of the scene.
+pub fn decode(mut v: &[f32]) -> Result<Vec<Mark>, String> {
     let mut out = vec![];
-    while v.len() >= 6 {
-        let col = [v[0], v[1], v[2]].map(f64::from);
-        let flags = v[3] as u8;
+    while !v.is_empty() {
+        let index = out.len();
+        let incomplete = || format!("marks[{index}]: incomplete mark header");
+        let flags = *v.get(3).ok_or_else(incomplete)? as u8;
         let is_stroke = flags & (1 << 4) != 0;
         let header = if is_stroke { 8 } else { 6 };
-        let Some((fields, data)) = v.split_at_checked(header) else {
-            break;
-        };
-        let n = fields[header - 1] as usize;
+        let (fields, data) = v.split_at_checked(header).ok_or_else(incomplete)?;
+        let col = [fields[0], fields[1], fields[2]].map(f64::from);
+        let count = fields[header - 1];
+        if !count.is_finite() || count < 0.0 || count.fract() != 0.0 {
+            return Err(format!(
+                "marks[{index}]: expected a nonnegative integer point count"
+            ));
+        }
+        let n = count as usize;
         if n > data.len() / 2 {
-            break;
+            return Err(format!("marks[{index}]: incomplete point data"));
         }
         let (points, tail) = data.split_at(2 * n);
         let pts = points
@@ -277,7 +284,7 @@ pub fn decode(mut v: &[f32]) -> Vec<Mark> {
         }
         v = tail;
     }
-    out
+    Ok(out)
 }
 
 thread_local! {
@@ -549,7 +556,7 @@ mod tests {
     #[test]
     fn shapes_survive_the_trip_to_the_worker() {
         let s = sample(1024.0, 576.0);
-        let back = decode(&encode(&s));
+        let back = decode(&encode(&s)).expect("complete scene");
         assert_eq!(back.len(), s.len());
         for (a, b) in s.iter().zip(&back) {
             let (Mark::Shape(a), Mark::Shape(b)) = (a, b) else {
@@ -628,7 +635,34 @@ mod tests {
                 true,
             ),
         ];
-        assert_eq!(decode(&encode(&marks)), marks);
+        assert_eq!(decode(&encode(&marks)).expect("complete scene"), marks);
+    }
+
+    #[test]
+    fn mark_transport_rejects_partial_records_and_invalid_counts() {
+        let shape = vec![200., 120., 60., 1., 1., 3., 1., 1., 9., 1., 1., 9.];
+        let stroke = vec![240., 240., 240., 16., 1., 2., 4., 2., 2., 2., 8., 8.];
+        assert!(decode(&[]).unwrap().is_empty());
+        for record in [&shape, &stroke] {
+            assert_eq!(decode(record).unwrap().len(), 1);
+            for end in 1..record.len() {
+                assert!(decode(&record[..end]).unwrap_err().starts_with("marks[0]:"));
+                let mut after_shape = shape.clone();
+                after_shape.extend_from_slice(&record[..end]);
+                assert!(decode(&after_shape).unwrap_err().starts_with("marks[1]:"));
+            }
+            let mut joined = shape.clone();
+            joined.extend(record);
+            assert_eq!(decode(&joined).unwrap().len(), 2);
+        }
+        for count in [-1., 0.5, f32::NAN, f32::INFINITY, f32::MAX] {
+            for (record, index) in [(&shape, 5), (&stroke, 7)] {
+                let mut malformed = record[..=index].to_vec();
+                malformed[index] = count;
+                let error = decode(&malformed).unwrap_err();
+                assert!(error.starts_with("marks[0]:"), "{error}");
+            }
+        }
     }
 
     #[test]
