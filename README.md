@@ -13,7 +13,7 @@ just setup                  # once per clone: Rust targets, the matching wasm-bi
 just                        # every recipe, tool by tool
 just <tool> check           # every check for that tool
 just ci                     # every check a change since origin/main needs and hasn't passed yet
-just merge <pr>             # merge a pull request that passed them
+just merge <pr>...          # merge a pull request that passed them, or several after one run
 just new <tool> "<summary>" # start a tool that passes its check
 just <tool> cli ...         # the tool's own command line, on files in the folder you are in
 ```
@@ -114,6 +114,17 @@ in.
 This is a record among collaborators, not a security boundary: anyone with write access can post a status or merge
 some other way. It also can't see files git ignores, or an edit undone before the check it was made in ends. GitHub
 can't pin what a merge goes into, so `just merge` looks afterwards and fails loudly if `main` moved in between.
+
+`just merge 51 52 53` merges several with one run. Each must be open, ready and target `main`, but needs neither
+`main` in it nor a pass of its own. They are merged in that order onto `main` as one commit, checked out in a worktree
+kept beside the clone (`<clone>-merge`, so later runs build on what is there; `git worktree remove` it to free the
+space), and pushed as the branch `jw-merge/51-52-53` until the run ends, so that `just ci` can record its pass. What
+has passed in any worktree is not run again, by the same rule as always. Then `main` moves to exactly that commit, by an
+ordinary push that GitHub refuses if `main` has moved, and GitHub marks each pull request
+[merged](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/about-pull-request-merges#indirect-merges).
+A conflict, a failed check, a head that moved or a `main` that moved merges nothing and says what to do next. A second
+run in the same clone waits for the first. `--check` says whether they are ready and merge without conflicts; it runs no
+checks and changes no branch or file.
 
 ## Licence
 

@@ -1,12 +1,15 @@
 //! The merge rule, made checkable while GitHub Actions is off. A passing `just ci` is recorded on GitHub as the commit
-//! status `ci/local`, and `jw merge` merges only a pull request whose head has it and contains main. A record among
-//! people with write access, not a security boundary: any of them can post a status, or merge without this.
+//! status `ci/local`, and `jw merge` merges only a commit that has it and contains main: a pull request's head, or
+//! several pull requests merged together. A record among people with write access, not a security boundary: any of them
+//! can post a status, or merge without this.
 //!
-//! Both work on the repository they are run in, through `gh api` (REST only).
+//! Both work on the repository they are run in, through `gh api` (REST only) and git.
 
 use crate::ci::tree;
 use crate::{Result, git};
 use serde_json::Value;
+use std::fs::File;
+use std::path::Path;
 use std::process::Command;
 
 const CONTEXT: &str = "ci/local";
@@ -168,20 +171,28 @@ fn description(run: &Passed) -> String {
     all.chars().take(140).collect()
 }
 
-/// Merge pull request `number` with a merge commit, or with `check` only say whether it may be.
-pub fn merge(number: u64, check: bool) -> Result {
+/// A pull request that is open, ready and targets main.
+struct Pull {
+    number: u64,
+    head: String,
+    branch: String,
+    title: String,
+}
+
+/// Read pull request `number`, or say why it can't be merged; `list` is what to give `just merge` once it can.
+fn pull(number: u64, list: &str) -> Result<Pull> {
     let pr = api("GET", &format!("pulls/{number}"), &[])
         .map_err(|why| format!("#{number} couldn't be read ({why}): see `jw doctor`"))?;
     if text(&pr, "/state")? != "open" {
         return Err(if pr["merged"] == true {
             format!("#{number} is already merged")
         } else {
-            format!("#{number} is closed: reopen it on GitHub, then `just merge {number}`")
+            format!("#{number} is closed: reopen it on GitHub, then `just merge {list}`")
         });
     }
     if pr["draft"] != false {
         return Err(format!(
-            "#{number} is a draft: mark it ready for review on GitHub, then `just merge {number}`"
+            "#{number} is a draft: mark it ready for review on GitHub, then `just merge {list}`"
         ));
     }
     let base = text(&pr, "/base/ref")?;
@@ -192,10 +203,34 @@ pub fn merge(number: u64, check: bool) -> Result {
             repo()?
         ));
     }
-    let head = text(&pr, "/head/sha")?;
-    let branch = text(&pr, "/head/ref")?;
+    Ok(Pull {
+        number,
+        head: text(&pr, "/head/sha")?.to_owned(),
+        branch: text(&pr, "/head/ref")?.to_owned(),
+        title: text(&pr, "/title")?.to_owned(),
+    })
+}
+
+/// The commit main is at on GitHub.
+fn main_now() -> Result<String> {
     let main = api("GET", "git/ref/heads/main", &[])?;
-    let main = text(&main, "/object/sha")?;
+    text(&main, "/object/sha").map(str::to_owned)
+}
+
+/// Merge these pull requests into main, or with `check` only say whether they may be.
+pub fn merge(numbers: &[u64], check: bool) -> Result {
+    match numbers {
+        [number] => merge_one(*number, check),
+        _ => merge_several(numbers, check),
+    }
+}
+
+/// Merge pull request `number` with a merge commit: its head must contain main and have passed.
+fn merge_one(number: u64, check: bool) -> Result {
+    let pr = pull(number, &number.to_string())?;
+    let (head, branch) = (pr.head.as_str(), pr.branch.as_str());
+    let main = main_now()?;
+    let main = main.as_str();
     let compared = api("GET", &format!("compare/{main}...{head}"), &[])?;
     let behind = compared["behind_by"]
         .as_u64()
@@ -243,6 +278,253 @@ pub fn merge(number: u64, check: bool) -> Result {
             "#{number} IS merged, but main may have moved past {} first, so the result may be \
              unchecked: `git switch main && git pull && just ci {main}`",
             short(main)
+        )),
+    }
+}
+
+/// Merge several with one run of `just ci`: on main with each merged in turn, made without touching any branch or
+/// working tree. When that commit has passed, main moves to it and nothing else, which also makes GitHub mark every one
+/// merged, since their heads are then in main ("Indirect merges" in GitHub's documentation).
+fn merge_several(numbers: &[u64], check: bool) -> Result {
+    let list = joined(numbers, "", " ");
+    if let Some(twice) = (1..numbers.len()).find(|&i| numbers[..i].contains(&numbers[i])) {
+        return Err(format!("#{} is named twice", numbers[twice]));
+    }
+    // Held until this returns, or the process ends.
+    let _turn = if check { None } else { Some(turn()?) };
+    let (main, pulls, commit) = together(numbers, &list).map_err(nothing)?;
+    let (all, onto) = (joined(numbers, "#", ", "), short(&main));
+    if check {
+        println!(
+            "merge: {all} merge without conflicts onto main {onto}; `just merge {list}` runs `just ci` on the result \
+             and merges them if it passes"
+        );
+        return Ok(());
+    }
+
+    // `just ci` plans from origin/main: an old one would have it check again what main already has.
+    git(&[
+        "fetch",
+        "--quiet",
+        "--no-write-fetch-head",
+        "origin",
+        "main",
+    ])
+    .map_err(nothing)?;
+    let dir = checkout(&commit).map_err(nothing)?;
+    // `just ci` can only record a commit GitHub has.
+    let branch = format!("jw-merge/{}", joined(numbers, "", "-"));
+    let delete = format!("git push origin --delete {branch}");
+    let to_branch = format!("{commit}:refs/heads/{branch}");
+    git(&["-C", &dir, "push", "--quiet", "origin", &to_branch]).map_err(|why| {
+        let left = format!("refs/heads/{branch}");
+        nothing(match git(&["ls-remote", "--exit-code", "origin", &left]) {
+            Ok(_) => format!(
+                "{branch} is on GitHub already ({why}): another run is merging these, or one was stopped: \
+                 then `{delete}`"
+            ),
+            Err(_) => why,
+        })
+    })?;
+    println!(
+        "merge: checking {all} on main {onto} as {} in {dir}",
+        short(&commit)
+    );
+    let landed = check_together(&pulls, &list, &commit, &dir)
+        .map_err(nothing)
+        .and_then(|()| move_main(&commit, &list, &dir));
+    if let Err(why) = git(&["-C", &dir, "push", "--quiet", "origin", "--delete", &branch]) {
+        eprintln!("jw: {branch} is still on GitHub ({why}): `{delete}`");
+    }
+    landed?;
+    println!("merge: merged {all}: main is {}", short(&commit));
+    for number in numbers {
+        let pr = api("GET", &format!("pulls/{number}"), &[]);
+        if !pr.is_ok_and(|pr| pr["merged"] == true) {
+            println!("merge: #{number} is in main, but GitHub doesn't show it as merged yet");
+        }
+    }
+    Ok(())
+}
+
+fn joined(numbers: &[u64], before: &str, between: &str) -> String {
+    let each: Vec<_> = numbers.iter().map(|n| format!("{before}{n}")).collect();
+    each.join(between)
+}
+
+fn nothing(why: String) -> String {
+    format!("{why}\njw: nothing was merged")
+}
+
+/// The git folder all of this clone's worktrees share.
+fn common_dir() -> Result<String> {
+    git(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+}
+
+/// Wait until no other process is merging several from this clone: they share a folder, and each moves main.
+fn turn() -> Result<File> {
+    let path = Path::new(&common_dir()?).join("jw-merge.lock");
+    let wrong = |e: std::io::Error| format!("{}: {e}", path.display());
+    let file = File::create(&path).map_err(wrong)?;
+    if file.try_lock().is_err() {
+        println!("merge: waiting for another `just merge` in this clone");
+        file.lock().map_err(wrong)?;
+    }
+    Ok(file)
+}
+
+/// Main, the pull requests as GitHub has them now, and the commit that merges them into it.
+fn together(numbers: &[u64], list: &str) -> Result<(String, Vec<Pull>, String)> {
+    let main = main_now()?;
+    let pulls = numbers.iter().map(|&n| pull(n, list));
+    let pulls = pulls.collect::<Result<Vec<_>>>()?;
+    // By commit, so no branch here moves and what is fetched is what was read.
+    let mut fetch = vec!["fetch", "--quiet", "--no-write-fetch-head", "origin", &main];
+    fetch.extend(pulls.iter().map(|p| p.head.as_str()));
+    git(&fetch)?;
+    let commit = combine(&main, &pulls)?;
+    Ok((main, pulls, commit))
+}
+
+/// A commit with each of `pulls` merged in turn into `main`. It is on no branch.
+fn combine(main: &str, pulls: &[Pull]) -> Result<String> {
+    let mut on = main.to_owned();
+    for (i, pr) in pulls.iter().enumerate() {
+        let number = pr.number;
+        let out = Command::new("git")
+            .args(["merge-tree", "--write-tree", "--name-only", "--no-messages"])
+            .args([&on, &pr.head])
+            .output()
+            .map_err(|e| format!("git: {e}"))?;
+        // The tree, then the files in conflict.
+        let said = String::from_utf8_lossy(&out.stdout);
+        let mut lines = said.lines();
+        let tree = lines.next().unwrap_or_default();
+        match out.status.code() {
+            Some(0) => {}
+            Some(1) => {
+                let before: Vec<_> = pulls[..i].iter().map(|p| p.number).collect();
+                let and = match i {
+                    0 => String::new(),
+                    _ => format!(" and {}", joined(&before, "#", ", ")),
+                };
+                return Err(format!(
+                    "#{number} conflicts with main{and} in {}: merge the others without it, then on {}, \
+                     `git fetch origin && git merge origin/main && git push`",
+                    lines.collect::<Vec<_>>().join(", "),
+                    pr.branch
+                ));
+            }
+            _ => {
+                let why = String::from_utf8_lossy(&out.stderr);
+                return Err(format!("git merge-tree, for #{number}: {}", why.trim()));
+            }
+        }
+        let subject = format!("Merge pull request #{number} from {}", pr.branch);
+        on = git(&[
+            "commit-tree",
+            tree,
+            "-p",
+            &on,
+            "-p",
+            &pr.head,
+            "-m",
+            &subject,
+            "-m",
+            &pr.title,
+        ])?;
+    }
+    Ok(on)
+}
+
+/// Check out `commit` in the worktree kept for this beside the clone, `<clone>-merge`, and say where that is. It stays,
+/// so the next run finds what this one built.
+fn checkout(commit: &str) -> Result<String> {
+    let common = common_dir()?;
+    let clone = Path::new(&common).parent().unwrap_or(Path::new(&common));
+    let dir = format!("{}-merge", clone.display());
+    if !Path::new(&dir).exists() {
+        // --force: also where git still lists one that was deleted by hand.
+        git(&[
+            "worktree", "add", "--quiet", "--force", "--detach", &dir, commit,
+        ])?;
+        return Ok(dir);
+    }
+    let there = |args: &[&str]| git(&[&["-C", &dir], args].concat());
+    let ours = there(&["rev-parse", "--path-format=absolute", "--git-common-dir"])? == common;
+    if !ours || !there(&["status", "--porcelain"])?.is_empty() {
+        return Err(format!(
+            "`just merge` checks several together in {dir}, but that has uncommitted changes or is not a worktree of \
+             this clone: move it away"
+        ));
+    }
+    there(&["checkout", "--quiet", "--detach", commit])?;
+    Ok(dir)
+}
+
+fn again(list: &str) -> String {
+    format!(
+        "`just merge {list}` again (what passed is not run again unless something it depends on changed)"
+    )
+}
+
+/// Run `just ci` on `commit`, checked out in `dir`: it must pass and be recorded, and no pull request change meanwhile.
+fn check_together(pulls: &[Pull], list: &str, commit: &str, dir: &str) -> Result {
+    // rustup sets these for this program. The commit names its own compiler, and `just ci` takes a different RUST_
+    // variable for a different setup, on which nothing has passed yet.
+    let ci = Command::new("just")
+        .arg("ci")
+        .current_dir(dir)
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .env_remove("RUST_RECURSION_COUNT")
+        .status()
+        .map_err(|e| format!("just ci: {e}"))?;
+    if !ci.success() {
+        return Err(format!(
+            "`just ci` failed on {list} merged together. To see whose it is, run the failed check in {dir}, then on \
+             each branch; fix it there and `just merge {list}` again, or merge the others without it"
+        ));
+    }
+    if passed(commit)?.is_none() {
+        return Err(format!(
+            "`just ci` passed but isn't recorded on {}: it says why above; then {}",
+            short(commit),
+            again(list)
+        ));
+    }
+    for pr in pulls {
+        let now = pull(pr.number, list)?;
+        if now.head != pr.head {
+            return Err(format!(
+                "#{}'s head moved during the run, from {} to {}: {}",
+                pr.number,
+                short(&pr.head),
+                short(&now.head),
+                again(list)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Move main on GitHub to `commit`. Without force, GitHub takes it only if it contains main as it is at that moment.
+fn move_main(commit: &str, list: &str, dir: &str) -> Result {
+    let to_main = format!("{commit}:refs/heads/main");
+    let Err(why) = git(&["-C", dir, "push", "--quiet", "origin", &to_main]) else {
+        return Ok(());
+    };
+    // The answer can get lost after main has moved.
+    match main_now() {
+        Ok(main) if main == commit => Ok(()),
+        Ok(main) => Err(nothing(format!(
+            "main, now {}, didn't take {} ({why}): if it moved during the run, {}",
+            short(&main),
+            short(commit),
+            again(list)
+        ))),
+        Err(unread) => Err(format!(
+            "can't tell whether main took {} ({why}; {unread}): look with `git fetch origin && git log origin/main`",
+            short(commit)
         )),
     }
 }

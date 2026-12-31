@@ -54,9 +54,10 @@ affected base="origin/main":
 ci *args:
     @cargo run -q -p jw -- ci "$@"
 
-# Merge pull request PR into main, if its head contains main and passed `just ci` (--check: only say whether it may).
+# Merge pull request PR into main, if its head contains main and passed `just ci`. Several (`just merge 51 52 53`) go in
+# together after one `just ci` on main with all of them merged, or not at all. --check: only say whether they may.
 [positional-arguments]
-merge pr *flags:
+merge +prs:
     @cargo run -q -p jw -- merge "$@"
 
 # Licences, sources and bans of the crates in Cargo.lock (deny.toml), and a license text for every crate we ship

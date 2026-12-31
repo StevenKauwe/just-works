@@ -62,7 +62,7 @@ small.free();
 pdf.free();
 ```
 
-`just pdfworks wasm` builds `pkg/web/` (6.6 MB of WebAssembly, 2.5 MB gzipped, 1.9 MB with Brotli; most of it is
+`just pdfworks wasm` builds `pkg/web/` (6.8 MB of WebAssembly, 2.6 MB gzipped; most of it is
 hayro's decoders and the built-in fonts). Load it only on the page that works with PDFs, in a Web Worker so the page
 stays responsive. `just pdfworks threads` builds `pkg-threaded/`, which redacts several pages, and shrinks several
 pictures, at once on a cross-origin-isolated page: call `await initThreadPool(4)` once after `init()`. Use four
@@ -162,8 +162,9 @@ and tags. It writes the file's objects anew instead of drawing the pages, so tex
    20 of 255 (root mean square). Our test photos stay within both. Otherwise the picture is stored without loss or keeps
    the bytes it had. Flat art that is smaller without loss is kept exact. A picture is replaced only if the new one is
    at least 10% smaller; its soft mask is shrunk with it; its colour profile stays. `lossless` skips this step.
+   A picture of [one bit to the pixel](#black-and-white-scans) keeps every bit instead, `lossless` or not.
 3. **Check.** Read the new file back and compare it with the original: every object and how they are joined, every
-   stream's unpacked bytes, the pictures aside, and each page's size, text and looks. Both are drawn at 96 dots per
+   stream's unpacked bytes, every bit of a 1-bit picture, and each page's size, text and looks. Both are drawn at 96 dots per
    inch, and no square of 16 × 16 pixels may differ by more than 12 of 255 in its mean colour. The largest difference in
    the files below was 4.1, and `report.furthest` tells yours. If anything is off, every picture is put back as it was
    and the file is checked again; `report.put_back` counts them. If it is still off you get an error and no file.
@@ -173,6 +174,70 @@ file never gets larger.
 
 **Shrinking is not redaction.** Hidden text, what lies under a black box, metadata and attached files stay. Old
 revisions and unused objects go, but nothing promises that. To take something out, [redact](#redaction).
+
+### Black and white scans
+
+A picture of one bit to the pixel (a black and white scan, a fax, a stencil, a 1-bit mask) is coded again as JBIG2 or
+Deflate, whichever is smaller, and only if that is smaller than what is there. **No pixel changes.** Shapes are drawn
+once and placed many times only where they are the same to the last pixel; one that merely looks alike is never put in
+another's place, which is how some scanners have swapped digits. Each new picture is read back by hayro's strict
+decoder, which shares no code with our encoder, before it goes in, and every bit is compared again in the finished file.
+
+The bits are kept as the file holds them, so `Decode` arrays, colour tables, stencils and `BlackIs1` need no change.
+Faxes of all three kinds (Group 3 in one and two dimensions, Group 4) and JBIG2 with shared shapes are read; shared
+shapes go once no picture needs them. `report.exact` counts what was coded again this way.
+
+Made-up pages at 300 dots per inch (`just pdfworks scans FOLDER` writes them), in bytes:
+
+| | Deflate | CCITT Group 4 | PDFWorks | Share of Deflate |
+|---|---|---|---|---|
+| Text as a program draws it, 1 page | 99,524 | 64,969 | **6,617** | 7% |
+| The same, crooked, soft and grainy as from a scanner | 121,426 | 73,293 | **53,574** | 44% |
+| A drawing of thin lines and circles | 17,952 | 10,089 | **2,416** | 13% |
+| A halftone, 1600 × 1200 | 5,363 | 271,196 | **3,912** | 73% |
+| A blank page | 3,945 | 416 | **72** | 2% |
+| Noise, 1000 × 1000 | **125,046** | 263,167 | 134,638 (so it stays as it is) | 100% |
+
+The scanned pages are simulated; we haven't measured real ones. Group 4 is what the `fax` crate makes. PDFWorks doesn't
+write it: with what a PDF has to say beside it, it was at most some 20 bytes smaller, on a few pictures under 100 pixels
+across. Coding a page takes 40 to 80 ms on one core of an Apple M2 Max, reading it back included (load average 18). The
+whole command takes 0.6 s for five scanned pages on every core and 2.1 s on one, most of it drawing the check (load
+average 35 to 70, from other work).
+
+PDFium in Chromium and Apple's Quartz draw these files, and ones with a `Decode` array, colour tables, a spot colour,
+stencils and masks, pixel for pixel as they drew the originals. So do MuPDF, Ghostscript, Poppler and PDFium at 72 dots
+per inch for every picture coded again in 140 other made-up files and in 379 public test PDFs, from the source packages
+of ocrmypdf, pikepdf, pymupdf, pypdf, img2pdf and pdfminer.six (the first three pages of each), and pdf.js for the 140
+and 13 of the public ones (the first page). Acrobat is untested.
+
+Some of those public files, whole, in bytes: `shrink --lossless` beside Ghostscript's `pdfwrite` with downsampling off,
+Deflate for colour and grey, and Group 4 for 1-bit pictures, which is its default:
+
+| | Original | PDFWorks | Ghostscript |
+|---|---|---|---|
+| ccitt.pdf (ocrmypdf) | 103,856 | **71,991** | 101,803 |
+| epson.pdf | 79,979 | **62,331** | 81,335 |
+| ccitt-endofline-true.pdf | 62,634 | **14,326** | 24,221 |
+| test_4670.pdf | 26,662 | **19,521** | 28,617 |
+| hugemono.pdf | 11,779 | **3,270** | 13,276 |
+| SF424_page2.pdf | 124,781 | 66,959 | **15,633** (we haven't looked into why) |
+
+Next to other encoders (jbig2enc-rust from its own page, the others from general knowledge). Of these only Ghostscript
+was run beside it:
+
+| | Without loss | Shares like shapes | In a browser | Licence |
+|---|---|---|---|---|
+| **PDFWorks** | always | only the same to the pixel, in one picture | yes | MIT OR Apache-2.0 |
+| [jbig2enc](https://github.com/agl/jbig2enc) | generic mode; symbol mode puts like shapes in each other's place | across pages | no | Apache-2.0 |
+| [jbig2enc-rust](https://crates.io/crates/jbig2enc-rust) | a choice of modes | across pages, with small differences coded | not said | MIT AND Apache-2.0 |
+| Ghostscript | Group 4 | no | no | AGPL or commercial |
+
+The two that share shapes across pages should make long documents smaller than PDFWorks does.
+
+A small file can claim a huge picture. So a JBIG2 picture's own size is compared with the PDF's before any room is made
+for it, and what is drawn inside may take 16 MB beside four times the page's own bits, and a bounded amount of work.
+Shapes are only looked for in pictures of up to a million runs of black: a letter page of text has some 110,000 at 300
+dots per inch.
 
 ### How small, how close, how fast
 
@@ -190,7 +255,6 @@ made its [JPEGs smaller](../imageworks#smaller-jpegs).
 | Colour scan, 4 pages | 13.8 MB | **25%** (82) | 11% (76) | 100% | 100% (100) | 5% (64) | 19% (61) |
 | Grey scan, 5 pages | 15.2 MB | **25%** (84) | 10% (77) | 100% | 100% (100) | 6% (69) | 23% (70) |
 | 158 pages of text | 0.5 MB | **87%** (100) | 87% (100) | 87% | 87% (100) | 87% (100) | 188% (57) |
-| 1-bit scan, 5 pages | 0.4 MB | **93%** (100) | 93% (100) | 93% | 59% | 59% | 420% |
 | CMYK photo | 2.3 MB | 100% (left alone) | 100% | 100% | 100% (100) | 10% (95) | 27% (68) |
 
 \* Stand-ins, as Ghostscript wasn't at hand: its documented picture settings (300 and 150 dots per inch, bicubic, JPEG
@@ -216,13 +280,17 @@ CPU, and no step stood out enough to move by itself.
 
 ### What it doesn't do
 
-- **Kinds it leaves alone**, and counts in `report.left_alone`: 1-bit pictures and stencils (scans in black and white),
-  CMYK, Indexed, Lab, spot colours, JPEG 2000, 16-bit and other depths, a Decode array, a colour-key or stencil mask, a
+- **Kinds it leaves alone**, and counts in `report.left_alone`: 1-bit pictures in colour, over 2,000 megapixels, or
+  coded as a fax or JBIG2 inside another coding; damaged ones, whose looks are up to each reader; JBIG2 that asks for
+  far more memory or work than its size needs (then no page is drawn for the check either, and only 1-bit pictures are
+  coded again); CMYK, Indexed, Lab, spot colours, JPEG 2000, 16-bit and other depths, a Decode array, a colour-key or stencil mask, a
   profile that doesn't match its picture, pictures over 50 megapixels, damaged ones, and filters it doesn't know.
   Pictures drawn inside the page's own instructions (inline) aren't looked at or counted.
+- **1-bit pictures keep their resolution**, however small they are shown: fewer pixels would be a loss, and grey ones
+  larger.
 - **A picture of more than 600 million pixels** (a large sheet scanned at a high resolution) takes too much memory to
-  draw. A file with one is packed without loss, no picture in it is coded again, and the check compares every byte
-  instead of drawing the pages.
+  draw. A file with one is packed without loss, only 1-bit pictures in it are coded again, and the check compares
+  every byte and bit instead of drawing the pages.
 - **A picture keeps its pixels, and may still be coded again,** when some place it is shown can't be followed (a form
   nothing draws), or when its soft mask has another size, a matte colour, or another picture. Every picture does when a
   font made of drawings has glyphs that could show one.

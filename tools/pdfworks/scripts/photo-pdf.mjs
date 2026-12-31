@@ -1,5 +1,6 @@
-// A one-page PDF for the scripts here: a photograph-like picture of 800 × 800 pixels shown 2 inches wide, a grey one with
-// a soft mask, and some words.
+// One-page PDFs for the scripts here. photoPdf: a photograph-like picture of 800 × 800 pixels shown 2 inches wide, a grey
+// one with a soft mask, and some words. scanPdf: a black and white page of 1241 × 1754 pixels, with a few shapes that come
+// back like letters do, and specks.
 import { deflateSync } from "node:zlib";
 
 const SIDE = 800;
@@ -27,6 +28,33 @@ export function photoPdf() {
     picture(1, "/SMask 7 0 R"),
     picture(1, ""),
   ];
+  return file(objects);
+}
+
+export function scanPdf() {
+  const [width, height] = [1241, 1754], stride = Math.ceil(width / 8), rows = Buffer.alloc(stride * height, 255);
+  const black = (x, y) => (rows[y * stride + (x >> 3)] &= ~(128 >> (x & 7)));
+  let chance = 1;
+  const next = (n) => (chance = (chance * 16807) % 2147483647) % n;
+  const letters = Array.from({ length: 26 }, () => Array.from({ length: 6 }, () => [next(9), next(12), next(9), next(12)]));
+  for (let top = 100; top < 1600; top += 30) {
+    for (let left = 100; left < 1120; left += 15) {
+      // Two strokes across and four down, all joined to a stem.
+      for (let y = 0; y < 18; y++) black(left, top + y);
+      for (const [x, y, w] of letters[next(26)]) for (let i = 0; i < x + w; i++) black(left + Math.min(i, 11), top + y);
+    }
+  }
+  for (let i = 0; i < 300; i++) black(next(width), next(height));
+  return file([
+    ["/Type /Catalog /Pages 2 0 R"],
+    ["/Type /Pages /Kids [3 0 R] /Count 1"],
+    ["/Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /XObject << /A 5 0 R >> >>"],
+    ["", Buffer.from("q 595 0 0 842 0 0 cm /A Do Q")],
+    [`/Type /XObject /Subtype /Image /Width ${width} /Height ${height} /BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /FlateDecode`, deflateSync(rows)],
+  ]);
+}
+
+function file(objects) {
   const parts = [Buffer.from("%PDF-1.7\n")], places = [];
   const at = () => parts.reduce((sum, part) => sum + part.length, 0);
   objects.forEach(([dict, data], i) => {

@@ -17,7 +17,9 @@ fn lowest(target: f64) -> u8 {
 fn roughest(target: f64) -> f64 {
     (60.0 - target / 2.0).max(20.0)
 }
-const MISFIT: &str = "pixels that don't fit their description";
+pub(super) const MISFIT: &str = "pixels that don't fit their description";
+pub(super) const INDEXED: &str = "Indexed";
+pub(super) const SPOT: &str = "spot colours";
 /// How a picture is stored, all of which a new one has its own of.
 const STORED: &[&str] = &[
     "Width",
@@ -32,13 +34,9 @@ pub(super) fn read(stream: &Stream<'_>) -> Result<Pixels, &'static str> {
     let dict = stream.dict();
     let has = |key: &str| dict.contains_key(key);
     let filters = filters(stream).ok_or("an unknown filter")?;
-    if dict.get::<bool>("ImageMask") == Some(true) || dict.get::<u8>("BitsPerComponent") == Some(1)
-    {
-        return Err("1-bit");
-    }
     if let Some(coded) = filters.iter().find_map(|f| match f {
         Filter::Jpeg2000 => Some("JPEG 2000"),
-        Filter::OneBit => Some("1-bit"),
+        Filter::Fax | Filter::Jbig2 => Some("other bit depths"),
         _ => None,
     }) {
         return Err(coded);
@@ -98,14 +96,14 @@ pub(super) fn read(stream: &Stream<'_>) -> Result<Pixels, &'static str> {
 }
 
 /// The channels of a colour space whose numbers mean grey or red, green and blue.
-fn channels(space: &Object<'_>) -> Result<u8, &'static str> {
+pub(super) fn channels(space: &Object<'_>) -> Result<u8, &'static str> {
     let named = |name: &[u8]| match name {
         b"DeviceGray" | b"G" | b"CalGray" => Ok(1),
         b"DeviceRGB" | b"RGB" | b"CalRGB" => Ok(3),
         b"DeviceCMYK" | b"CMYK" => Err("CMYK"),
-        b"Indexed" | b"I" => Err("Indexed"),
+        b"Indexed" | b"I" => Err(INDEXED),
         b"Lab" => Err("Lab"),
-        b"Separation" | b"DeviceN" => Err("spot colours"),
+        b"Separation" | b"DeviceN" => Err(SPOT),
         _ => Err("other colours"),
     };
     let family = match space {

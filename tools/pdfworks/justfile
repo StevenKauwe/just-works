@@ -32,6 +32,12 @@ cli *args:
 bench *pdfs:
     cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/pdfworks/Cargo.toml" --example bench -- "$@"
 
+# Black and white PDFs that are made up, written to a folder, to compare `shrink --lossless` with other programs on.
+[no-cd]
+[positional-arguments]
+scans folder:
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/pdfworks/Cargo.toml" --example scans -- "$1"
+
 # The engine for the browser (pkg/web) and for Node (pkg/node): one build, no threads, no SIMD needed.
 wasm:
     cargo build --locked --release -p pdfworks-wasm --target wasm32-unknown-unknown

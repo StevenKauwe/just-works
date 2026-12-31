@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
-import { photoPdf } from "./photo-pdf.mjs";
+import { photoPdf, scanPdf } from "./photo-pdf.mjs";
 
 const require = createRequire(import.meta.url);
 const { Pdf } = require("../pkg/node/pdfworks_wasm.js");
@@ -142,6 +142,17 @@ try {
   assert.throws(() => album.shrink({ dpi: 10 }), /from 72 to 1200/);
   assert.throws(() => album.shrink({}, "gpu"), /no GPU path/);
   album.free();
+
+  // A black and white scan: no arithmetic that rounds, so the same bytes from both builds.
+  const scan = scanPdf(), sheet = new Pdf(scan);
+  writeFileSync(large, scan);
+  const packed = sheet.shrink({ lossless: true });
+  execFileSync(cli, ["shrink", large, "--lossless", "--no-store", "--out", small], { stdio: "ignore" });
+  assert.ok(Buffer.from(packed.pdf).equals(readFileSync(small)));
+  assert.deepEqual([packed.report.pictures, packed.report.exact, packed.report.furthest], [1, 1, 0]);
+  assert.ok(packed.pdf.length < scan.length / 3, `${packed.pdf.length} of ${scan.length}`);
+  console.log(`scan shrunk: ${scan.length} to ${packed.pdf.length} bytes`);
+  for (const each of [packed, sheet]) each.free();
 } finally {
   pdf.free();
   rmSync(tmp, { recursive: true, force: true });

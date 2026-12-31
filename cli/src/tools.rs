@@ -12,7 +12,7 @@ pub struct Tool {
     /// One line: what it does.
     pub summary: String,
     /// Other tools this one uses beyond its crates' dependencies (which Cargo.lock already shows), such as a
-    /// command line its tests run: any change to them checks this one too.
+    /// command line its tests run or a file its page copies: any change to them checks this one too.
     #[serde(default)]
     pub needs: Vec<String>,
     /// Programs its `check` runs that `just setup` doesn't bring and not every tool needs, such as python3:
@@ -230,8 +230,9 @@ pub fn affected(
         } else if let Some((tool, _)) = path.strip_prefix("tools/").and_then(|p| p.split_once('/'))
         {
             hit.insert(tool.to_owned());
-            // cli/tests/recipes.rs checks the recipe every tool's justfile shares.
-            core |= path.ends_with("/justfile");
+            // cli/tests/recipes.rs checks the recipe every tool's justfile shares, and a test below that `needs` names
+            // the tools a justfile copies from.
+            core |= path.ends_with("/justfile") || path.ends_with("/tool.toml");
         } else if path == "Cargo.lock" {
             // Read package by package: `lock_changed`.
         } else if path == "deny.toml" || path.starts_with("notices/") {
@@ -430,14 +431,42 @@ checksum = "aa"
     #[test]
     fn a_tool_file_outside_its_crates_checks_that_tool_and_what_needs_it() {
         assert_eq!(check(&["tools/b/justfile"], &[]), (true, vec!["b".into()]));
-        assert_eq!(
-            check(&["tools/b/tool.toml"], &[]),
-            (false, vec!["b".into()])
-        );
+        assert_eq!(check(&["tools/b/tool.toml"], &[]), (true, vec!["b".into()]));
         assert_eq!(
             check(&["tools/a/web/index.html"], &[]),
             (false, vec!["a".into(), "d".into()])
         );
+    }
+
+    /// This repository's own tools, by the paths their justfiles write as `../<tool>/...`.
+    #[test]
+    fn a_file_a_recipe_takes_from_another_tool_checks_both() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let tools = load(root).unwrap();
+        let mut shared = Vec::new();
+        for t in &tools {
+            let justfile = root.join("tools").join(&t.name).join("justfile");
+            let recipes = std::fs::read_to_string(justfile).unwrap();
+            for path in recipes
+                .split_whitespace()
+                .filter_map(|w| w.strip_prefix("../"))
+            {
+                let Some(owner) = path.split('/').next().filter(|o| *o != "..") else {
+                    continue;
+                };
+                let file = format!("tools/{path}");
+                assert!(root.join(&file).is_file(), "{} takes {file}", t.name);
+                let changed = [file.clone()];
+                let hit =
+                    affected(&tools, &Crates::default(), Some(&changed), &BTreeSet::new()).tools;
+                for tool in [owner, &t.name] {
+                    assert!(hit.iter().any(|h| h == tool), "{file} must check {tool}");
+                }
+                shared.push((t.name.clone(), file));
+            }
+        }
+        let zip = "tools/imageworks/site/zip.js".to_owned();
+        assert!(shared.contains(&("photoworks".into(), zip)), "{shared:?}");
     }
 
     #[test]
