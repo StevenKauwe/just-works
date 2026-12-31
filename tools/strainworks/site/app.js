@@ -44,7 +44,7 @@ function engine(onfatal) {
 const say = (text) => { $('status').textContent = text; };
 const dead = (text) => {
   busy(false);
-  $('go').disabled = true;
+  $('go').disabled = $('warp').disabled = true;
   say(`The solver stopped: ${text}. Reload the page to start again.`);
 };
 // Two of them, so that a clip is checked at once while a part is still bending.
@@ -97,7 +97,7 @@ options('toward', { into: 'into the surface', ...WAYS });
 
 function busy(on) {
   document.body.classList.toggle('busy', on);
-  $('go').disabled = on;
+  $('go').disabled = $('warp').disabled = on;
 }
 
 const near = (at) => `near=${[...at, $('radius').valueAsNumber].map((n) => n.toFixed(3)).join(',')}`;
@@ -212,9 +212,9 @@ function question() {
   if (!push) return missing('Click on the part where it is pushed.');
   const much = $('much').valueAsNumber;
   const by = { newtons: { newtons: much }, kilograms: { newtons: much * 9.80665 }, mm: { mm: much } }[$('unit').value];
-  const fill = { infill: $('infill').valueAsNumber / 100, pattern: $('pattern').value, walls: $('walls').valueAsNumber, skins: $('skins').valueAsNumber, layer: $('layer').valueAsNumber };
-  return { material: plastic('material'), hold, push, toward: toward(), fill, ...by };
+  return { material: plastic('material'), hold, push, toward: toward(), fill: fill(), ...by };
 }
+const fill = () => ({ infill: $('infill').valueAsNumber / 100, pattern: $('pattern').value, walls: $('walls').valueAsNumber, skins: $('skins').valueAsNumber, layer: $('layer').valueAsNumber });
 
 async function go() {
   const options = question();
@@ -229,6 +229,65 @@ async function go() {
     if (id === asked) say(`${error.message}.`);
   }
   if (id === asked) busy(false);
+}
+
+async function warp() {
+  if (!file?.bounds) return say('Choose a model first.');
+  if (!$('case').reportValidity()) return;
+  changed();
+  const id = asked;
+  busy(true);
+  say('Letting it curl…');
+  try {
+    const curled = await parts('warp', { file, options: { material: plastic('material'), fill: fill() } });
+    if (id === asked) tellWarp(curled);
+  } catch (error) {
+    if (id === asked) say(`${error.message}.`);
+  }
+  if (id === asked) busy(false);
+}
+
+/** Where a place on the underside is, as seen from the front. */
+function side([x, y]) {
+  const at = (v, k, low, high) => {
+    const share = (v - file.bounds[k]) / (file.bounds[k + 3] - file.bounds[k]);
+    return share < 0.33 ? low : share > 0.67 ? high : '';
+  };
+  return [at(y, 1, 'front', 'back'), at(x, 0, 'left', 'right')].filter(Boolean).join(' ') || 'middle';
+}
+
+function tellWarp({ report, positions, moves, share, ms }) {
+  $('result').hidden = false;
+  $('ways').hidden = true;
+  viewer?.mark([], null); // Nothing is held or pushed.
+  verdict('verdict', '', `Off the bed, its underside rises up to ${report.rises.toFixed(2)} mm.`);
+  const places = new Map();
+  for (const { at, rises } of report.corners) places.set(side(at), Math.max(rises, places.get(side(at)) ?? 0));
+  list('facts', [...places].map(([where, rises]) => [where[0].toUpperCase() + where.slice(1), `${rises.toFixed(2)} mm`]));
+  notes('notes', [...report.notes, 'This is once you take it off the bed. A corner can still come loose while it prints, most of all on a thick part: that depends on how well it sticks.']);
+  draw({ positions, moves, share }, report.rises, [0, 0, 0], 'curled', ['Curl', 'flat on the table', 'rises most']);
+  solved(report, ms);
+}
+
+function solved(report, ms) {
+  const on = report.device.kind === 'gpu' ? 'the GPU' : 'the CPU';
+  say(`${report.cells.toLocaleString('en')} boxes solved on ${on} in ${round(ms / 1000, 2)} s.`);
+  play();
+}
+
+/** Show it moved, larger than life by a round number when it moves little. */
+function draw({ positions, moves, share }, farthest, arrow, how, [name, least, most]) {
+  larger = 1;
+  const size = Math.hypot(...[0, 1, 2].map((k) => file.bounds[k + 3] - file.bounds[k]));
+  for (const by of [2, 5, 10, 20, 50, 100, 200, 500, 1000]) if (by * farthest <= size * 0.12) larger = by;
+  $('larger').textContent = larger > 1 ? `True to size (now ${how} ${larger}× as far)` : 'True to size';
+  $('true-size').checked = larger === 1;
+  $('true-size').disabled = larger === 1;
+  $('amount-name').textContent = name;
+  $('least').textContent = least;
+  $('most').textContent = most;
+  $('pose').hidden = false;
+  viewer?.bend(positions, moves, share, arrow);
 }
 
 const STANDS = { x: 'on its left or right end', y: 'on its front or back', z: 'as it lies now' };
@@ -251,7 +310,7 @@ async function wayUp() {
 }
 
 function tell({ report, positions, moves, share, ms }) {
-  $('result').hidden = false;
+  $('result').hidden = $('ways').hidden = false;
   verdict('verdict', report.verdict);
   const worst = report.layers.strain / report.layers.once > report.stretched.strain / report.stretched.once ? 'layers' : 'stretched';
   const { strain, once } = report[worst];
@@ -265,19 +324,10 @@ function tell({ report, positions, moves, share, ms }) {
     report.doubt && ['Solver error', `about ${percent(report.doubt.stiffness)} in stiffness, ${percent(report.doubt.strain)} in strain`],
   ]);
   notes('notes', report.notes);
-  // Small bends are drawn larger than life, by a round number.
-  larger = 1;
-  const size = Math.hypot(...[0, 1, 2].map((k) => file.bounds[k + 3] - file.bounds[k]));
-  for (const by of [2, 5, 10, 20, 50, 100, 200, 500, 1000]) if (by * report.farthest <= size * 0.12) larger = by;
-  $('larger').textContent = larger > 1 ? `True to size (now bent ${larger}× as far)` : 'True to size';
-  $('true-size').checked = larger === 1;
-  $('true-size').disabled = larger === 1;
-  $('pose').hidden = false;
   const way = toward();
-  viewer?.bend(positions, moves, share, way.map((c) => (c / Math.hypot(...way)) * report.moved));
-  const on = report.device.kind === 'gpu' ? 'the GPU' : 'the CPU';
-  say(`${report.cells.toLocaleString('en')} boxes solved on ${on} in ${round(ms / 1000, 2)} s.`);
-  play();
+  const arrow = way.map((c) => (c / Math.hypot(...way)) * report.moved);
+  draw({ positions, moves, share }, report.farthest, arrow, 'bent', ['Push', 'at rest', 'gives way']);
+  solved(report, ms);
 }
 
 function pose() {
@@ -311,6 +361,7 @@ $('case').addEventListener('submit', (e) => { e.preventDefault(); go(); });
 $('file').addEventListener('change', (e) => { open(e.target.files[0], e.target.files[0]?.name); e.target.value = ''; });
 $('example').addEventListener('click', openExample);
 $('ways').addEventListener('click', wayUp);
+$('warp').addEventListener('click', warp);
 $('whole').addEventListener('click', () => viewer?.whole());
 $('click-hold').addEventListener('click', () => clicks('hold'));
 $('click-push').addEventListener('click', () => clicks('push'));
@@ -474,12 +525,15 @@ async function useOwn() {
     return Number.isNaN(kg) || Number.isNaN(sag) ? null : { kg, sag, breaks: Number.isNaN(breaks) ? null : breaks };
   };
   const [lying, standing] = [bar('lying'), bar('standing')];
-  if (!lying && !standing) {
-    $('own-status').textContent = 'Fill in a weight and how far a bar sinks, for one bar at least.';
+  const rises = $('rises').valueAsNumber;
+  if (!lying && !standing && Number.isNaN(rises)) {
+    $('own-status').textContent = 'Fill in a weight and how far a bar sinks, for one bar at least, or how far the ends rise.';
     return;
   }
   try {
-    const own = await sums('measured', { material: $('own-material').value, lying, standing });
+    let own = $('own-material').value;
+    if (lying || standing) own = await sums('measured', { material: own, lying, standing });
+    if (!Number.isNaN(rises)) own = await sums('curled', { material: own, rises });
     try { localStorage.setItem(OWN, JSON.stringify(own)); } catch { /* It is used until the page is closed. */ }
     plastics(own);
     $('material').value = $('clip-material').value = 'own';
@@ -488,6 +542,7 @@ async function useOwn() {
     list('own-facts', [
       ['Stiffness', `${round(own.young.along)} MPa along the layers, ${round(own.young.across)} across`],
       ['Springs back to', `${percent(own.strain_often.along)} along, ${percent(own.strain_often.across)} across`],
+      own.curl != null && ['Curl', `each layer shrinks ${round(own.curl * 100, 2)}% more per mm up`],
       ['Takes once', `${percent(own.strain_once.along)} along, ${percent(own.strain_once.across)} across`],
     ]);
     $('own-status').textContent = `In use as “${own.name}”, and kept in this browser.`;

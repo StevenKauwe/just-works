@@ -65,5 +65,5 @@ platform (MyCityWebsite) uses it. Status: idea, in progress, shipped, rejected.
 | Best way up for a 3D print | idea | Try the faces a part can rest on and rank them by what MeshWorks finds and the area on the bed | [MeshWorks](tools/meshworks) | no |
 | 3MF export with the findings in colour | idea | So that a slicer or viewer shows where MeshWorks found something | [MeshWorks](tools/meshworks) | no |
 | Supports for a 3D print | idea | MeshWorks knows what hangs over nothing; draw the least that holds it, or count the plastic a slicer's would take | [MeshWorks](tools/meshworks) | no |
-| Bending, clips and shrinkage of a 3D print | shipped | Engineers' simulation packages do this on a desktop; StrainWorks bends an STL or 3MF until it breaks, finds the best way up to print it, checks a clip and measures shrinkage, on the device | [StrainWorks](tools/strainworks) | no |
-| Warping of a 3D print | idea | Cool the part layer by layer in StrainWorks' solver and see which corners lift off the bed | [StrainWorks](tools/strainworks) | no |
+| Bending, warping, clips and shrinkage of a 3D print | shipped | Engineers' simulation packages do this on a desktop; StrainWorks bends an STL or 3MF until it breaks, finds the best way up to print it, checks a clip and measures shrinkage, on the device | [StrainWorks](tools/strainworks) | no |
+| Corners that come off the bed | idea | StrainWorks says how far a print curls once it is off; say whether the bed holds it until then, from how well a plastic sticks | [StrainWorks](tools/strainworks) | no |
