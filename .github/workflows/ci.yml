@@ -84,7 +84,7 @@ jobs:
         env:
           BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
 
-  # The privacy check itself, when it, its allow list or its hooks changed.
+  # The privacy check itself, when its allow list, its hooks or a Python script changed.
   privacy:
     needs: plan
     if: needs.plan.outputs.privacy == 'true'
