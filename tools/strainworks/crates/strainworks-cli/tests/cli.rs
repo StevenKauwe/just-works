@@ -194,13 +194,13 @@ fn a_print_curls_off_the_bed() {
     let here = Place::new("warp");
     here.says("bars --out bars.stl", 0);
     let warp = "warp bars.stl --cells 8000 --infill 100 --device cpu --out";
-    let usual = here.json(&format!("{warp} usual --json"), 0);
+    let usual = here.json(&format!("{warp} usual"), 0);
     assert!(here.0.join("usual/curled.stl").exists());
     let rises = |r: &Value| r["rises"].as_f64().unwrap();
     assert!((0.35..0.5).contains(&rises(&usual)), "{usual}");
     let own = here.run("calibrate --rises 0.84");
     std::fs::write(here.0.join("mine.json"), &own.stdout).unwrap();
-    let mine = here.json(&format!("{warp} mine --material mine.json --json"), 0);
+    let mine = here.json(&format!("{warp} mine --material mine.json"), 0);
     assert!((rises(&mine) / rises(&usual) - 2.0).abs() < 0.03, "{mine}");
     let said = here.says(&format!("{warp} told"), 0);
     assert!(said.contains("off the bed, it rises 0.4"), "{said}");
