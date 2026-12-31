@@ -6,7 +6,7 @@ use hayro::hayro_syntax::object::{
 };
 use hayro::hayro_syntax::xref::XRef;
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Objects in one object stream: each stream is unpacked whole to read one of them.
 const TOGETHER: usize = 200;
@@ -56,18 +56,24 @@ fn trailer(data: &[u8]) -> Option<Dict<'_>> {
         .or_else(|| last(b"trailer").and_then(after))
 }
 
-/// Calls `f` for each reference in `object`, and `dicts` for each dictionary.
-fn visit<'a>(object: &Object<'a>, f: &mut impl FnMut(Id), dicts: &mut impl FnMut(&Dict<'a>)) {
+/// Calls `f` for each reference in `object`, but for those under the keys in `without`, and `dicts` for each dictionary.
+fn visit<'a>(
+    object: &Object<'a>,
+    without: &[&str],
+    f: &mut impl FnMut(Id),
+    dicts: &mut impl FnMut(&Dict<'a>),
+) {
     let mut one = |value: MaybeRef<Object<'a>>| match value {
         MaybeRef::Ref(r) => f(r.into()),
-        MaybeRef::NotRef(o) => visit(&o, f, dicts),
+        MaybeRef::NotRef(o) => visit(&o, &[], f, dicts),
     };
     if let Object::Array(array) = object {
         array.raw_iter().for_each(one);
     } else if let Some((dict, stream)) = dict_or_stream(object) {
         for (key, value) in dict.entries() {
             // A stream's length is written anew.
-            if stream.is_none() || &*key != b"Length" {
+            let written = !without.iter().any(|w| w.as_bytes() == &*key);
+            if written && (stream.is_none() || &*key != b"Length") {
                 one(value);
             }
         }
@@ -109,7 +115,7 @@ impl<'a> Graph<'a> {
                     refs.insert(id, 1);
                     next.push(id);
                 };
-                visit(info, &mut to, &mut |_| {});
+                visit(info, &[], &mut to, &mut |_| {});
             }
             None => {}
         }
@@ -125,7 +131,7 @@ impl<'a> Graph<'a> {
                     next.push(id);
                 }
             };
-            visit(&object, &mut to, &mut |dict| {
+            visit(&object, &[], &mut to, &mut |dict| {
                 signed |= dict.contains_key("ByteRange");
                 // A key that is there twice, or whose value can't be read, would be lost.
                 unsure |= dict.keys().count() != dict.entries().count();
@@ -198,6 +204,27 @@ impl<'a> Graph<'a> {
     }
 }
 
+/// What the new file still needs: a picture coded again may have been the last to refer to something.
+fn needed(graph: &Graph<'_>, new: &HashMap<Id, New>, copies: &HashMap<Id, Id>) -> HashSet<Id> {
+    let mut needed = HashSet::new();
+    let mut next = vec![graph.root];
+    match &graph.info {
+        Some(MaybeRef::Ref(r)) => next.push((*r).into()),
+        Some(MaybeRef::NotRef(info)) => visit(info, &[], &mut |id| next.push(id), &mut |_| {}),
+        None => {}
+    }
+    while let Some(id) = next.pop() {
+        let id = copies.get(&id).copied().unwrap_or(id);
+        if let Some(object) = graph.objects.get(&id)
+            && needed.insert(id)
+        {
+            let without = new.get(&id).map_or(&[][..], |new| new.without);
+            visit(object, without, &mut |id| next.push(id), &mut |_| {});
+        }
+    }
+    needed
+}
+
 /// What a stream becomes.
 pub(super) struct New {
     pub data: Vec<u8>,
@@ -214,10 +241,11 @@ pub(super) fn write(
     copies: &HashMap<Id, Id>,
     version: &str,
 ) -> Vec<u8> {
+    let needed = needed(graph, new, copies);
     let kept: Vec<(&Id, &Object<'_>)> = graph
         .objects
         .iter()
-        .filter(|(id, _)| !copies.contains_key(id))
+        .filter(|(id, _)| needed.contains(id))
         .collect();
     let numbers: HashMap<Id, usize> = kept.iter().zip(1..).map(|((id, _), n)| (**id, n)).collect();
     let number = |id: Id| {

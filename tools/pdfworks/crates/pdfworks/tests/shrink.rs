@@ -10,6 +10,9 @@ use pdfworks::{Error, ShrinkReport, Shrinking, Shrunk, open};
 use std::io::Write;
 
 mod made;
+#[path = "made/scans.rs"]
+#[allow(dead_code)]
+mod scans;
 
 fn shrink(pdf: &[u8]) -> Shrunk {
     shrink_with(pdf, &Shrinking::default())
@@ -350,20 +353,25 @@ fn kinds_that_cannot_be_coded_surely_are_left_alone_and_counted() {
     let jpeg = jpeg.jpeg(Quality::Fixed(95)).unwrap().bytes;
     let larger = Pixels::new(128, 128, photo(128, 3)).unwrap();
     let larger = larger.jpeg(Quality::Fixed(95)).unwrap().bytes;
-    let cases: [(&str, &str, &[u8]); 18] = [
-        ("1-bit", "/ImageMask true /BitsPerComponent 1", &grey[..512]),
+    let cases: [(&str, &str, &[u8]); 19] = [
         (
-            "1-bit",
+            "1-bit colours",
+            "/ColorSpace /DeviceRGB /BitsPerComponent 1",
+            &grey[..1536],
+        ),
+        ("1-bit colours", "/ImageMask true /Filter /DCTDecode", &jpeg),
+        (
+            "pixels that don't fit their description",
             "/ColorSpace /DeviceGray /BitsPerComponent 1",
-            &grey[..512],
+            &grey[..99],
         ),
         (
-            "1-bit",
+            "pixels that don't fit their description",
             "/ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode",
             &grey[..99],
         ),
         (
-            "1-bit",
+            "damaged",
             "/ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /JBIG2Decode",
             &grey[..99],
         ),
@@ -437,7 +445,7 @@ fn kinds_that_cannot_be_coded_surely_are_left_alone_and_counted() {
         pdf.stream(&format!("{image} {dict}"), data);
         pdf.stream("/N 3", b"not a profile");
         let mask = format!("{image} /ImageMask true /BitsPerComponent 1");
-        pdf.stream(&mask, &grey[..512]);
+        pdf.stream(&mask, &scans::noise(64, 64).bits(true));
         let shrunk = shrink(&pdf.bytes());
         assert_eq!(
             shrunk.report.left_alone.get(why),
@@ -1038,24 +1046,374 @@ fn pictures_that_lie_about_their_size_are_harmless() {
 
 #[test]
 fn a_huge_scan_is_packed_without_being_drawn() {
-    // 35,000 pixels each way at one bit: 146 MiB unpacked, and at least eight times that to draw.
-    let mut rows = vec![0xFFu8; 35_000 / 8 * 35_000];
+    // 25,000 pixels each way at one bit: 75 MiB unpacked, and at least eight times that to draw.
+    let mut rows = vec![0xFFu8; 25_000 / 8 * 25_000];
     rows.iter_mut().step_by(4099).for_each(|b| *b = 0x18);
     let content = "600 0 0 700 0 0 cm /P Do /Q Do";
     let mut pdf = Pdf::new(&[content], "", "/XObject << /P 6 0 R /Q 7 0 R >>", "");
     pdf.stream(
-        "/Subtype /Image /ColorSpace /DeviceGray /BitsPerComponent 1 /Width 35000 /Height 35000 /Filter /FlateDecode",
+        "/Subtype /Image /ColorSpace /DeviceGray /BitsPerComponent 1 /Width 25000 /Height 25000 /Filter /FlateDecode",
         &deflate(&rows),
     );
     add_picture(&mut pdf, SIDE, "");
     let shrunk = shrink(&pdf.bytes());
-    // Nothing was drawn, so no picture may change.
+    // Nothing was drawn, so only the picture that can be compared to the last bit may change.
     let why = "in a file with a picture too large to draw";
-    assert_eq!(shrunk.report.left_alone.get(why), Some(&2));
-    assert_eq!(shrunk.report.recoded, 0);
+    let report = &shrunk.report;
+    assert_eq!(report.left_alone.get(why), Some(&1));
+    assert_eq!((report.recoded, report.exact, report.pictures), (1, 1, 2));
     let mut kept = 0;
     streams(&shrunk.pdf, &mut |s| {
-        kept += usize::from(s.decoded_data().is_ok_and(|d| *d == *rows));
+        kept += usize::from(packed_bits(s).is_some_and(|d| d == rows));
     });
     assert_eq!(kept, 1);
+}
+
+// ---- pictures of one bit to the pixel
+
+/// The bits of a picture that has one to a pixel.
+fn packed_bits(stream: &Stream<'_>) -> Option<Vec<u8>> {
+    let dict = stream.dict();
+    let one = dict.get::<u8>("BitsPerComponent") == Some(1);
+    if !one && dict.get::<bool>("ImageMask") != Some(true) {
+        return None;
+    }
+    let read = stream.decoded_image(&ImageDecodeParams {
+        is_indexed: true,
+        bpc: Some(1),
+        num_components: Some(1),
+        width: dict.get("Width")?,
+        height: dict.get("Height")?,
+        ..Default::default()
+    });
+    Some(read.ok()?.data.into_owned())
+}
+
+/// The bits and the filter of each 1-bit picture, in the order they are written.
+fn all_bits(pdf: &[u8]) -> Vec<(Vec<u8>, String)> {
+    let mut all = Vec::new();
+    streams(pdf, &mut |s| {
+        if let Some(bits) = packed_bits(s) {
+            let filter = s.dict().get::<Name<'_>>("Filter").unwrap();
+            all.push((bits, String::from_utf8_lossy(&filter).into()));
+        }
+    });
+    all
+}
+
+/// Part of a page of text, 803 pixels wide so that rows end inside a byte.
+fn letters() -> scans::Page {
+    let page = scans::text(3);
+    scans::Page::new(803, 600, |x, y| {
+        page.black[((y + 250) * page.width + x + 300) as usize]
+    })
+}
+
+const LOSSLESS: Shrinking = Shrinking {
+    dpi: 200,
+    target: 80.0,
+    lossless: true,
+};
+
+/// A page with picture 6, stored as `dict` says, and what `more` adds.
+fn with_bits(dict: &str, data: &[u8], more: impl Fn(&mut Pdf)) -> Vec<u8> {
+    let resources = "/XObject << /P 6 0 R >> /ColorSpace << /C /DeviceRGB >>";
+    let content = "0 0.4 0.2 rg 0 0 612 792 re f 0.8 0 0 rg q 500 0 0 400 50 50 cm /P Do Q";
+    let mut pdf = Pdf::new(&[content], "", resources, "");
+    pdf.stream(
+        &format!("/Type /XObject /Subtype /Image /Width 803 /Height 600 {dict}"),
+        data,
+    );
+    more(&mut pdf);
+    pdf.bytes()
+}
+
+#[test]
+fn a_1_bit_picture_keeps_every_bit_whatever_the_bits_mean() {
+    let page = letters();
+    for (what, white) in [
+        ("/ColorSpace /DeviceGray /BitsPerComponent 1", true),
+        (
+            "/ColorSpace /DeviceGray /BitsPerComponent 1 /Decode [1 0]",
+            false,
+        ),
+        ("/ImageMask true /BitsPerComponent 1", true),
+        ("/ImageMask true", true),
+        ("/ImageMask true /Decode [1 0]", false),
+        (
+            "/ColorSpace [/Indexed /DeviceRGB 1 <0000FFFFEE00>] /BitsPerComponent 1",
+            true,
+        ),
+        (
+            "/ColorSpace [/Indexed /DeviceRGB 1 <FFEE00000080>] /BitsPerComponent 1",
+            false,
+        ),
+        (
+            "/ColorSpace [/Indexed /DeviceRGB 1 <FFEE00000080>] /BitsPerComponent 1 /Decode [1 0]",
+            true,
+        ),
+        (
+            "/ColorSpace [/Separation /Gold /DeviceGray << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>] \
+             /BitsPerComponent 1",
+            false,
+        ),
+        (
+            "/ColorSpace /DeviceGray /BitsPerComponent 1 /Mask [0 0]",
+            true,
+        ),
+        (
+            "/ColorSpace /DeviceGray /BitsPerComponent 1 /SMask 7 0 R",
+            true,
+        ),
+        (
+            "/ColorSpace /DeviceGray /BitsPerComponent 1 /Mask 8 0 R",
+            true,
+        ),
+    ] {
+        let bits = page.bits(white);
+        let dict = format!("{what} /Filter /FlateDecode");
+        let pdf = with_bits(&dict, &deflate(&bits), |pdf| {
+            let size = "/Type /XObject /Subtype /Image /Width 803 /Height 600";
+            let grey = "/ColorSpace /DeviceGray /BitsPerComponent 1";
+            pdf.stream(&format!("{size} {grey}"), &page.bits(false));
+            pdf.stream(&format!("{size} /ImageMask true"), &page.bits(true));
+        });
+        for options in [Shrinking::default(), LOSSLESS] {
+            let shrunk = shrink_with(&pdf, &options);
+            // The page looks the same, not only alike.
+            assert_eq!(shrunk.report.furthest, 0.0, "{what}");
+            assert_eq!(shrunk.report.left_alone.len(), 0, "{what}");
+            let masked = usize::from(what.contains("/Mask 8"));
+            let done = (
+                shrunk.report.pictures,
+                shrunk.report.recoded,
+                shrunk.report.exact,
+            );
+            assert_eq!(done, (1 + masked, 1 + masked, 1 + masked), "{what}");
+            let all = all_bits(&shrunk.pdf);
+            assert_eq!(all[0], (bits.clone(), "JBIG2Decode".into()), "{what}");
+            // The mask on it, soft or not, is one too.
+            if let Some(mask) = all.get(1) {
+                let white = what.contains("/Mask 8");
+                assert_eq!(mask, &(page.bits(white), "JBIG2Decode".into()), "{what}");
+            }
+        }
+    }
+}
+
+/// Rows of bits as CCITT Group 3 codes them, each by itself. With `ends`, an end of line before each; with `two`, the
+/// bit after it that says so, and every other row coded by the one above where they are the same; with `bytes`, each
+/// row in bytes of its own.
+fn group_3(page: &scans::Page, ends: bool, two: bool, bytes: bool) -> Vec<u8> {
+    use fax::maps::{black::ENTRIES as BLACK, white::ENTRIES as WHITE};
+    let mut out = String::new();
+    let put = |out: &mut String, bits: fax::Bits| {
+        *out += &format!("{:0width$b}", bits.data, width = usize::from(bits.len));
+    };
+    let mut above: &[bool] = &[];
+    for row in page.black.chunks(page.width as usize) {
+        if ends {
+            out += "000000000001";
+        }
+        let changes = row.chunk_by(|a, b| a == b).count() - usize::from(!row[0]);
+        if two && row == above {
+            // Straight below: a 1 for each change, and one for the end.
+            out += "0";
+            out += &"1".repeat(changes + 1);
+            continue;
+        }
+        above = row;
+        if two {
+            out += "1";
+        }
+        if row[0] {
+            put(&mut out, WHITE[0].1);
+        }
+        for run in row.chunk_by(|a, b| a == b) {
+            let table = if run[0] { &BLACK } else { &WHITE };
+            if run.len() >= 64 {
+                put(&mut out, table[63 + run.len() / 64].1);
+            }
+            put(&mut out, table[run.len() % 64].1);
+        }
+        if bytes {
+            out += &"0".repeat((8 - out.len() % 8) % 8);
+        }
+    }
+    let bits: Vec<u8> = out.bytes().map(|b| b - b'0').collect();
+    let byte = |b: &[u8]| (0..8).fold(0, |n, k| n << 1 | b.get(k).unwrap_or(&0));
+    bits.chunks(8).map(byte).collect()
+}
+
+/// The same as CCITT Group 4 codes them.
+fn group_4(page: &scans::Page) -> Vec<u8> {
+    let mut encoder = fax::encoder::Encoder::new(fax::VecWriter::new());
+    for row in page.black.chunks(page.width as usize) {
+        let colours = row.iter().map(|&black| match black {
+            true => fax::Color::Black,
+            false => fax::Color::White,
+        });
+        encoder.encode_line(colours, page.width).unwrap();
+    }
+    encoder.finish().unwrap().finish()
+}
+
+#[test]
+fn faxes_of_every_kind_are_read_and_made_smaller() {
+    let page = letters();
+    let grey = "/ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode";
+    for (what, data) in [
+        ("/K -1", group_4(&page)),
+        ("/K 0", group_3(&page, false, false, false)),
+        ("/K 0 /EndOfLine true", group_3(&page, true, false, false)),
+        (
+            "/EncodedByteAlign true /EndOfBlock false",
+            group_3(&page, false, false, true),
+        ),
+        ("/K 4 /EndOfLine true", group_3(&page, true, true, false)),
+    ] {
+        for (black_is_1, white) in [
+            ("", true),
+            ("/BlackIs1 false", true),
+            ("/BlackIs1 true", false),
+        ] {
+            let dict =
+                format!("{grey} /DecodeParms << {what} {black_is_1} /Columns 803 /Rows 600 >>");
+            let pdf = with_bits(&dict, &data, |_| {});
+            assert_eq!(packed_first(&pdf), page.bits(white), "{what} as made");
+            let shrunk = shrink(&pdf);
+            assert_eq!(
+                (shrunk.report.exact, shrunk.report.furthest),
+                (1, 0.0),
+                "{what}"
+            );
+            assert_eq!(
+                all_bits(&shrunk.pdf),
+                [(page.bits(white), "JBIG2Decode".into())],
+                "{what}"
+            );
+        }
+    }
+    // One that is cut short is what it was, and so is one that says it is wider than the picture.
+    let whole = group_3(&page, false, false, false);
+    for (columns, data) in [
+        (803, &whole[..whole.len() / 2]),
+        (900, &whole),
+        (4_000_000_000u32, &whole),
+    ] {
+        let dict = format!("{grey} /DecodeParms << /Columns {columns} /Rows 600 >>");
+        let padding = |pdf: &mut Pdf| {
+            pdf.stream("/Type /Unused", &[0; 9000]);
+        };
+        let shrunk = shrink(&with_bits(&dict, data, padding));
+        assert_eq!(shrunk.report.exact, 0);
+        assert_eq!(shrunk.report.left_alone.values().sum::<usize>(), 1);
+        assert_eq!(count(&shrunk.pdf, data), 1);
+    }
+}
+
+fn packed_first(pdf: &[u8]) -> Vec<u8> {
+    let mut first = None;
+    streams(pdf, &mut |s| {
+        first = first.take().or(packed_bits(s));
+    });
+    first.unwrap()
+}
+
+#[test]
+fn the_smaller_coding_wins() {
+    let coded = |page: scans::Page| {
+        let shrunk = shrink_with(&scans::pdf(&[page]), &LOSSLESS);
+        all_bits(&shrunk.pdf)[0].1.clone()
+    };
+    // What JBIG2 says about a page takes more bytes than a few white rows do.
+    assert_eq!(coded(letters()), "JBIG2Decode");
+    assert_eq!(coded(scans::halftone()), "JBIG2Decode");
+    assert_eq!(coded(scans::Page::new(64, 9, |_, _| false)), "FlateDecode");
+    // What nothing makes smaller stays as it is.
+    let noise = scans::pdf(&[scans::noise(803, 600)]);
+    let shrunk = shrink_with(&noise, &LOSSLESS);
+    assert_eq!((shrunk.report.exact, shrunk.report.small_already), (0, 1));
+}
+
+#[test]
+fn shapes_that_pictures_shared_go_once_no_picture_needs_them() {
+    let page = letters();
+    let first = shrink(&with_bits(
+        "/ColorSpace /DeviceGray /BitsPerComponent 1",
+        &page.bits(true),
+        |_| {},
+    ));
+    let mut coded = Vec::new();
+    streams(&first.pdf, &mut |s| {
+        if packed_bits(s).is_some() {
+            coded = s.raw_data().into_owned();
+        }
+    });
+    // A comment segment (type 62) for no page in particular: nothing the pictures need, only large.
+    let mut shapes = vec![0, 0, 0, 0, 62, 0, 0];
+    let comment: Vec<u8> = scans::noise(800, 40).bits(true);
+    shapes.extend((comment.len() as u32 + 4).to_be_bytes());
+    shapes.extend([0x20, 0, 0, 0]);
+    shapes.extend(&comment);
+    let jbig2 = "/ColorSpace /DeviceGray /BitsPerComponent 1 /Filter [/JBIG2Decode] \
+                 /DecodeParms [<< /JBIG2Globals 7 0 R >>]";
+    let pdf = |damaged: bool| {
+        with_bits(jbig2, &coded, |pdf| {
+            pdf.stream("", &shapes);
+            let other = format!(
+                "/Type /XObject /Subtype /Image /Width 803 /Height 600 /Intent /Perceptual {jbig2}"
+            );
+            let coded = if damaged { &coded[..60] } else { &coded[..] };
+            pdf.stream(&other, coded);
+            // Shown as well, by a page that isn't there to be drawn.
+            pdf.0[0] = b"<< /Type /Catalog /Pages 2 0 R /Other 8 0 R >>".to_vec();
+        })
+    };
+    let both = shrink(&pdf(false));
+    assert_eq!(
+        (both.report.exact, count(&both.pdf, &comment[..99])),
+        (2, 0)
+    );
+    assert_eq!(all_bits(&both.pdf).len(), 2);
+    assert!(all_bits(&both.pdf).iter().all(|b| b.0 == page.bits(true)));
+    // One that can't be read still needs them.
+    let one = shrink(&pdf(true));
+    assert_eq!(
+        (one.report.exact, one.report.left_alone.get("damaged")),
+        (0, Some(&1))
+    );
+}
+
+#[test]
+fn small_files_that_claim_huge_pictures_end_soon() {
+    let claims = [
+        (
+            "/Width 60000 /Height 60000 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 60000 >>",
+            "over 2,000 megapixels",
+        ),
+        (
+            "/Width 4294967295 /Height 4294967295 /Filter /JBIG2Decode",
+            "over 2,000 megapixels",
+        ),
+        (
+            "/Width 0 /Height 9 /Filter /JBIG2Decode",
+            "pixels that don't fit their description",
+        ),
+        (
+            "/Width 30000 /Height 30000 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 30000 >>",
+            "damaged",
+        ),
+    ];
+    for (claim, why) in claims {
+        let content = "q 9 0 0 9 50 50 cm /P Do Q %".to_string() + &" ".repeat(9_000);
+        let mut pdf = Pdf::new(&[&content], "", "/XObject << /P 6 0 R >>", "");
+        let image = "/Type /XObject /Subtype /Image /ColorSpace /DeviceGray /BitsPerComponent 1";
+        pdf.stream(
+            &format!("{image} {claim}"),
+            &[0x26, 0xA1, 0x9F, 0xFF, 0x00, 0x51],
+        );
+        let report = shrink(&pdf.bytes()).report;
+        assert_eq!(report.left_alone.get(why), Some(&1), "{claim}: {report:?}");
+    }
 }
