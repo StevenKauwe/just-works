@@ -7,9 +7,20 @@ use super::{Filter, deflate, filters, jbig2, picture};
 use hayro::hayro_syntax::object::stream::ImageDecodeParams;
 use hayro::hayro_syntax::object::{Array, Dict, Object, ObjectIdentifier as Id, Stream};
 use hayro_ccitt::EncodingMode;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The most pixels: 256 MiB of bits, as much as any stream may unpack to.
 const MOST: u64 = 1 << 31;
+
+/// Why a JBIG2 picture isn't read that asks for more memory or work than one of its size has a use for.
+pub(super) const HUNGRY: &str = "far more in it than its size needs";
+/// What reading a JBIG2 picture may take: this many bytes for its shapes, and as many for those it shares, beside a few
+/// times the page's own...
+const ROOM: usize = 16 << 20;
+const PAGES: usize = 4;
+/// ... and the work of decoding this many pixels, beside a few times the page's own.
+const WORK: u64 = 1 << 27;
+const TIMES: u64 = 16;
 
 /// Rows of bits from the top, each filled up with noughts to a whole byte.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -55,7 +66,7 @@ impl Bits {
     }
 
     /// Each bit the other way round.
-    fn turned(&self) -> Bits {
+    pub fn turned(&self) -> Bits {
         let mut turned = self.clone();
         turned.rows.iter_mut().for_each(|b| *b = !*b);
         turned.trim();
@@ -158,16 +169,12 @@ pub(super) fn read(stream: &Stream<'_>) -> Result<Bits, &'static str> {
         let read = match coded {
             Filter::Fax if columns(stream) != Some(width) => return Err(picture::MISFIT),
             Filter::Fax => read_fax(&data, width, height, &Fax::of(dict)),
-            _ => match shared(stream) {
-                Some(_) => shapes(dict).and_then(|shapes| read_jbig2(&data, Some(&shapes))),
-                None => read_jbig2(&data, None),
-            },
+            _ => {
+                let shapes = shared(stream).map(|_| shapes(dict).ok_or("damaged"));
+                return read_jbig2(&data, shapes.transpose()?.as_deref(), width, height);
+            }
         };
-        let read = read.ok_or("damaged")?;
-        return match (read.width, read.height) == (width, height) {
-            true => Ok(read),
-            false => Err(picture::MISFIT),
-        };
+        return read.ok_or("damaged");
     }
     if filters
         .iter()
@@ -239,7 +246,7 @@ pub(super) fn make(bits: &Bits) -> New {
     let plain = new("/Filter/FlateDecode", deflate(&bits.rows));
     let jbig2 = new("/Filter/JBIG2Decode", jbig2::encode(&bits.turned()));
     let smaller = jbig2.data.len() < plain.data.len();
-    match smaller && read_jbig2(&jbig2.data, None).as_ref() == Some(bits) {
+    match smaller && read_jbig2(&jbig2.data, None, bits.width, bits.height).as_ref() == Ok(bits) {
         true => jbig2,
         false => plain,
     }
@@ -306,25 +313,59 @@ fn read_fax(data: &[u8], width: u32, height: u32, how: &Fax) -> Option<Bits> {
     }
 }
 
-/// The bits of a JBIG2 picture as PDF has them, black as nought, if all of it is sound.
-fn read_jbig2(data: &[u8], shapes: Option<&[u8]>) -> Option<Bits> {
-    let settings = hayro_jbig2::DecodeSettings {
+/// The bits of a JBIG2 picture as PDF has them, black as nought, if all of it is sound and it is as large as it should
+/// be. Any size in it can be made up, of the page as of what is drawn on it, so none is trusted.
+pub(super) fn read_jbig2(
+    data: &[u8],
+    shapes: Option<&[u8]>,
+    width: u32,
+    height: u32,
+) -> Result<Bits, &'static str> {
+    use hayro_jbig2::{CancelHandle, DecodeError, DecodeSettings, Globals, Page};
+    let area = u64::from(width) * u64::from(height);
+    // The reader asks whether to go on after each 2^16 pixels or so.
+    let (asked, most) = (AtomicU64::new(0), (WORK + TIMES * area) >> 16);
+    let settings = DecodeSettings {
         strict: true,
-        ..Default::default()
+        memory_limit: Some(ROOM + PAGES * width.div_ceil(8) as usize * height as usize),
+        cancel: Some(CancelHandle::new(move || {
+            asked.fetch_add(1, Ordering::Relaxed) >= most
+        })),
     };
-    let shapes = match shapes {
-        Some(shapes) => Some(hayro_jbig2::Globals::new(shapes, &settings).ok()?),
-        None => None,
+    let why = |e| match e {
+        DecodeError::MemoryLimitExceeded | DecodeError::Cancelled => HUNGRY,
+        _ => "damaged",
     };
-    let page = hayro_jbig2::Page::new_embedded(data, shapes.as_ref(), &settings).ok()?;
-    let page = page.decode().ok()?;
-    let stride = page.width().div_ceil(8) as usize;
+    // Its size first: nothing is made room for until that is right.
+    let page = Page::new_embedded(data, None, &settings).map_err(why)?;
+    if (page.width(), page.height()) != (width, height) {
+        return Err(picture::MISFIT);
+    }
+    let shapes = shapes.map(|shapes| Globals::new(shapes, &settings).map_err(why));
+    let shapes = shapes.transpose()?;
+    let page = Page::new_embedded(data, shapes.as_ref(), &settings).map_err(why)?;
+    let page = page.decode().map_err(why)?;
+    let stride = width.div_ceil(8) as usize;
     let rows = page.rows().flat_map(|row| {
         let bytes = row.iter().flat_map(|word| word.to_be_bytes());
         bytes.take(stride)
     });
-    let black = Bits::new(page.width(), page.height(), rows.collect())?;
-    Some(black.turned())
+    let black = Bits::new(width, height, rows.collect()).ok_or("damaged")?;
+    Ok(black.turned())
+}
+
+/// How many pixels a fax or a JBIG2 picture says it has in its own data, which is what reading it makes room for.
+pub(super) fn claimed(stream: &Stream<'_>) -> Option<u64> {
+    if let Some(columns) = columns(stream) {
+        let height = stream.dict().get::<u32>("Height").unwrap_or_default();
+        return Some(u64::from(columns).saturating_mul(height.into()));
+    }
+    if filters(stream)? != [Filter::Jbig2] {
+        return None;
+    }
+    let data = stream.raw_data();
+    let page = hayro_jbig2::Page::new_embedded(&data, None, &Default::default()).ok()?;
+    Some(u64::from(page.width()) * u64::from(page.height()))
 }
 
 /// What is in the stream of shapes a JBIG2 picture shares with others.
@@ -369,7 +410,8 @@ mod tests {
 
     fn comes_back(bits: &Bits) {
         let jbig2 = jbig2::encode(bits);
-        assert_eq!(read_jbig2(&jbig2, None), Some(bits.turned()));
+        let read = read_jbig2(&jbig2, None, bits.width, bits.height);
+        assert_eq!(read, Ok(bits.turned()));
     }
 
     /// Worked out by hand from the tables of T.6 and T.4.
@@ -466,8 +508,8 @@ mod tests {
         let page = chance(99, 40, 60);
         let jbig2 = jbig2::encode(&page);
         for end in 0..jbig2.len() - 2 {
-            let read = read_jbig2(&jbig2[..end], None);
-            assert_ne!(read, Some(page.turned()), "{end}");
+            let read = read_jbig2(&jbig2[..end], None, page.width, page.height);
+            assert_ne!(read, Ok(page.turned()), "{end}");
         }
     }
 }

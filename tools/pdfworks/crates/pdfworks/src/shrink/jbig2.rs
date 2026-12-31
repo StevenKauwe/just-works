@@ -9,7 +9,11 @@ use std::collections::HashMap;
 /// Shapes larger than this either way aren't looked for again, nor is anything in a picture of more black runs than
 /// this: both bound the memory that takes.
 const LARGEST: u32 = 512;
-const MOST_RUNS: usize = 4_000_000;
+/// A letter page of text has some 110,000 at 300 pixels to the inch, and four times that at 1200.
+const MOST_RUNS: usize = 1_000_000;
+/// The fewest runs a shape has that can pay, however often it comes back: see `pays`. Specks have fewer, and there can
+/// be millions of them.
+const LEAST: u32 = 6;
 
 /// The smaller of the two ways to code `black` (1 is black), as PDF embeds it: segments with no file header.
 pub(super) fn encode(black: &Bits) -> Vec<u8> {
@@ -203,7 +207,7 @@ fn with_symbols(page: &Bits) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Every run of black, and the shapes they make, but the large ones. None if there are too many to look at.
+/// Every run of black, and the shapes they make, but the large ones and specks. None if there are too many to look at.
 fn shapes(page: &Bits) -> Option<(Vec<Run>, Vec<Shape>)> {
     let mut runs: Vec<Run> = Vec::new();
     // Each run's set, by a run in it that came earlier; the first of a set is its own.
@@ -239,16 +243,28 @@ fn shapes(page: &Bits) -> Option<(Vec<Run>, Vec<Shape>)> {
         above = first;
     }
 
-    let mut number: Vec<u32> = vec![0; runs.len()];
-    let mut members: Vec<Vec<u32>> = Vec::new();
-    for i in 0..runs.len() as u32 {
-        let root = root(&mut parent, i);
-        if root == i {
-            number[i as usize] = members.len() as u32;
-            members.push(Vec::new());
-        }
-        members[number[root as usize] as usize].push(i);
+    // How many runs each set has, by its first; then the set's number.
+    let mut sets = vec![0u32; runs.len()];
+    for i in 0..runs.len() {
+        parent[i] = root(&mut parent, i as u32);
+        sets[parent[i] as usize] += 1;
     }
+    const NONE: u32 = u32::MAX;
+    let mut members: Vec<Vec<u32>> = Vec::new();
+    for (i, &root) in parent.iter().enumerate() {
+        if root as usize == i {
+            let count = sets[i];
+            sets[i] = NONE;
+            if count >= LEAST {
+                sets[i] = members.len() as u32;
+                members.push(Vec::with_capacity(count as usize));
+            }
+        }
+        if sets[root as usize] != NONE {
+            members[sets[root as usize] as usize].push(i as u32);
+        }
+    }
+    drop((parent, sets));
     let shapes = members.into_iter().filter_map(|members| {
         let of = || members.iter().map(|&i| &runs[i as usize]);
         let (left, right) = (of().map(|r| r.from).min()?, of().map(|r| r.to).max()?);
@@ -557,5 +573,25 @@ mod tests {
             0xFF, 0xAC,
         ];
         assert_eq!(coder.finish(), coded);
+    }
+
+    /// A white region codes to a few bytes however large it is, and a file can have any number of them.
+    #[test]
+    fn a_page_of_endless_work_is_given_up() {
+        let white = Bits::white(8000, 8000);
+        let mut data = whole(&white);
+        data.push(0);
+        data.extend(adaptive(NEAR));
+        let mut coder = Coder::new();
+        generic(&mut coder, &mut vec![0; 1 << 16], &white, NEAR, false);
+        data.extend(coder.finish());
+        let regions = |count| {
+            let mut page = start(&Bits::white(100, 100));
+            (1..=count).for_each(|n| segment(&mut page, n, 38, None, &data));
+            assert!(page.len() < 1000 * count as usize);
+            super::super::bits::read_jbig2(&page, None, 100, 100)
+        };
+        assert_eq!(regions(1), Ok(Bits::white(100, 100).turned()));
+        assert_eq!(regions(250), Err(super::super::bits::HUNGRY));
     }
 }

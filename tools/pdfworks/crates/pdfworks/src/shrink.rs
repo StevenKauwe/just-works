@@ -143,19 +143,24 @@ impl Document {
                 picture::is(s.dict()) && !masks.contains_key(id) && !copies.contains_key(id)
             })
             .count();
-        let mut coded = recode_bits(&graph, &masks, &copies, &new, &mut report);
+        let (mut coded, hungry) = recode_bits(&graph, &masks, &copies, &new, &mut report);
+        // What one takes that asks for too much can't be known, so no page is drawn then.
+        let largest = if hungry { u64::MAX } else { largest(&graph) };
         if !options.lossless {
             coded.extend(recode(
                 &graph,
                 &placed,
-                &masks,
-                &copies,
+                &Whole {
+                    masks: &masks,
+                    copies: &copies,
+                    largest,
+                },
                 options,
                 &new,
                 &mut report,
             ));
         }
-        self.settle(&graph, new, coded, &copies, report)
+        self.settle(&graph, largest, new, coded, &copies, report)
     }
 
     /// Write the file with the `coded` pictures over what is `new` anyway, and check it: once more with the pictures it
@@ -163,13 +168,13 @@ impl Document {
     fn settle(
         &self,
         graph: &Graph<'_>,
+        largest: u64,
         mut new: HashMap<Id, New>,
         coded: HashMap<Id, New>,
         copies: &HashMap<Id, Id>,
         mut report: Report,
     ) -> Result<Shrunk, Error> {
         let bytes = self.pdf.data().as_ref();
-        let largest = largest(graph);
         let mut before: Vec<(Id, Option<New>)> = coded
             .into_iter()
             .map(|(id, picture)| (id, new.insert(id, picture)))
@@ -229,14 +234,14 @@ fn soft_masks(graph: &Graph<'_>) -> HashMap<Id, Vec<Id>> {
 }
 
 /// Each picture of one bit to the pixel, soft masks too, in fewer bytes than what `new` has for it and with every
-/// pixel it had.
+/// pixel it had. And whether any was left alone for all it asks for.
 fn recode_bits(
     graph: &Graph<'_>,
     masks: &HashMap<Id, Vec<Id>>,
     copies: &HashMap<Id, Id>,
     new: &HashMap<Id, New>,
     report: &mut Report,
-) -> HashMap<Id, New> {
+) -> (HashMap<Id, New>, bool) {
     let pictures: Vec<(Id, &Stream<'_>, u64)> = graph
         .streams()
         .filter(|(id, s)| bits::is(s) && !copies.contains_key(id))
@@ -246,6 +251,7 @@ fn recode_bits(
     let made = in_turn(&pictures, |&(id, stream, _)| {
         bits::read(stream).map(|bits| (id, bits::make(&bits)))
     });
+    let hungry = made.iter().any(|m| m.as_ref().err() == Some(&bits::HUNGRY));
 
     let now = |id: Id| match (new.get(&id), &graph.objects[&id]) {
         (Some(new), _) => new.data.len(),
@@ -291,7 +297,7 @@ fn recode_bits(
     let left: usize = report.left_alone.values().sum();
     report.small_already = read - left - kept;
     (report.recoded, report.exact) = (kept, kept);
-    coded
+    (coded, hungry)
 }
 
 /// Does `one` to every picture on every core, in batches of about [`TOGETHER`] by the last number of each.
@@ -317,23 +323,33 @@ fn in_turn<'a, 'b, T: Send>(
     done
 }
 
+/// What there is to know of all the pictures before one is coded again.
+struct Whole<'a> {
+    /// The soft masks, each with the pictures it is on.
+    masks: &'a HashMap<Id, Vec<Id>>,
+    copies: &'a HashMap<Id, Id>,
+    /// The most pixels reading any of them makes room for.
+    largest: u64,
+}
+
 /// A new picture (and mask) for each other one that is worth it, in place of what `new` has for it.
 fn recode(
     graph: &Graph<'_>,
     placed: &Placed,
-    soft: &HashMap<Id, Vec<Id>>,
-    copies: &HashMap<Id, Id>,
+    whole: &Whole<'_>,
     options: &Options,
     new: &HashMap<Id, New>,
     report: &mut Report,
 ) -> HashMap<Id, New> {
-    let masks: HashMap<Id, Id> = soft
+    let Whole { copies, .. } = whole;
+    let masks: HashMap<Id, Id> = whole
+        .masks
         .iter()
         .flat_map(|(mask, on)| on.iter().map(|id| (*id, *mask)))
         .collect();
     // Copies become one picture, which has to do for every place any of them is shown.
     let mut same: HashMap<Id, Vec<Id>> = HashMap::new();
-    for (copy, of) in copies {
+    for (copy, of) in *copies {
         same.entry(*of).or_default().push(*copy);
     }
     let mut pictures: Vec<(Id, &Stream<'_>, u64)> = graph
@@ -341,14 +357,14 @@ fn recode(
         .filter(|(id, s)| {
             picture::is(s.dict())
                 && !bits::is(s)
-                && !soft.contains_key(id)
+                && !whole.masks.contains_key(id)
                 && !copies.contains_key(id)
         })
         .map(|(id, s)| (id, s, pixels(s)))
         .collect();
     pictures.sort_by_key(|p| p.2);
 
-    let drawable = largest(graph) <= check::MOST_PIXELS;
+    let drawable = whole.largest <= check::MOST_PIXELS;
     let one = |&(id, stream, _): &(Id, &Stream<'_>, u64)| {
         if !drawable {
             return Err("in a file with a picture too large to draw");
@@ -404,11 +420,11 @@ fn recode(
     coded
 }
 
-/// How many pixels a picture says it has. A fax says twice how wide it is, and reading it makes room for the second.
+/// How many pixels a picture says it has. A fax and JBIG2 say so twice, and reading them makes room for the second.
 fn pixels(stream: &Stream<'_>) -> u64 {
-    let side = |key: &str| stream.dict().get::<u32>(key).unwrap_or_default();
-    let width = side("Width").max(bits::columns(stream).unwrap_or_default());
-    u64::from(width).saturating_mul(side("Height").into())
+    let side = |key: &str| u64::from(stream.dict().get::<u32>(key).unwrap_or_default());
+    let told = side("Width").saturating_mul(side("Height"));
+    told.max(bits::claimed(stream).unwrap_or_default())
 }
 
 /// The most pixels any picture says it has.

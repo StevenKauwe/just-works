@@ -205,9 +205,25 @@ whole command takes 0.6 s for five scanned pages on every core and 2.1 s on one,
 average 35 to 70, from other work).
 
 PDFium in Chromium and Apple's Quartz draw these files, and ones with a `Decode` array, colour tables, a spot colour,
-stencils and masks, pixel for pixel as they drew the originals. Acrobat and pdf.js are untested.
+stencils and masks, pixel for pixel as they drew the originals. So do MuPDF, Ghostscript, Poppler and PDFium at 72 dots
+per inch for every picture coded again in 140 other made-up files and in 379 public test PDFs, from the source packages
+of ocrmypdf, pikepdf, pymupdf, pypdf, img2pdf and pdfminer.six (the first three pages of each), and pdf.js for the 140
+and 13 of the public ones (the first page). Acrobat is untested.
 
-Next to other encoders (jbig2enc-rust from its own page, the others from general knowledge), none run beside it:
+Some of those public files, whole, in bytes: `shrink --lossless` beside Ghostscript's `pdfwrite` with downsampling off,
+Deflate for colour and grey, and Group 4 for 1-bit pictures, which is its default:
+
+| | Original | PDFWorks | Ghostscript |
+|---|---|---|---|
+| ccitt.pdf (ocrmypdf) | 103,856 | **71,991** | 101,803 |
+| epson.pdf | 79,979 | **62,331** | 81,335 |
+| ccitt-endofline-true.pdf | 62,634 | **14,326** | 24,221 |
+| test_4670.pdf | 26,662 | **19,521** | 28,617 |
+| hugemono.pdf | 11,779 | **3,270** | 13,276 |
+| SF424_page2.pdf | 124,781 | 66,959 | **15,633** (we haven't looked into why) |
+
+Next to other encoders (jbig2enc-rust from its own page, the others from general knowledge). Of these only Ghostscript
+was run beside it:
 
 | | Without loss | Shares like shapes | In a browser | Licence |
 |---|---|---|---|---|
@@ -217,6 +233,11 @@ Next to other encoders (jbig2enc-rust from its own page, the others from general
 | Ghostscript | Group 4 | no | no | AGPL or commercial |
 
 The two that share shapes across pages should make long documents smaller than PDFWorks does.
+
+A small file can claim a huge picture. So a JBIG2 picture's own size is compared with the PDF's before any room is made
+for it, and what is drawn inside may take 16 MB beside four times the page's own bits, and a bounded amount of work.
+Shapes are only looked for in pictures of up to a million runs of black: a letter page of text has some 110,000 at 300
+dots per inch.
 
 ### How small, how close, how fast
 
@@ -260,7 +281,9 @@ CPU, and no step stood out enough to move by itself.
 ### What it doesn't do
 
 - **Kinds it leaves alone**, and counts in `report.left_alone`: 1-bit pictures in colour, over 2,000 megapixels, or
-  coded as a fax or JBIG2 inside another coding; damaged ones, whose looks are up to each reader; CMYK, Indexed, Lab, spot colours, JPEG 2000, 16-bit and other depths, a Decode array, a colour-key or stencil mask, a
+  coded as a fax or JBIG2 inside another coding; damaged ones, whose looks are up to each reader; JBIG2 that asks for
+  far more memory or work than its size needs (then no page is drawn for the check either, and only 1-bit pictures are
+  coded again); CMYK, Indexed, Lab, spot colours, JPEG 2000, 16-bit and other depths, a Decode array, a colour-key or stencil mask, a
   profile that doesn't match its picture, pictures over 50 megapixels, damaged ones, and filters it doesn't know.
   Pictures drawn inside the page's own instructions (inline) aren't looked at or counted.
 - **1-bit pictures keep their resolution**, however small they are shown: fewer pixels would be a loss, and grey ones
