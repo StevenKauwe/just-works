@@ -27,7 +27,9 @@ repository, not here.
 - Never fix a flaky test by retrying, loosening or backing out: find why it flakes and redesign so it can't.
 - GitHub Actions is off for now (both workflows disabled; the files stay in `.github/workflows/`). Merge to `main`
   only after `just ci` passes on the exact commit you merge, with `main` merged in: commit, push, `just ci`, then
-  `just merge <pr>` (`--check` to only look). A pass is recorded as the `ci/local` status of the commit; if `just ci`
-  says it was not recorded, fix what it names and run it again. Never `gh pr merge`, and never post the status by hand.
+  `just merge <pr>` (`--check` to only look). When several are ready, `just merge <pr> <pr> ...` merges them together
+  after one `just ci`, which it runs itself on the combined commit; don't take turns. A pass is recorded as the
+  `ci/local` status of the commit; if `just ci` says it was not recorded, fix what it names and run it again. Never
+  `gh pr merge`, and never post the status by hand.
 - New tools arrive through a pull request, never as a new repository. Start one with `just new <tool> "<what it does>"`:
   it makes `tools/<tool>/` and its lines in the root justfile and README table, and passes its check as it is.

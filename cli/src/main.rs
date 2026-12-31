@@ -69,10 +69,13 @@ enum Cmd {
         fresh: bool,
     },
     /// Merge a pull request with a merge commit: only when it is open, ready and targets main, and its head contains
-    /// main and passed `just ci` (the `ci/local` status, or Actions' `ci` check).
+    /// main and passed `just ci` (the `ci/local` status, or Actions' `ci` check). Several are merged together, in the
+    /// order given, after one run of `just ci` on main with all of them in it; their heads need neither. If anything is
+    /// wrong, none is merged.
     Merge {
-        pr: u64,
-        /// Only say whether it may be merged.
+        #[arg(required = true, value_name = "PR")]
+        prs: Vec<u64>,
+        /// Only say whether they may be merged. For several: whether each is ready and they merge without conflicts.
         #[arg(long)]
         check: bool,
     },
@@ -158,7 +161,7 @@ fn main() -> ExitCode {
             enter_repository().and_then(|()| ci::affected(&base, all, json))
         }
         Cmd::Ci { base, fresh } => enter_repository().and_then(|()| ci::ci(&base, fresh)),
-        Cmd::Merge { pr, check } => gate::merge(pr, check),
+        Cmd::Merge { prs, check } => gate::merge(&prs, check),
         Cmd::RunAll { recipe } => run_all(&root, &recipe),
         Cmd::Site => site(&root),
         Cmd::Notices {

@@ -1,8 +1,9 @@
-//! `jw merge` (cli/src/gate.rs), and in ci.rs `jw ci`, on made-up repositories, with the stand-ins in tests/stub. No
+//! `jw merge` (cli/src/gate.rs), of several in several.rs, and in ci.rs `jw ci`, on made-up repositories, with the stand-ins in tests/stub. No
 //! network. The stand-ins are committed scripts, so no test writes a file it then runs.
 #![cfg(unix)]
 
 mod ci;
+mod several;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -113,7 +114,7 @@ const MERGED: &str = "3333333333333333333333333333333333333333";
 fn pr(s: &Scene, state: &str, draft: bool, base: &str, merged: bool) {
     let json = format!(
         r#"{{"state":"{state}","draft":{draft},"merged":{merged},"base":{{"ref":"{base}"}},
-            "head":{{"sha":"{HEAD}","ref":"topic"}}}}"#
+            "head":{{"sha":"{HEAD}","ref":"topic"}},"title":"x"}}"#
     );
     s.answer("GET", "pulls/7", &json);
 }
