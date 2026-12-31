@@ -241,7 +241,7 @@ fn recode_bits(
         .streams()
         .filter(|(id, s)| bits::is(s) && !copies.contains_key(id))
         // An eighth of a byte to a pixel, and up to two bytes for each of three rows.
-        .map(|(id, s)| (id, s, pixels(s.dict()) / 8))
+        .map(|(id, s)| (id, s, pixels(s) / 8))
         .collect();
     let made = in_turn(&pictures, |&(id, stream, _)| {
         bits::read(stream).map(|bits| (id, bits::make(&bits)))
@@ -259,7 +259,7 @@ fn recode_bits(
         let counted = !masks.contains_key(id);
         match made {
             Err(why) if counted => *report.left_alone.entry(why).or_default() += 1,
-            Ok((id, Some(made))) => {
+            Ok((id, made)) => {
                 if let Some(shapes) = bits::shared(stream) {
                     let shapes = copies.get(&shapes).copied().unwrap_or(shapes);
                     let (_, by) = sharing.entry(shapes).or_insert((now(shapes), Vec::new()));
@@ -277,12 +277,12 @@ fn recode_bits(
             .map(|id| 1 + copies.values().filter(|c| *c == id).count());
         let all = graph.refs.get(&shapes) == Some(&users.sum::<usize>());
         let before = size + by.iter().map(|id| now(*id)).sum::<usize>();
-        let after: usize = by.iter().map(|id| bits::cost(&coded[id])).sum();
+        let after: usize = by.iter().map(|id| coded[id].data.len()).sum();
         if all && after < before {
             together.extend(by);
         }
     }
-    coded.retain(|id, made| together.contains(id) || bits::cost(made) < now(*id));
+    coded.retain(|id, made| together.contains(id) || made.data.len() < now(*id));
     let counted = pictures.iter().filter(|p| !masks.contains_key(&p.0));
     let (read, kept) = (
         counted.clone().count(),
@@ -344,7 +344,7 @@ fn recode(
                 && !soft.contains_key(id)
                 && !copies.contains_key(id)
         })
-        .map(|(id, s)| (id, s, pixels(s.dict())))
+        .map(|(id, s)| (id, s, pixels(s)))
         .collect();
     pictures.sort_by_key(|p| p.2);
 
@@ -404,15 +404,17 @@ fn recode(
     coded
 }
 
-fn pixels(dict: &Dict<'_>) -> u64 {
-    let side = |key: &str| u64::from(dict.get::<u32>(key).unwrap_or_default());
-    side("Width").saturating_mul(side("Height"))
+/// How many pixels a picture says it has. A fax says twice how wide it is, and reading it makes room for the second.
+fn pixels(stream: &Stream<'_>) -> u64 {
+    let side = |key: &str| stream.dict().get::<u32>(key).unwrap_or_default();
+    let width = side("Width").max(bits::columns(stream).unwrap_or_default());
+    u64::from(width).saturating_mul(side("Height").into())
 }
 
 /// The most pixels any picture says it has.
 fn largest(graph: &Graph<'_>) -> u64 {
     let pictures = graph.streams().filter(|(_, s)| picture::is(s.dict()));
-    pictures.map(|(_, s)| pixels(s.dict())).max().unwrap_or(0)
+    pictures.map(|(_, s)| pixels(s)).max().unwrap_or(0)
 }
 
 /// The part of PDF/A the file's metadata says it follows.

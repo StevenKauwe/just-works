@@ -83,7 +83,7 @@ fn grey(seed: u32) -> Vec<u8> {
     let mut rgb = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut rgb).unwrap();
     assert_eq!(info.width, PAGE.0);
-    let mut grey: Vec<u8> = rgb.chunks_exact(3).map(|p| p[1]).collect();
+    let mut grey: Vec<u8> = rgb.as_chunks::<3>().0.iter().map(|p| p[1]).collect();
     // The last row can be lost to rounding.
     grey.resize((PAGE.0 * PAGE.1) as usize, 255);
     grey

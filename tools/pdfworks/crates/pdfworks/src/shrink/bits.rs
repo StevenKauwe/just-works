@@ -4,15 +4,12 @@
 //! colours of them. So none of those have to change, nor be understood.
 use super::graph::New;
 use super::{Filter, deflate, filters, jbig2, picture};
-use fax::{Color, VecWriter, encoder::Encoder};
 use hayro::hayro_syntax::object::stream::ImageDecodeParams;
 use hayro::hayro_syntax::object::{Array, Dict, Object, ObjectIdentifier as Id, Stream};
 use hayro_ccitt::EncodingMode;
 
-/// The most pixels: 128 MiB of bits.
-const MOST: u64 = 1 << 30;
-/// The widest the fax encoder counts to.
-const WIDEST_FAX: u32 = i16::MAX as u32;
+/// The most pixels: 256 MiB of bits, as much as any stream may unpack to.
+const MOST: u64 = 1 << 31;
 
 /// Rows of bits from the top, each filled up with noughts to a whole byte.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -153,16 +150,33 @@ pub(super) fn read(stream: &Stream<'_>) -> Result<Bits, &'static str> {
     let side = |key: &str| dict.get::<u32>(key).filter(|&n| n > 0);
     let (width, height) = side("Width").zip(side("Height")).ok_or(picture::MISFIT)?;
     if u64::from(width) * u64::from(height) > MOST {
-        return Err("over 1,000 megapixels");
+        return Err("over 2,000 megapixels");
     }
-    // A fax says again how wide it is, and room is made for that before anything is read.
-    if filters.contains(&Filter::Fax) && columns(dict) != width {
-        return Err(picture::MISFIT);
+    // These are read strictly: what a damaged one shows is up to each reader, and must stay so.
+    if let [coded @ (Filter::Fax | Filter::Jbig2)] = filters[..] {
+        let data = stream.raw_data();
+        let read = match coded {
+            Filter::Fax if columns(stream) != Some(width) => return Err(picture::MISFIT),
+            Filter::Fax => read_fax(&data, width, height, &Fax::of(dict)),
+            _ => match shared(stream) {
+                Some(_) => shapes(dict).and_then(|shapes| read_jbig2(&data, Some(&shapes))),
+                None => read_jbig2(&data, None),
+            },
+        };
+        let read = read.ok_or("damaged")?;
+        return match (read.width, read.height) == (width, height) {
+            true => Ok(read),
+            false => Err(picture::MISFIT),
+        };
+    }
+    if filters
+        .iter()
+        .any(|f| matches!(f, Filter::Fax | Filter::Jbig2))
+    {
+        return Err("1-bit in several filters");
     }
     let read = stream
         .decoded_image(&ImageDecodeParams {
-            // Which has hayro give the bits as they are.
-            is_indexed: true,
             bpc: Some(1),
             num_components: Some(1),
             width,
@@ -170,12 +184,6 @@ pub(super) fn read(stream: &Stream<'_>) -> Result<Bits, &'static str> {
             ..Default::default()
         })
         .map_err(|_| "damaged")?;
-    if read
-        .image_data
-        .is_some_and(|d| (d.width, d.height) != (width, height))
-    {
-        return Err(picture::MISFIT);
-    }
     let mut data = read.data.into_owned();
     let size = width.div_ceil(8) as usize * height as usize;
     // Some writers leave a line end after the pixels.
@@ -196,89 +204,72 @@ fn one_channel(dict: &Dict<'_>) -> bool {
     }
 }
 
-/// How many pixels wide the fax in a stream says it is.
-fn columns(dict: &Dict<'_>) -> u32 {
-    let one = dict.get::<Dict<'_>>("DecodeParms");
-    let last = || {
-        let all = dict.get::<Array<'_>>("DecodeParms")?;
-        all.iter::<Object<'_>>().last()?.into_dict()
-    };
-    let parameters = one.or_else(last);
-    parameters
-        .and_then(|p| p.get::<u32>("Columns"))
-        .unwrap_or(1728)
+/// How many pixels wide a fax says it is, if the stream is one.
+pub(super) fn columns(stream: &Stream<'_>) -> Option<u32> {
+    if !filters(stream)?.contains(&Filter::Fax) {
+        return None;
+    }
+    let columns = parameters(stream.dict()).find_map(|p| p.get::<u32>("Columns"));
+    Some(columns.unwrap_or(1728))
 }
 
-/// The smallest of Deflate, CCITT Group 4 and JBIG2 for these bits. Each is read back first, by a reader that shares
-/// nothing with what wrote it, and is dropped unless every bit is the same.
-pub(super) fn make(bits: &Bits) -> Option<New> {
-    let ones: u64 = bits.rows.iter().map(|b| u64::from(b.count_ones())).sum();
-    let turned = bits.turned();
-    // Both codings are made for black on white, so what there is less of is black in a fax. JBIG2 in a PDF has no such
-    // choice: black is nought.
-    let (fax, black_is) = match ones * 2 < u64::from(bits.width) * u64::from(bits.height) {
-        true => (bits, "true"),
-        false => (&turned, "false"),
-    };
-    let new = |with: String, data| New {
+/// What the filters of a stream are told, for those that are told something.
+fn parameters<'a>(dict: &Dict<'a>) -> impl Iterator<Item = Dict<'a>> {
+    let one = dict.get::<Dict<'_>>("DecodeParms");
+    let all = dict.get::<Array<'_>>("DecodeParms");
+    let all = all.map(|all| {
+        all.iter::<Object<'_>>()
+            .filter_map(Object::into_dict)
+            .collect::<Vec<_>>()
+    });
+    one.into_iter().chain(all.unwrap_or_default())
+}
+
+/// The smaller of Deflate and JBIG2 for these bits. JBIG2 is read back first, by a reader that shares nothing with what
+/// wrote it, and is dropped unless every bit is the same.
+///
+/// Not CCITT Group 4: with what a PDF has to say beside it, it gains no more than some 20 bytes on a few small pictures,
+/// and is larger than JBIG2 on every page.
+pub(super) fn make(bits: &Bits) -> New {
+    let new = |with: &str, data| New {
         data,
         without: &["Filter", "DecodeParms"],
-        with,
+        with: with.into(),
     };
-    let mut ways = vec![
-        (
-            Way::Plain,
-            new("/Filter/FlateDecode".into(), deflate(&bits.rows)),
-        ),
-        (
-            Way::Jbig2,
-            new("/Filter/JBIG2Decode".into(), jbig2::encode(&turned)),
-        ),
-    ];
-    if bits.width <= WIDEST_FAX {
-        let (w, h) = (bits.width, bits.height);
-        let with = format!(
-            "/Filter/CCITTFaxDecode/DecodeParms<</K -1/Columns {w}/Rows {h}/BlackIs1 {black_is}>>"
-        );
-        ways.push((Way::Fax, new(with, group_4(fax))));
+    let plain = new("/Filter/FlateDecode", deflate(&bits.rows));
+    let jbig2 = new("/Filter/JBIG2Decode", jbig2::encode(&bits.turned()));
+    let smaller = jbig2.data.len() < plain.data.len();
+    match smaller && read_jbig2(&jbig2.data, None).as_ref() == Some(bits) {
+        true => jbig2,
+        false => plain,
     }
-    ways.sort_by_key(|(_, new)| cost(new));
-    let same = |(way, new): &(Way, New)| match way {
-        Way::Plain => true,
-        Way::Fax => read_group_4(&new.data, fax.width, fax.height).as_ref() == Some(fax),
-        Way::Jbig2 => read_jbig2(&new.data).as_ref() == Some(&turned),
-    };
-    ways.into_iter().find(same).map(|way| way.1)
 }
 
-enum Way {
-    Plain,
-    Fax,
-    Jbig2,
+/// What a fax's reader has to be told, by the names PDF has for it.
+struct Fax {
+    k: i32,
+    end_of_line: bool,
+    encoded_byte_align: bool,
+    end_of_block: bool,
+    black_is_1: bool,
 }
 
-/// The bytes a new picture takes, over what any filter's name does.
-pub(super) fn cost(new: &New) -> usize {
-    new.data.len() + new.with.len().saturating_sub("/Filter/FlateDecode".len())
-}
-
-/// CCITT Group 4 (ITU-T T.6), ones as black.
-fn group_4(bits: &Bits) -> Vec<u8> {
-    let mut encoder = Encoder::new(VecWriter::new());
-    let mut row = vec![0; bits.width as usize];
-    for y in 0..bits.height {
-        bits.unpack(y, &mut row);
-        let colours = row.iter().map(|&p| match p {
-            0 => Color::White,
-            _ => Color::Black,
-        });
-        let Ok(()) = encoder.encode_line(colours, bits.width);
+impl Fax {
+    fn of(dict: &Dict<'_>) -> Fax {
+        let told = parameters(dict).next().unwrap_or_default();
+        let is = |key: &str, unsaid| told.get::<bool>(key).unwrap_or(unsaid);
+        Fax {
+            k: told.get("K").unwrap_or(0),
+            end_of_line: is("EndOfLine", false),
+            encoded_byte_align: is("EncodedByteAlign", false),
+            end_of_block: is("EndOfBlock", true),
+            black_is_1: is("BlackIs1", false),
+        }
     }
-    let Ok(writer) = encoder.finish();
-    writer.finish()
 }
 
-fn read_group_4(data: &[u8], width: u32, height: u32) -> Option<Bits> {
+/// The bits of a fax, if every row of it is there and sound.
+fn read_fax(data: &[u8], width: u32, height: u32, how: &Fax) -> Option<Bits> {
     struct Rows(Bits, u32);
     impl hayro_ccitt::Decoder for Rows {
         fn push_row(&mut self, changes: &[u32]) {
@@ -291,47 +282,60 @@ fn read_group_4(data: &[u8], width: u32, height: u32) -> Option<Bits> {
             self.1 += 1;
         }
     }
-    let mut rows = Rows(Bits::white(width, height), 0);
     let settings = hayro_ccitt::DecodeSettings {
         columns: width,
         rows: height,
-        end_of_block: true,
-        end_of_line: false,
-        rows_are_byte_aligned: false,
-        encoding: EncodingMode::Group4,
+        end_of_block: how.end_of_block,
+        end_of_line: how.end_of_line,
+        rows_are_byte_aligned: how.encoded_byte_align,
+        encoding: match how.k {
+            ..0 => EncodingMode::Group4,
+            0 => EncodingMode::Group3_1D,
+            1.. => EncodingMode::Group3_2D,
+        },
         strict: true,
         cancel: None,
     };
+    let mut rows = Rows(Bits::white(width, height), 0);
     hayro_ccitt::decode(data, &mut rows, &settings).ok()?;
-    (rows.1 == height).then_some(rows.0)
+    let Rows(black, read) = rows;
+    match read == height {
+        true if how.black_is_1 => Some(black),
+        true => Some(black.turned()),
+        false => None,
+    }
 }
 
-fn read_jbig2(data: &[u8]) -> Option<Bits> {
+/// The bits of a JBIG2 picture as PDF has them, black as nought, if all of it is sound.
+fn read_jbig2(data: &[u8], shapes: Option<&[u8]>) -> Option<Bits> {
     let settings = hayro_jbig2::DecodeSettings {
         strict: true,
         ..Default::default()
     };
-    let page = hayro_jbig2::Page::new_embedded(data, None, &settings).ok()?;
+    let shapes = match shapes {
+        Some(shapes) => Some(hayro_jbig2::Globals::new(shapes, &settings).ok()?),
+        None => None,
+    };
+    let page = hayro_jbig2::Page::new_embedded(data, shapes.as_ref(), &settings).ok()?;
     let page = page.decode().ok()?;
     let stride = page.width().div_ceil(8) as usize;
     let rows = page.rows().flat_map(|row| {
         let bytes = row.iter().flat_map(|word| word.to_be_bytes());
         bytes.take(stride)
     });
-    Bits::new(page.width(), page.height(), rows.collect())
+    let black = Bits::new(page.width(), page.height(), rows.collect())?;
+    Some(black.turned())
+}
+
+/// What is in the stream of shapes a JBIG2 picture shares with others.
+fn shapes(dict: &Dict<'_>) -> Option<Vec<u8>> {
+    let shapes = parameters(dict).find_map(|p| p.get::<Stream<'_>>("JBIG2Globals"))?;
+    Some(shapes.decoded_data().ok()?.into_owned())
 }
 
 /// The stream of shapes a JBIG2 picture shares with others, if it has one.
 pub(super) fn shared(stream: &Stream<'_>) -> Option<Id> {
-    let dict = stream.dict();
-    let from = |p: Dict<'_>| Some(p.get_ref("JBIG2Globals")?.into());
-    if let Some(one) = dict.get::<Dict<'_>>("DecodeParms") {
-        return from(one);
-    }
-    let all = dict.get::<Array<'_>>("DecodeParms")?;
-    all.iter::<Object<'_>>()
-        .filter_map(|p| p.into_dict())
-        .find_map(from)
+    parameters(stream.dict()).find_map(|p| Some(p.get_ref("JBIG2Globals")?.into()))
 }
 
 #[cfg(test)]
@@ -365,20 +369,28 @@ mod tests {
 
     fn comes_back(bits: &Bits) {
         let jbig2 = jbig2::encode(bits);
-        assert_eq!(read_jbig2(&jbig2).as_ref(), Some(bits));
-        let fax = group_4(bits);
-        let read = read_group_4(&fax, bits.width, bits.height);
-        assert_eq!(read.as_ref(), Some(bits));
+        assert_eq!(read_jbig2(&jbig2, None), Some(bits.turned()));
     }
 
     /// Worked out by hand from the tables of T.6 and T.4.
     #[test]
-    fn a_fax_is_written_as_the_standard_says() {
+    fn a_fax_is_read_as_the_standard_says() {
+        let how = Fax {
+            k: -1,
+            end_of_line: false,
+            encoded_byte_align: false,
+            end_of_block: true,
+            black_is_1: true,
+        };
         // White like the row above, 1, then twice the end of a line, 000000000001.
-        assert_eq!(group_4(&bits(&["........"])), [0x80, 0x08, 0x00, 0x80]);
+        let white = [0x80, 0x08, 0x00, 0x80];
+        assert_eq!(read_fax(&white, 8, 1, &how), Some(bits(&["........"])));
         // Across, 001: three white, 1000, two black, 11. White to the end like the row above, 1. Then the end.
-        let end = [0x31, 0xC0, 0x04, 0x00, 0x40];
-        assert_eq!(group_4(&bits(&["...##..."])), end);
+        let two = [0x31, 0xC0, 0x04, 0x00, 0x40];
+        assert_eq!(read_fax(&two, 8, 1, &how), Some(bits(&["...##..."])));
+        // A row that isn't there, and one that runs over the edge.
+        assert_eq!(read_fax(&two, 8, 2, &how), None);
+        assert_eq!(read_fax(&two, 4, 1, &how), None);
     }
 
     #[test]
@@ -405,14 +417,7 @@ mod tests {
             }
         }
         comes_back(&chance(1, 3000, 128));
-        comes_back(&chance(30_000, 2, 128));
-    }
-
-    #[test]
-    fn a_picture_too_wide_for_a_fax_is_still_coded() {
-        let wide = chance(70_000, 3, 3);
-        let made = make(&wide).unwrap();
-        assert!(!made.with.contains("CCITT"), "{}", made.with);
+        comes_back(&chance(70_000, 2, 128));
     }
 
     /// Shapes that come back are drawn once, and one that differs in a single pixel is not taken for them.
@@ -459,13 +464,10 @@ mod tests {
     #[test]
     fn damaged_bits_are_not_read() {
         let page = chance(99, 40, 60);
-        let (fax, jbig2) = (group_4(&page), jbig2::encode(&page));
-        for end in 0..fax.len() - 4 {
-            assert_ne!(read_group_4(&fax[..end], 99, 40).as_ref(), Some(&page));
-        }
+        let jbig2 = jbig2::encode(&page);
         for end in 0..jbig2.len() - 2 {
-            assert_ne!(read_jbig2(&jbig2[..end]).as_ref(), Some(&page));
+            let read = read_jbig2(&jbig2[..end], None);
+            assert_ne!(read, Some(page.turned()), "{end}");
         }
-        assert_eq!(read_group_4(&fax, 98, 40).filter(|b| *b == page), None);
     }
 }
