@@ -17,6 +17,7 @@
 //! ```
 mod bars;
 mod bend;
+mod breaks;
 mod dense;
 mod element;
 mod fill;
@@ -35,7 +36,8 @@ mod ways;
 
 pub use bars::{BAR, Hung, bars};
 pub use bend::{Bent, Case, Doubt, Options, Push, Report, Shape, Stretch, Verdict};
-pub use fill::Fill;
+pub use breaks::Breaks;
+pub use fill::{Fill, Pattern};
 pub use jw_device::{Choice, Ran};
 pub use material::{Material, Pair};
 pub use parts::Triangle;

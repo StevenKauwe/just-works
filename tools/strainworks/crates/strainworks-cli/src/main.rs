@@ -9,7 +9,7 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 use strainworks::{
-    Case, Choice, Clip, Fill, Hung, Material, Options, Pair, Part, Printed, Push, Region,
+    Case, Choice, Clip, Fill, Hung, Material, Options, Pair, Part, Pattern, Printed, Push, Region,
     Shrinkage, Size, What,
 };
 
@@ -134,6 +134,10 @@ struct Load {
     /// How much of the inside is plastic, in percent, as in the slicer: 100 is solid.
     #[arg(long, default_value_t = 15.0)]
     infill: f64,
+    /// The way the lines of the infill run, as in the slicer: grid, triangles, cubic, adaptive-cubic or gyroid. Take gyroid for one that
+    /// isn't here.
+    #[arg(long, default_value = "gyroid")]
+    pattern: Pattern,
     /// How thick the solid walls at its sides are, in mm: lines times their width.
     #[arg(long, default_value_t = Fill::default().walls)]
     walls: f64,
@@ -160,7 +164,8 @@ struct Load {
 struct Bend {
     #[command(flatten)]
     load: Load,
-    /// Skip the second run with larger boxes, which says how far to trust the first.
+    /// Only the bend itself: skip the second run with larger boxes, which says how far to trust the first, and the push
+    /// until it breaks.
     #[arg(long)]
     once: bool,
     /// Print the report as JSON.
@@ -486,6 +491,7 @@ impl Load {
             by,
             fill: Fill {
                 infill: self.infill / 100.0,
+                pattern: self.pattern,
                 walls: self.walls,
                 skins: self.skins,
                 line: self.line,
@@ -496,6 +502,7 @@ impl Load {
             cell: self.cell,
             cells: self.cells,
             compare: false,
+            breaks: false,
         };
         Ok((material, case, options))
     }
@@ -553,6 +560,7 @@ impl Bend {
         let (material, case, options) = self.load.read()?;
         let options = Options {
             compare: !self.once,
+            breaks: !self.once,
             ..options
         };
         let device = self.load.device.device;
@@ -610,6 +618,17 @@ impl Bend {
                     n(&s["at"][2]),
                     n(&s["often"]) * 100.0,
                     n(&s["once"]) * 100.0
+                );
+            }
+            eprintln!(
+                "starts to give at about {:.2} times this push",
+                n(&report["margin"])
+            );
+            if let Some(b) = report["breaks"].as_object() {
+                eprintln!(
+                    "breaks at about {:.0} N, bent {:.1} mm",
+                    n(&b["force"]),
+                    n(&b["moved"])
                 );
             }
             if let Some(d) = report["doubt"].as_object() {

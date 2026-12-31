@@ -79,6 +79,11 @@ impl Material {
                 own.strain_often.across = once * often;
             }
         }
+        // It can't break before it gives.
+        if let Some(last) = &mut own.strain_break {
+            last.along = last.along.max(own.strain_once.along);
+            last.across = last.across.max(own.strain_once.across);
+        }
         own.name = format!("{} (measured)", self.name);
         own.source = format!(
             "test bars: {}; the rest: {}",

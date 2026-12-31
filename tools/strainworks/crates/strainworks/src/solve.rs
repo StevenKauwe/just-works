@@ -18,10 +18,10 @@ pub const LOWEST: f32 = 0.12;
 /// A turned part, ready to solve. Vectors hold x, y and z of each node in turn.
 pub struct Problem<'a> {
     pub grid: &'a Grid,
-    /// How full each box is.
-    pub full: &'a [f32],
-    /// The matrix of a full box that isn't turned.
-    pub k: [f32; FULL],
+    /// How much of each box is solid plastic, and how much is infill.
+    pub stiff: Vec<[f32; 2]>,
+    /// The matrix of a solid box that isn't turned, and that of one all of infill.
+    pub k: [[f32; FULL]; 2],
     /// How each box is turned, row by row.
     pub turns: Vec<[f32; 9]>,
     /// 1 where a node is free to move, 0 where it is held.
@@ -36,26 +36,28 @@ pub struct Problem<'a> {
 impl<'a> Problem<'a> {
     pub fn new(
         grid: &'a Grid,
-        full: &'a [f32],
+        stiff: &[[f32; 2]],
         element: &Element,
         turns: &[[f64; 9]],
         free: &'a [f32],
     ) -> Problem<'a> {
-        let k: [f32; FULL] = std::array::from_fn(|n| element.k[n / 24][n % 24] as f32);
+        let both = [&element.k, &element.infill];
+        let k = both.map(|k| std::array::from_fn(|n| k[n / 24][n % 24] as f32));
         // The block that ties corner `c` of a box to corner `d`: turned from the box's own frame.
         let block = |e: usize, c: usize, d: usize| -> [[f64; 3]; 3] {
-            let (t, full) = (&turns[e], f64::from(full[e]));
+            let (t, stiff) = (&turns[e], stiff[e].map(f64::from));
             let half: [[f64; 3]; 3] = std::array::from_fn(|i| {
                 std::array::from_fn(|j| {
                     (0..3)
-                        .map(|m| t[i * 3 + m] * element.k[c * 3 + m][d * 3 + j])
+                        .map(|m| {
+                            let (r, c) = (c * 3 + m, d * 3 + j);
+                            t[i * 3 + m] * (stiff[0] * both[0][r][c] + stiff[1] * both[1][r][c])
+                        })
                         .sum()
                 })
             });
             std::array::from_fn(|i| {
-                std::array::from_fn(|j| {
-                    full * (0..3).map(|m| half[i][m] * t[j * 3 + m]).sum::<f64>()
-                })
+                std::array::from_fn(|j| (0..3).map(|m| half[i][m] * t[j * 3 + m]).sum::<f64>())
             })
         };
         let row = |n: usize, to: &mut Vec<(u32, [[f64; 3]; 3])>| {
@@ -102,7 +104,7 @@ impl<'a> Problem<'a> {
             .collect();
         let mut problem = Problem {
             grid,
-            full,
+            stiff: stiff.to_vec(),
             k,
             turns: turns.par_iter().map(|t| t.map(|c| c as f32)).collect(),
             free,
@@ -209,19 +211,21 @@ impl<'a> Problem<'a> {
                 }
                 // The matrix is its own mirror image: a row is as good as a column, and quicker to add up side by side.
                 let mut f = [0f32; 24];
-                for (row, u) in k.as_chunks::<24>().0.iter().zip(u) {
-                    for i in 0..24 {
-                        f[i] += row[i] * u;
+                for (k, stiff) in k.iter().zip(self.stiff[e]) {
+                    if stiff == 0.0 {
+                        continue;
+                    }
+                    for (row, u) in k.as_chunks::<24>().0.iter().zip(u) {
+                        for i in 0..24 {
+                            f[i] += row[i] * (stiff * u);
+                        }
                     }
                 }
-                let full = self.full[e];
                 let corners = out.as_chunks_mut::<3>().0.iter_mut();
                 for (out, f) in corners.zip(f.as_chunks::<3>().0) {
                     for i in 0..3 {
-                        out[i] = full
-                            * (turn[i * 3] * f[0]
-                                + turn[i * 3 + 1] * f[1]
-                                + turn[i * 3 + 2] * f[2]);
+                        out[i] =
+                            turn[i * 3] * f[0] + turn[i * 3 + 1] * f[1] + turn[i * 3 + 2] * f[2];
                     }
                 }
             });

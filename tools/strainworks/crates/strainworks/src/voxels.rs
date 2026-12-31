@@ -1,6 +1,6 @@
 //! A model as a block of equal boxes, each some share full of plastic.
 use crate::Error;
-use crate::fill::{self, Columns, Fill};
+use crate::fill::{self, Columns, Fill, Pattern};
 use rayon::prelude::*;
 
 /// Lines through each box, along x and along y, that measure how full it is.
@@ -18,8 +18,10 @@ pub struct Voxels {
     /// Where the boxes with plastic in them are, by z, then y, then x, and how full each is, from 0 to 1.
     pub at: Vec<[u32; 3]>,
     pub full: Vec<f32>,
-    /// How stiff each is as a share of a solid box: as `full`, but for infill.
-    pub stiff: Vec<f32>,
+    /// How much of each is as stiff as solid plastic, and how much as infill with a pattern.
+    pub stiff: Vec<[f32; 2]>,
+    /// How stiff infill is next to solid plastic, about.
+    soft: f32,
     /// A box whose `kind` is less than this is infill, not wall or skin.
     pub wall: f32,
 }
@@ -139,8 +141,9 @@ impl Voxels {
             size,
             dims,
             at,
-            stiff: full.clone(),
+            stiff: full.iter().map(|&f| [f, 0.0]).collect(),
             full,
+            soft: 0.0,
             wall: 0.0,
         };
         if fill.infill < 1.0 {
@@ -149,7 +152,23 @@ impl Voxels {
                 step: [size[0] / LINES as f64, size[1] / LINES as f64],
                 spans: spans.into_iter().flatten().collect(),
             };
-            voxels.stiff = fill::stiffness(&voxels, &columns, fill);
+            voxels.stiff = fill::parts(&voxels, &columns, fill);
+            voxels.soft = fill.stiffness() as f32;
+            if fill.pattern == Pattern::Gyroid {
+                // As soft every way: it needs no stiffness of its own.
+                for [sound, soft] in &mut voxels.stiff {
+                    *sound += *soft * voxels.soft;
+                    *soft = 0.0;
+                }
+            }
+            if fill.pattern == Pattern::AdaptiveCubic {
+                let parts = fill::adaptive(&voxels, fill);
+                for ([sound, soft], part) in voxels.stiff.iter_mut().zip(parts) {
+                    let [solid, own] = fill.thinner(part).map(|v| v as f32);
+                    *sound += *soft * solid;
+                    *soft *= own;
+                }
+            }
             voxels.wall = fill.wall(size) as f32;
         }
         Ok(voxels)
@@ -157,7 +176,8 @@ impl Voxels {
 
     /// How solid the plastic in a box is: 1 in a wall, the infill's stiffness inside it.
     pub fn kind(&self, e: usize) -> f32 {
-        self.stiff[e] / self.full[e]
+        let [sound, soft] = self.stiff[e];
+        (sound + soft * self.soft) / self.full[e]
     }
 }
 

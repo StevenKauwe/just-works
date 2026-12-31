@@ -1,8 +1,8 @@
 # StrainWorks
 
 How a printed part bends, shrinks and snaps, before you print it. Give StrainWorks an STL or a 3MF, say where it is held
-and where it is pushed, and it says how far that bends it, how stiff it is, and whether the plastic springs back, stays
-bent or breaks, and which way up to print it so that it holds best. It also checks a clip from its sizes, and works out
+and where it is pushed, and it says how far that bends it, how stiff it is, whether the plastic springs back or stays
+bent, how hard a push breaks it, and which way up to print it so that it holds best. It also checks a clip from its sizes, and works out
 how much larger to draw a part that shrinks as it cools. It runs in Rust natively and in a browser as WebAssembly, on
 the GPU or the CPU, so a model never has to leave its owner's machine.
 
@@ -35,8 +35,9 @@ for a mistake in the command. `bend` keeps `report.json` and the bent shape, `be
 `--hold` can be given several times. `--toward` is `-z`, `+x` or `1,0,-2`. The push is `--newtons`, or `--mm` to move
 the place so far and see what force that takes. The model lies the way it is printed: its layers are flat in x and y.
 
-`--infill` (15%), `--walls` (0.85 mm), `--skins` (1 mm, top and bottom), `--layer` (0.2 mm) and `--line` (0.45 mm) say
-how it is filled, as in the slicer. What is thinner than its walls is solid, and `--infill 100` is solid all through.
+`--infill` (15%), `--pattern` (`grid`, `triangles`, `cubic`, `adaptive-cubic` or `gyroid`, which also stands
+for any other), `--walls` (0.85 mm), `--skins` (1 mm, top and bottom), `--layer` (0.2 mm) and `--line` (0.45 mm) say how
+it is filled, as in the slicer. What is thinner than its walls is solid, and `--infill 100` is solid all through.
 
 `ways` does the same with x, y and z up from the bed in turn, and says which holds the hardest push. It looks at
 strength alone: supports and overhangs are yours to weigh.
@@ -59,7 +60,7 @@ snap({ length: 15, thickness: 1.5, width: 6, catch: 1 }, 'petg');
 shrinkage([{ what: 'outside', drawn: 100, measured: 99.7 }, { what: 'inside', drawn: 80, measured: 79.58 }]);
 ```
 
-`just strainworks wasm` builds it into `pkg/web/` (about 1 MB, 340 KB gzipped) and `pkg/node/` for Node. Run it in a Web
+`just strainworks wasm` builds it into `pkg/web/` (about 1.2 MB, 385 KB gzipped) and `pkg/node/` for Node. Run it in a Web
 Worker, as a bend takes seconds: [site/worker.js](site/worker.js) is one to copy, and also asks for fewer boxes where
 there is no GPU. [site/viewer.js](site/viewer.js) draws the part bending, in plain WebGL 2. `just strainworks web` puts
 the demo page into `dist/`, for any static host.
@@ -89,7 +90,8 @@ println!("{:.2} mm, {:?}", bent.report.moved, bent.report.verdict);
 | `farthest`, `turned` | how far any of the part moves, and how far any of it turns, in degrees |
 | `stretched`, `layers` | the most it is stretched any way, and the most its layers are pulled apart or slid over one another; where; and what the plastic takes |
 | `verdict` | `springs-back` every time, `once` (a few times, but it may stay bent), `too-much` |
-| `margin` | how many times the push could grow before the plastic gives way, if it all grew in step |
+| `margin` | how many times the push could grow before the plastic starts to give, if it all grew in step |
+| `breaks` | the most force it holds, bent for good by then, and how far it has moved; for PLA and PETG, and any plastic with a `strain_break`. Design by `margin`: this can be too hopeful |
 | `share` | how much of the push this is under: 1, or less when the plastic gave way so long before that going on would say nothing |
 | `doubt` | how much stiffness and strain change with boxes a third larger: how far to trust the numbers |
 
@@ -139,15 +141,21 @@ for: shrinkage, and contour and hole compensation. Use either the slicer's setti
 1. **Cut into boxes.** The part becomes a block of equal boxes, 150,000 by default, each some share full, measured along
    lines through it. Overlapping shells are one solid.
 2. **Balance.** Each box resists as an 8-corner brick that can also curve, so a wall one box thick still bends rightly,
-   and is stiffer along the layers than across. Infill counts as its density squared of solid plastic, the law of foams
-   and lattices whose struts bend. The first layer over infill is laid in the air between its lines, so 0.8 of its
-   thickness is left out; over a hollow more than 21 mm across, a layer more. Conjugate gradients find the movements at
+   and is stiffer along the layers than across. Grid, triangles and cubic infill are families of thin walls, each stiff
+   only in its own plane; gyroid counts as its density squared of solid plastic, the law of foams. Adaptive cubic is
+   cubic whose cubes are twice as large, again and again, the further they are from the surface: they are laid out as
+   the slicer does it, and each box is as stiff as the walls it has left. The first layer over
+   infill is laid in the air between its lines, so 0.8 of its thickness is left out, and up to a layer more the further
+   its lines hang. Conjugate gradients find the movements at
    which every corner is in balance, helped by coarser and coarser copies of the part (smoothed-aggregation multigrid).
 3. **Bend far.** Boxes are followed as they turn, and the balance is found again until it no longer changes, in steps
    for a large push. It stops once the plastic is strained three times beyond breaking.
 4. **Read the strain** at the real surface, not at the steps the boxes make of it, as the mean over a box and those
    beside it. Infill that gives way is told in a note, and the verdict is for the walls and skins.
 5. **Twice.** It is done again with boxes a third larger, for `doubt`.
+6. **Until it breaks.** On a coarser copy the pushed place is moved on, step by step. Plastic past what it takes once
+   goes on pulling back as hard but hardly harder, so its neighbours take over, until the force stops growing or some of
+   it is stretched to where the data sheet says it tears.
 
 A clip's arm is a strip that may bend far and taper, solved along its length; the forces on its hook are the
 friction formula of the design guides.
@@ -162,42 +170,63 @@ friction formula of the design guides.
 | A quarter ring (curved-beam formula) | under 4% |
 | How much longer a longer bar with walls, skins and 30% infill gets (the three side by side) | under 1% |
 | The GPU against the CPU | under 0.001% |
+| How much infill adaptive cubic has next to cubic, in four blocks at 15 and 30%, against what Bambu Studio slices | 1 to 8% less |
 
 
 ### Against real prints
 
-28 PLA prints from four papers of three laboratories, with the slicer settings they give and the figures of `pla` above
-(for the beams, the stiffness their filament's maker gives). Nothing was calibrated on them but the skin over infill,
-whose two figures are from the beams.
+28 PLA prints from four papers of three laboratories, with the slicer settings and infill patterns they give and the
+figures of `pla` above (for the beams, the stiffness their filament's maker gives). Nothing was calibrated on them but
+the skin over infill, whose two figures are from the beams.
 
 | | Off by |
 |---|---|
-| Stiffness of 15 bent beams, 0 to 100% infill | -4 to +6% in 14, -8% in the hollow thin one |
-| Stiffness of 13 pulled bars, 20 to 100% infill, four patterns | -5 to +8% in 10, -11 to -15% in 3 |
-| Strength of the 6 pulled bars from Newcastle | 13 to 19% under what was measured |
-| Strength of the 7 from Sarajevo, a tough PLA and a strong one | 30 to 47% under |
+| Stiffness of 15 bent beams, 0 to 100% infill | -8 to +8%, and 11 of them within 6% |
+| Stiffness of 13 pulled bars, 20 to 100% infill, four patterns | -4 to +4% in 10, +7%, +10% and -12% in 3 |
+| Where the 6 pulled bars from Newcastle start to give, against where they broke | 11 to 18% under |
+| Where they break | 3 to 12% over |
+| Where the 7 from Sarajevo start to give, a tough PLA and a strong one | 29 to 44% under |
+| Where they break | 14 to 34% under |
+| Bending strength of solid bars in the makers' data sheets, PLA and PETG, lying and standing | 4 to 10% under |
 
-None of the bars was weaker than StrainWorks says. It says when the plastic first gives way at its most strained place,
-and a real bar gives a little there and goes on. Beams: Porter, Cain, Fox and Harvey 2019 (most read from a figure).
+No bar broke before StrainWorks says it starts to give, so that is the figure to design by. Where it breaks at last is
+nearer to the truth, but not always on the safe side. Beams: Porter, Cain, Fox and Harvey 2019 (most read from a figure).
 Bars: Pandžić, Hodžić and Kadrić 2021, Pandžić and Hodžić 2021, Gonabadi, Yadav and Bull 2020.
 [tests/prints.rs](crates/strainworks/tests/prints.rs) has every number and prints the whole table.
 
 `just strainworks check` runs all but the longest of these, and the WebAssembly in Node against the command line; `just
-strainworks browser` runs the page in Chromium. No part of any other shape, no PETG or TPU, and no print broken across
-its layers has been checked yet.
+strainworks browser` runs the page in Chromium. No part of any other shape, no adaptive cubic and no TPU has
+been checked against a print yet, and PETG and breaks across the layers only against the makers' solid bars.
 
 ## What it can't know
 
-- **Your infill's pattern.** Infill is one soft stuff here, the same every way; a real pattern is stiffer one way than
-  another. Its struts are not judged one by one.
+- **Every line of your infill.** A pattern is spread out evenly here, and its walls are not judged one by one: they may
+  buckle or tear apart sooner.
 - **Your print.** Layers stick more or less with heat, speed and damp. Expect tens of percent between prints, and leave
   a margin.
-- **Plastic past its limit.** It stays elastic here for ever; past `once` a real part is softer than reckoned.
+- **Plastic past its limit,** but for `breaks`: how far it moves is reckoned as if it sprang back for ever, and past
+  `once` a real part is softer.
 - **Sharp inside corners.** The strain there has no true value and grows as the boxes shrink. `doubt` shows it; a
   rounded corner cures it.
 - **Time, heat and wear.** Plastic creeps under a steady load, softens in a hot car and tires.
 - **Parts that touch.** Pieces that only rest on each other are not joined, and nothing stops them passing through.
 - **Warping** as a part cools on the bed. It is planned.
+
+## What adaptive cubic costs
+
+The same percentage is less plastic: even at the surface the slicer lays only about 0.74 of what is asked for. A PLA beam
+of 200 × 24 × 24 mm, held at one end and pushed at the other, with two lines of wall, reckoned here and weighed by Bambu
+Studio:
+
+| | Weighs | Bends under 20 N | Starts to give at |
+|---|---|---|---|
+| Cubic, 15% | 39.1 g | 2.26 mm | 102 N |
+| Adaptive cubic, 15% | 34.2 g | 2.42 mm | 93 N |
+| Cubic, 30% | 57.5 g | 1.76 mm | 133 N |
+| Adaptive cubic, 30% | 45.9 g | 2.04 mm | 113 N |
+
+It suits parts that bend, whose middle does little. Where a push goes straight through the infill, as on the middle of a
+thick block's top, that block gives 1.7 times as far at 15% and 3 times at 30%.
 
 ## Next to other tools
 
@@ -214,22 +243,24 @@ LAMINAX publishes its numbers for the same 28 prints, from the G-code of each. O
 
 | | LAMINAX | StrainWorks |
 |---|---|---|
-| Stiffness, 15 beams | -5 to +6% | -4 to +6%, and one -8% |
-| Stiffness, 13 bars | -5 to +6% in 10, -9 to -19% in 3 | -5 to +8% in 10, -11 to -15% in 3 |
-| Strength, 6 Newcastle bars | -11 to +20% | -13 to -19% |
-| Strength, 7 Sarajevo bars | -20 to -43% | -30 to -47% |
-| Bars said to be stronger than they were | 3 | none |
+| Stiffness, 15 beams | -5 to +6% | -8 to +8% |
+| Stiffness, 13 bars | -5 to +6% in 10, -9 to -19% in 3 | -4 to +4% in 10, +7%, +10% and -12% in 3 |
+| Strength, 6 Newcastle bars | -11 to +20% | +3 to +12% |
+| Strength, 7 Sarajevo bars | -20 to -43% | -14 to -34% |
+| Bars said to be stronger than they were | 3 | 6, but none by where it starts to give |
 
-So the two are as close in stiffness, StrainWorks from the model and six settings, and in strength it errs on the safe
-side. LAMINAX knows most about a print that is already sliced: use it when the infill's pattern matters. Feather takes
-more kinds of loading. StrainWorks is for a quick answer while you draw, on a page or in a script, and adds clips and
-shrinkage. No code was taken from any of them.
+So LAMINAX is closer on the bent beams, and StrainWorks on the pulled bars and where they break, from the model and seven
+settings. LAMINAX knows most about a print that is already sliced. Feather takes more kinds of loading, such as parts
+that touch. StrainWorks is for a quick answer while you draw, on a page or in a script, and adds clips and shrinkage.
+No code was taken from any of them.
 
 ## Where the methods are from
 
 - Bricks that can also curve: Taylor, Beresford and Wilson, 1976. Smoothed-aggregation multigrid: Vaněk, Mandel and
   Brezina, 1996. Mixing of rounds: Anderson, 1965.
-- Infill: Gibson and Ashby, *Cellular Solids*. Published fits for printed gyroids have exponents near 2.
+- Infill: Gibson and Ashby, *Cellular Solids*, for foams and honeycombs. Published fits for printed gyroids have
+  exponents near 2.
+- Plastic that gives: von Mises' measure and the deformation theory of plasticity (Hencky, 1924).
 - Skin over infill: that it is weaker, and why, is LAMINAX's finding; the figures here were fitted anew.
 - Between layers, pull and shear are added as squares; the bond takes 1/√3 in shear of what it takes in tension.
 - Clips: the cantilever and friction formulas, and the 60% rule for repeated use, of Bayer's snap-fit guide. BASF's also
@@ -240,7 +271,9 @@ shrinkage. No code was taken from any of them.
 A solid block of 180,000 boxes bent twice, on a Core i7-11700K (16 threads) and an RTX 3090, with the machine busy with
 other work (load average about 55, so an idle one is quicker): 8.8 s with the GPU, 19.4 s on the CPU. The page's example
 hook, solid, in Chromium on the same busy machine: 127,566 boxes on the GPU in 12 s, or 27,192 on one CPU thread in 13
-s. Under 10,000 boxes the CPU is quicker, and `auto` uses it.
+s. Those are without `breaks`. With everything, the example hook at the default size takes 13 to 14 s with the GPU and
+about 70 s on the busy CPU, and 27,192 boxes in the page on one CPU thread 16 s; `--once` leaves out all but the bend
+itself (5 to 6 s with the GPU). Under 10,000 boxes the CPU is quicker, and `auto` uses it.
 
 ## Licences
 

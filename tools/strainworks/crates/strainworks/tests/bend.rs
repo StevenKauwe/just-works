@@ -1,6 +1,6 @@
 //! Bent parts against answers that are known without a computer.
 use strainworks::{
-    Bent, Case, Choice, Fill, Material, Options, Pair, Part, Push, Triangle, Verdict,
+    Bent, Case, Choice, Fill, Material, Options, Pair, Part, Pattern, Push, Triangle, Verdict,
 };
 
 /// A box from one corner to the other.
@@ -32,6 +32,7 @@ fn even(young: f64, poisson: f64) -> Material {
         across: young,
     };
     m.poisson = poisson;
+    m.strain_break = None;
     m.strain_once = Pair {
         along: 1e3,
         across: 1e3,
@@ -53,6 +54,7 @@ fn cells(cell: f64) -> Options {
     Options {
         cell: Some(cell),
         compare: false,
+        breaks: false,
         ..Options::default()
     }
 }
@@ -249,14 +251,72 @@ fn the_gpu_agrees_with_the_cpu() {
     part.extend(block([0.0, 8.0, 1.0], [15.0, 11.0, 6.0]));
     let part = Part::new(part).unwrap();
     let m = Material::named("petg").unwrap();
-    let push = case("x=min", "near=30,3,1,4", DOWN, Push::Newtons(20.0));
-    let [cpu, gpu] = [Choice::Cpu, Choice::Gpu]
-        .map(|device| pollster::block_on(part.bend(&m, &push, &cells(0.75), device)).unwrap());
-    assert!(matches!(gpu.device, strainworks::Ran::Gpu { .. }));
-    let apart = (gpu.report.moved / cpu.report.moved - 1.0).abs();
-    let strain = (gpu.report.stretched.strain / cpu.report.stretched.strain - 1.0).abs();
-    println!("apart: movement {apart:.1e}, strain {strain:.1e}");
-    assert!(apart < 5e-4 && strain < 2e-3, "{apart} {strain}");
+    let options = Options {
+        breaks: true,
+        ..cells(0.75)
+    };
+    for pattern in [Pattern::Grid, Pattern::AdaptiveCubic] {
+        let mut push = case("x=min", "near=30,3,1,4", DOWN, Push::Newtons(20.0));
+        push.fill = Fill {
+            infill: 0.4,
+            pattern,
+            walls: 0.9,
+            ..Fill::default()
+        };
+        let [cpu, gpu] = [Choice::Cpu, Choice::Gpu]
+            .map(|device| pollster::block_on(part.bend(&m, &push, &options, device)).unwrap());
+        assert!(matches!(gpu.device, strainworks::Ran::Gpu { .. }));
+        let apart = (gpu.report.moved / cpu.report.moved - 1.0).abs();
+        let strain = (gpu.report.stretched.strain / cpu.report.stretched.strain - 1.0).abs();
+        println!("apart: movement {apart:.1e}, strain {strain:.1e}");
+        assert!(apart < 5e-4 && strain < 2e-3, "{apart} {strain}");
+        let [cpu, gpu] = [cpu, gpu].map(|b| b.report.breaks.unwrap().force);
+        println!("breaks at {cpu:.2} N and {gpu:.2} N");
+        assert!((gpu / cpu - 1.0).abs() < 2e-3, "{gpu} {cpu}");
+    }
+}
+
+/// A thick block squeezed: adaptive cubic is emptier in its middle than cubic, and so softer, but not by as much as a
+/// block that is as thin as that all through.
+#[test]
+fn adaptive_cubic_is_softer_than_cubic() {
+    let part = block([0.0; 3], [60.0, 50.0, 40.0]);
+    let m = Material::named("pla").unwrap();
+    let moved = |infill, pattern| {
+        let mut push = case("z=min", "z=max", DOWN, Push::Newtons(1000.0));
+        push.fill = Fill {
+            infill,
+            pattern,
+            ..Fill::default()
+        };
+        bend(&part, &m, &push, &cells(2.0)).report.moved
+    };
+    let cubic = moved(0.3, Pattern::Cubic);
+    let adaptive = moved(0.3, Pattern::AdaptiveCubic);
+    let half = moved(0.12, Pattern::Cubic);
+    println!("{cubic:.5} {adaptive:.5} {half:.5}");
+    assert!(cubic * 1.2 < adaptive && adaptive < half);
+}
+
+/// A solid bar pulled: it breaks when all of its middle gives, a little after its most strained place does.
+#[test]
+fn a_pulled_bar_breaks_when_all_of_it_gives() {
+    let bar = block([0.0; 3], [40.0, 6.0, 4.0]);
+    let m = Material::named("pla").unwrap();
+    let options = Options {
+        breaks: true,
+        ..cells(1.0)
+    };
+    let pull = case("x=min", "x=max", [1.0, 0.0, 0.0], Push::Newtons(100.0));
+    let r = bend(&bar, &m, &pull, &options).report;
+    near(r.breaks.unwrap().force, 39.0 * 24.0, 0.06);
+    // Held and pushed the same way, a plastic with no such figure says nothing.
+    assert!(
+        bend(&bar, &Material::named("tpu").unwrap(), &pull, &options)
+            .report
+            .breaks
+            .is_none()
+    );
 }
 
 #[test]
@@ -338,6 +398,7 @@ fn far_beyond_the_plastic_it_stops_and_says_so() {
         };
         let options = Options {
             cells: 2000,
+            breaks: false,
             ..Options::default()
         };
         let pla = Material::named("pla").unwrap();

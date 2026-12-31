@@ -16,7 +16,8 @@ struct Step { keep: f32, add: f32, nodes: u32, span: u32, size: u32, from_size: 
 @group(0) @binding(6) var<storage, read> d: array<f32>;
 @group(0) @binding(7) var<uniform> step: Step;
 
-// out: each box's forces, a: movements, b: free, c: turns and fullness (10 to a box), list: corners, d: the matrix.
+// out: each box's forces, a: movements, b: free, c: turns, and how much is solid and infill (11 to a
+// box), list: corners, d: the matrix of each.
 var<private> u: array<f32, 24>;
 
 @compute @workgroup_size(64)
@@ -24,8 +25,9 @@ fn boxes(@builtin(global_invocation_id) id: vec3u) {
     let e = id.x;
     if (e >= step.nodes) { return; }
     var turn: array<f32, 9>;
-    for (var i = 0u; i < 9u; i++) { turn[i] = c[e * 10u + i]; }
-    let full = c[e * 10u + 9u];
+    for (var i = 0u; i < 9u; i++) { turn[i] = c[e * 11u + i]; }
+    let solid = c[e * 11u + 9u];
+    let infill = c[e * 11u + 10u];
     // From the first corner's movement (solve.rs says why).
     var first = vec3f(0.0);
     for (var n = 0u; n < 8u; n++) {
@@ -43,8 +45,17 @@ fn boxes(@builtin(global_invocation_id) id: vec3u) {
             let k = (n * 3u) * 24u + j;
             f += vec3f(d[k], d[k + 24u], d[k + 48u]) * u[j];
         }
+        f *= solid;
+        if (infill > 0.0) {
+            var g = vec3f(0.0);
+            for (var j = 0u; j < 24u; j++) {
+                let k = 576u + (n * 3u) * 24u + j;
+                g += vec3f(d[k], d[k + 24u], d[k + 48u]) * u[j];
+            }
+            f += infill * g;
+        }
         for (var i = 0u; i < 3u; i++) {
-            out[e * 24u + n * 3u + i] = full * dot(vec3f(turn[i * 3u], turn[i * 3u + 1u], turn[i * 3u + 2u]), f);
+            out[e * 24u + n * 3u + i] = dot(vec3f(turn[i * 3u], turn[i * 3u + 1u], turn[i * 3u + 2u]), f);
         }
     }
 }

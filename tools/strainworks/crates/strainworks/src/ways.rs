@@ -27,6 +27,11 @@ impl Part {
         options: &Options,
         device: Choice,
     ) -> Result<Vec<Way>, Error> {
+        // Where each breaks at last takes many rounds more, and the order is by `margin`.
+        let options = &Options {
+            breaks: false,
+            ..*options
+        };
         let mut ways = Vec::new();
         for (axis, up) in ['x', 'y', 'z'].into_iter().enumerate() {
             let by = 2 - axis;

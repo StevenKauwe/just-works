@@ -16,6 +16,7 @@ fn a_post_is_strongest_lying_down() {
     let options = Options {
         cell: Some(1.5),
         compare: false,
+        breaks: false,
         ..Options::default()
     };
     let petg = Material::named("petg").unwrap();

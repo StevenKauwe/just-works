@@ -15,6 +15,10 @@ pub struct Material {
     pub strain_often: Pair,
     /// The strain it takes once, as when a clip is pushed in for good.
     pub strain_once: Pair,
+    /// The strain it breaks at when it is pulled slowly, having given long before. Without it nothing is said of where a
+    /// part breaks, only of where it starts to give.
+    #[serde(default)]
+    pub strain_break: Option<Pair>,
     /// How much smaller it is once cooled (0.003 is 0.3%). It differs from spool to spool: measure it.
     pub shrink: Pair,
     /// Friction against the same plastic.
@@ -47,13 +51,14 @@ impl Material {
         // Strain once: strength over stiffness, both from the data sheet. The real curve bends over before it
         // breaks, so this is on the safe side.
         let made =
-            |name: &str, young: Pair, poisson, once: Pair, shrink, friction, source: &str| {
+            |name: &str, young: Pair, poisson, once: Pair, last, shrink, friction, source: &str| {
                 Material {
                     name: name.into(),
                     young,
                     poisson,
                     strain_often: pair(once.along * OFTEN, once.across * OFTEN),
                     strain_once: once,
+                    strain_break: last,
                     shrink: pair(shrink, shrink),
                     friction,
                     source: source.into(),
@@ -65,6 +70,7 @@ impl Material {
                 pair(2680.0, 2160.0),
                 0.35,
                 pair(39.0 / 2680.0, 39.0 / 2680.0),
+                Some(pair(0.122, 0.075)),
                 0.003,
                 0.45,
                 "stiffness and strength: Bambu PLA Basic data sheet V2.0 (solid, annealed specimens); shrinkage, \
@@ -75,6 +81,7 @@ impl Material {
                 pair(1810.0, 1540.0),
                 0.38,
                 pair(34.0 / 1810.0, 23.0 / 1540.0),
+                Some(pair(0.086, 0.051)),
                 0.004,
                 0.45,
                 "stiffness and strength: Bambu PETG HF data sheet V1.0 (solid specimens); shrinkage, friction and \
@@ -85,6 +92,7 @@ impl Material {
                 pair(1190.0, 600.0),
                 0.45,
                 pair(0.10, 0.05),
+                None,
                 0.008,
                 0.6,
                 "stiffness: Bambu TPU for AMS data sheet V1.0 (68D, solid specimens); everything else: estimates. \
@@ -107,6 +115,13 @@ impl Material {
         if !positive.iter().all(|v| v.is_finite() && *v > 0.0) {
             return Err(crate::Error::new(
                 "a material's stiffness and strains must be more than 0",
+            ));
+        }
+        if let Some(last) = self.strain_break
+            && !(last.along >= self.strain_once.along && last.across >= self.strain_once.across)
+        {
+            return Err(crate::Error::new(
+                "a material can't break at less strain than it takes once",
             ));
         }
         let ratio = self.young.along / self.young.across;

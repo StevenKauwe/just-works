@@ -212,7 +212,7 @@ function question() {
   if (!push) return missing('Click on the part where it is pushed.');
   const much = $('much').valueAsNumber;
   const by = { newtons: { newtons: much }, kilograms: { newtons: much * 9.80665 }, mm: { mm: much } }[$('unit').value];
-  const fill = { infill: $('infill').valueAsNumber / 100, walls: $('walls').valueAsNumber, skins: $('skins').valueAsNumber, layer: $('layer').valueAsNumber };
+  const fill = { infill: $('infill').valueAsNumber / 100, pattern: $('pattern').value, walls: $('walls').valueAsNumber, skins: $('skins').valueAsNumber, layer: $('layer').valueAsNumber };
   return { material: plastic('material'), hold, push, toward: toward(), fill, ...by };
 }
 
@@ -260,7 +260,8 @@ function tell({ report, positions, moves, share, ms }) {
     ['It moves', `${round(report.moved)} mm there, ${round(report.farthest)} mm at most`],
     ['Stiffness', `${round(report.stiffness)} N/mm`],
     ['Most strain', `${percent(strain)}${worst === 'layers' ? ' across the layers' : ''}, of the ${percent(once)} it takes once`],
-    ['Gives way at', `about ${round(report.margin, 2)} times this push`],
+    ['Starts to give at', `about ${round(report.margin, 2)} times this push`],
+    report.breaks && ['Breaks at', `about ${round(report.breaks.force, 2)} N, bent ${round(report.breaks.moved, 2)} mm`],
     report.doubt && ['Solver error', `about ${percent(report.doubt.stiffness)} in stiffness, ${percent(report.doubt.strain)} in strain`],
   ]);
   notes('notes', report.notes);
@@ -313,7 +314,7 @@ $('ways').addEventListener('click', wayUp);
 $('whole').addEventListener('click', () => viewer?.whole());
 $('click-hold').addEventListener('click', () => clicks('hold'));
 $('click-push').addEventListener('click', () => clicks('push'));
-for (const id of ['material', 'hold', 'push', 'toward', 'much', 'unit', 'radius', 'infill', 'walls', 'skins', 'layer']) $(id).addEventListener('input', changed);
+for (const id of ['material', 'hold', 'push', 'toward', 'much', 'unit', 'radius', 'infill', 'pattern', 'walls', 'skins', 'layer']) $(id).addEventListener('input', changed);
 for (const id of ['hold', 'push']) $(id).addEventListener('input', () => { if ($(id).value === 'spots') clicks(id); });
 $('amount').addEventListener('input', () => { stop(); pose(); });
 $('true-size').addEventListener('input', pose);

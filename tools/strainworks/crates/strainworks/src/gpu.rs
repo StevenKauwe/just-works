@@ -54,7 +54,7 @@ struct Pass {
 
 /// A problem on the card.
 pub struct Loaded {
-    /// The way each box is turned and how full it is.
+    /// The way each box is turned, and how much of it is solid and infill.
     turns: wgpu::Buffer,
     left: wgpu::Buffer,
     moved: wgpu::Buffer,
@@ -211,13 +211,13 @@ impl Gpu {
         }
     }
 
-    /// Each box's turn and fullness, ten numbers.
+    /// Each box's turn, and how much of it is solid and infill: eleven numbers.
     fn turned(problem: &Problem<'_>) -> Vec<f32> {
         problem
             .turns
             .iter()
-            .zip(problem.full)
-            .flat_map(|(t, f)| t.iter().copied().chain([*f]))
+            .zip(&problem.stiff)
+            .flat_map(|(t, s)| t.iter().chain(s).copied())
             .collect()
     }
 
@@ -373,7 +373,7 @@ impl Gpu {
         })
     }
 
-    /// The boxes have turned a little: nothing else changes.
+    /// The boxes have turned a little, or are less stiff: nothing else changes.
     pub fn turn(&self, loaded: &Loaded, problem: &Problem<'_>) {
         self.queue
             .write_buffer(&loaded.turns, 0, cast_slice(&Self::turned(problem)));
