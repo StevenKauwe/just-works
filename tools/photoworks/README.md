@@ -24,7 +24,8 @@ clean.free();
 ```
 
 `just photoworks web` builds `pkg/` and a demo page into `dist/`: drop photos on it, see what was hidden in them,
-download the clean copies.
+download the clean copies, one by one or all in one `.zip`. Every photo in the `.zip` is dated 1 January 1980, the
+earliest date the format has, so it doesn't tell when they were cleaned.
 
 ## On the command line
 
@@ -60,12 +61,14 @@ is not upright, is written back as a minimal Exif block holding only that, where
 ignore one placed after the image data, and moving it would change what they show). A WebP without `VP8X` has no
 place for one.
 
-Two things stay on purpose, and you should know them:
+Three things stay on purpose, and you should know them:
 
 - **The colour profile.** Without it colours shift. An ICC profile can name the device or software that made it
   (a phone's is usually a generic "Display P3").
 - **The picture itself.** PhotoWorks removes what is hidden in a file, not what is in the photo: a street sign or a
   face is still there.
+- **The file's name.** The page saves a clean photo under the name you gave it, and a camera or phone often puts the
+  date and time in it (`20260304_050608.jpg`). Rename the file if that matters.
 
 ## Tests
 
@@ -74,3 +77,6 @@ Two things stay on purpose, and you should know them:
 planted survives, the decoded pixels and orientation are the original's, a second scrub changes nothing, every
 truncation and many corruptions are refused or scrubbed without a panic, and the WebAssembly build gives the native
 command line's output byte for byte.
+
+`just photoworks browser` tests the page in Chromium: what it says while photos are cleaned and how it went, and that
+the `.zip` holds the clean photos and nothing else.

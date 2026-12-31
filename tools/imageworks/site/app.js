@@ -1,6 +1,6 @@
 // ImageWorks demo page: makes photos ready for the web in the browser. The wasm engine runs in worker.js.
 // Nothing is uploaded.
-import { zip } from './zip.js';
+import { freeName, zip } from './zip.js';
 
 const DOWN = 'ImageWorks could not start in this browser. Reload the page to try again.';
 const PROFILE = {
@@ -162,20 +162,11 @@ function syncControls() {
   fixedRow.hidden = !targetRow.hidden;
 }
 
-// Mac and Windows disks take names that differ only in case, or in how an accent is spelled, for the same file.
-const sameFile = (name) => name.normalize('NFC').toUpperCase();
-
-// "<base>-web.<ext>", with -2, -3… when another row already has that name. What Windows refuses in a name, and a dot
-// that would hide the file, become "_", as browsers do when they save: nothing does that for a name inside a .zip.
+// "<base>-web.<ext>", made free among the other rows' names.
 function outputName(item, format) {
-  const base = (item.file.name || '')
-    .replace(/\.[^./\\]*$/, '')
-    .replace(/^\.|[\\/:*?"<>|\p{Cc}\p{Cs}]/gu, '_') || 'photo';
+  const base = (item.file.name || '').replace(/\.[^./\\]*$/, '') || 'photo';
   const ext = { jpeg: 'jpg', 'webp-lossless': 'webp' }[format] ?? format;
-  const taken = new Set(items.filter((other) => other !== item && other.ready).map((other) => sameFile(other.ready.name)));
-  let name = `${base}-web.${ext}`;
-  for (let n = 2; taken.has(sameFile(name)); n += 1) name = `${base}-web-${n}.${ext}`;
-  return name;
+  return freeName(`${base}-web`, `.${ext}`, items.map((other) => other.ready).filter(Boolean));
 }
 
 function device(ran) {

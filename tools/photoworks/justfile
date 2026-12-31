@@ -32,10 +32,15 @@ wasm:
     wasm-bindgen --target nodejs --out-dir pkg/node "{{target}}/wasm32-unknown-unknown/release/photoworks_wasm.wasm"
     @echo "photoworks_wasm_bg.wasm: $(wc -c < pkg/web/photoworks_wasm_bg.wasm | tr -d ' ') bytes"
 
+# The page in Chromium: what it says while photos are cleaned, how it went and what it saves. Needs Playwright (see the
+# script).
+browser: web
+    node scripts/test-browser.mjs
+
 # The page in dist/: site/ with the engine beside it. Serve dist/ from any static host.
 web: wasm
     rm -rf dist
     mkdir -p dist/pkg
-    cp site/index.html site/app.js dist/
+    cp site/index.html site/app.js ../imageworks/site/zip.js dist/
     cp pkg/web/photoworks_wasm.js pkg/web/photoworks_wasm_bg.wasm dist/pkg/
     du -ah dist

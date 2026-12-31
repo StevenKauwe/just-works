@@ -76,7 +76,7 @@ Rules:
   fonts or data copied into a tool keep a hand-written notice beside them: Cargo can't see them.
 - A tool uses another tool's crates by path. CI follows those dependencies through Cargo.lock by itself
   (`jw affected`); `needs` lists only what Cargo can't see, such as another tool's command line that this one's tests
-  run. When a check reads a file that neither covers, changing that file doesn't run the check: `jw affected` can't
+  run, or a file its page copies from another tool's (`../<tool>/...` in the justfile). When a check reads a file that neither covers, changing that file doesn't run the check: `jw affected` can't
   list it, and once it has passed it isn't repeated.
 - Big files (models, rendered output) are not committed: they are downloaded pinned by URL, size and SHA-256
   (`jw_store::fetch_pinned`, or a recipe), and rendered output goes to the store.
