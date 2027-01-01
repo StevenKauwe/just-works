@@ -198,8 +198,9 @@ fn stream(s: &Stream) -> StreamBounds {
         .iter()
         .filter(|p| p.kind != Kind::Solid)
         .collect();
-    let apart = fluid.windows(2).flat_map(|two| {
-        let (a, b) = (two[0], two[1]);
+    let pairs = (0..fluid.len()).flat_map(|i| (0..i).map(move |j| (i, j)));
+    let apart = pairs.flat_map(|(i, j)| {
+        let (a, b) = (fluid[i], fluid[j]);
         // What is in only one of them, as a salt is, has no fugacity in the other.
         let both = (0..a.x.len()).filter(|c| a.x[*c] >= TRACE && b.x[*c] >= TRACE);
         both.map(|c| {
