@@ -1,0 +1,17 @@
+{
+  "name": "Wellhead separator",
+  "about": "Gas, oil and water from a well part in a drum. The oil is given by its heavy end alone, and the gas is checked for hydrates on its way through a cold line.",
+  "compounds": ["methane", "ethane", "propane", "water", "c7+"],
+  "oils": {
+    "c7+": {"molar-mass": "184 g/mol", "specific-gravity": 0.816, "cuts": 5}
+  },
+  "model": "srk",
+  "feeds": {
+    "well": {"t": "60 C", "p": "80 bar", "flow": "100 mol/s", "composition": {"methane": 0.6, "ethane": 0.06, "propane": 0.04, "water": 0.1, "c7+": "rest"}}
+  },
+  "units": {
+    "drum": {"kind": "flash", "in": ["well"], "out": ["gas", "oil", "brine"], "temperature": "40 C", "pressure": "70 bar"},
+    "line": {"kind": "heater", "in": ["gas"], "out": ["cold"], "outlet-temperature": "6 C"},
+    "check": {"kind": "hydrate-check", "in": ["cold"], "out": ["sales"]}
+  }
+}

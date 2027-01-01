@@ -1,0 +1,31 @@
+# processworks: Chemical processes worked out on the device: phase equilibrium, distillation, reactors and whole flowsheets with recycles, with sweeps and optimisation, natively or in the browser. Recipes run in tools/processworks.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+crates := "-p processworks -p processworks-cli -p processworks-wasm"
+target := env("CARGO_TARGET_DIR", "../../target")
+
+default:
+    @just --list processworks
+
+# What CI runs: formatting, lints (native and wasm), the tests, and the WebAssembly build under Node against the
+# native command line.
+check: wasm
+    cargo fmt {{crates}} --check
+    cargo clippy {{crates}} --all-targets --locked -- -D warnings
+    cargo clippy -p processworks-wasm --target wasm32-unknown-unknown --locked -- -D warnings
+    cargo test {{crates}} --profile release-test --locked
+    cargo build -p processworks-cli --release --locked
+    node scripts/test-wasm.mjs
+
+# The command line, run where you are: `just processworks cli run plant.json`.
+[no-cd]
+[positional-arguments]
+cli *args:
+    cargo run -q --release --locked --manifest-path "{{source_directory()}}/crates/processworks-cli/Cargo.toml" -- "$@"
+
+# The engine for the browser (pkg/web) and for Node (pkg/node).
+wasm:
+    cargo build --locked --release -p processworks-wasm --target wasm32-unknown-unknown
+    rm -rf pkg
+    wasm-bindgen --target web --remove-name-section --out-dir pkg/web "{{target}}/wasm32-unknown-unknown/release/processworks_wasm.wasm"
+    wasm-bindgen --target nodejs --out-dir pkg/node "{{target}}/wasm32-unknown-unknown/release/processworks_wasm.wasm"

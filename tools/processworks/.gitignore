@@ -1,0 +1,4 @@
+/pkg/
+# Source code, not downloaded weights: the repository ignores every other models/ folder.
+!/crates/processworks/src/models/
+/target

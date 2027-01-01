@@ -1,0 +1,30 @@
+{
+  "name": "Benzene from toluene",
+  "about": "Toluene and hydrogen react to benzene and methane. The gas goes round again but for a purge, set so that five hydrogen meet each toluene in the reactor; the toluene that did not react goes round again whole. The flows are made up.",
+  "compounds": ["hydrogen", "methane", "benzene", "toluene"],
+  "model": "pr",
+  "feeds": {
+    "toluene-feed": {"t": "40 C", "p": "35 bar", "flow": "100 kmol/h", "composition": {"toluene": 1}},
+    "hydrogen-feed": {"t": "40 C", "p": "35 bar", "flow": "180 kmol/h", "composition": {"hydrogen": 0.95, "methane": "rest"}}
+  },
+  "units": {
+    "mixer": {"kind": "mixer", "in": ["toluene-feed", "hydrogen-feed", "gas-recycle", "toluene-recycle"], "out": ["mixed"]},
+    "furnace": {"kind": "heater", "in": ["mixed"], "out": ["hot"], "outlet-temperature": "620 C", "pressure-drop": "1 bar"},
+    "reactor": {
+      "kind": "conversion-reactor", "in": ["hot"], "out": ["effluent"], "operation": "adiabatic",
+      "reactions": [
+        {"stoichiometry": {"toluene": -1, "hydrogen": -1, "benzene": 1, "methane": 1}, "compound": "toluene", "conversion": 0.75}
+      ]
+    },
+    "cooler": {"kind": "heater", "in": ["effluent"], "out": ["cold"], "outlet-temperature": "38 C", "pressure-drop": "1 bar"},
+    "drum": {"kind": "flash", "in": ["cold"], "out": ["gas", "liquid"], "temperature": "38 C", "pressure-drop": 0},
+    "purge": {"kind": "splitter", "in": ["gas"], "out": ["purged", "gas-return"], "ratios": [0.2]},
+    "compressor": {"kind": "compressor", "in": ["gas-return"], "out": ["gas-recycle"], "outlet-pressure": "35 bar", "isentropic-efficiency": 0.75},
+    "stabilizer": {"kind": "component-separator", "in": ["liquid"], "out": ["light-ends", "aromatics"], "recoveries": {"hydrogen": 1, "methane": 1}},
+    "column": {"kind": "component-separator", "in": ["aromatics"], "out": ["benzene-product", "toluene-return"], "recoveries": {"benzene": 1}},
+    "pump": {"kind": "pump", "in": ["toluene-return"], "out": ["toluene-recycle"], "outlet-pressure": "35 bar", "efficiency": 0.7}
+  },
+  "specs": [
+    {"vary": "units.purge.ratios.0", "from": 0.02, "to": 0.9, "until": "streams.hot.flows.hydrogen / streams.hot.flows.toluene", "equals": 5}
+  ]
+}

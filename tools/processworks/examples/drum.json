@@ -1,0 +1,38 @@
+{
+  "name": "Flash drum with a pressure upset",
+  "about": "A light mixture feeds a drum. Controllers hold its level and pressure; after an hour the feed gets hotter and its pressure rises, and the relief valve opens if they can't keep up.",
+  "compounds": ["propane", "n-butane", "n-pentane"],
+  "model": "pr",
+  "duration": "3 h",
+  "every": "5 min",
+  "vessels": [
+    {"name": "drum", "volume": "8 m3", "height": "4 m", "t": "45 C", "p": "8 bar", "level": 0.5,
+     "z": {"propane": 0.45, "n-butane": 0.35, "n-pentane": 0.2}}
+  ],
+  "boundaries": [
+    {"name": "feed", "t": "60 C", "p": "14 bar", "z": {"propane": 0.45, "n-butane": 0.35, "n-pentane": 0.2}},
+    {"name": "fuel", "t": "20 C", "p": "3 bar", "z": {"propane": 1}},
+    {"name": "tank", "t": "20 C", "p": "4 bar", "z": {"n-pentane": 1}},
+    {"name": "flare", "t": "20 C", "p": "1 atm", "z": {"propane": 1}}
+  ],
+  "valves": [
+    {"name": "inlet", "from": "feed", "to": "drum", "kv": 4, "opening": 0.5},
+    {"name": "gas", "from": "drum", "to": "fuel", "draw": "vapor", "kv": 12, "opening": 0.3},
+    {"name": "liquid", "from": "drum", "to": "tank", "draw": "liquid", "kv": 8, "opening": 0.3},
+    {"name": "relief", "from": "drum", "to": "flare", "draw": "vapor", "kv": 60, "opening": 0}
+  ],
+  "exchangers": [
+    {"name": "walls", "vessel": "drum", "ua": "150 W/K", "t": "15 C"}
+  ],
+  "controllers": [
+    {"name": "level", "measure": "drum.level", "set": "liquid.opening", "setpoint": 0.5, "gain": -4, "integral": "10 min"},
+    {"name": "pressure", "measure": "drum.p", "set": "gas.opening", "setpoint": "8 bar", "gain": -5e-6, "integral": "4 min"}
+  ],
+  "schedule": [
+    {"at": "1 h", "over": "10 min", "set": {"feed.t": "95 C", "feed.p": "18 bar"}}
+  ],
+  "rules": [
+    {"name": "relief opens", "when": "drum.p", "above": "10 bar", "set": {"relief.opening": 1}},
+    {"name": "relief closes", "when": "drum.p", "below": "9 bar", "set": {"relief.opening": 0}}
+  ]
+}

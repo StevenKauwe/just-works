@@ -1,0 +1,15 @@
+{
+  "name": "Benzene, toluene and p-xylene",
+  "about": "Two columns part three aromatics. The first takes the benzene off the top, the second the toluene; each is told how pure its products must be and finds the reflux for it.",
+  "compounds": ["benzene", "toluene", "p-xylene"],
+  "model": "pr",
+  "feeds": {
+    "feed": {"t": "90 C", "p": "1.5 bar", "flow": "100 mol/s", "composition": {"benzene": 0.4, "toluene": 0.35, "p-xylene": "rest"}}
+  },
+  "units": {
+    "first": {"kind": "column", "in": ["feed"], "out": ["benzene-product", "heavies"], "stages": 32, "feeds": [15], "pressure": "1.1 bar", "bottom-pressure": "1.4 bar",
+      "specs": [{"purity": {"compound": "benzene", "in": "distillate", "value": 0.995}}, {"recovery": {"compound": "benzene", "in": "distillate", "value": 0.99}}]},
+    "second": {"kind": "column", "in": ["heavies"], "out": ["toluene-product", "xylene-product"], "stages": 34, "feeds": [17], "pressure": "1.1 bar", "bottom-pressure": "1.4 bar",
+      "specs": [{"recovery": {"compound": "toluene", "in": "distillate", "value": 0.99}}, {"purity": {"compound": "p-xylene", "in": "bottoms", "value": 0.985}}]}
+  }
+}

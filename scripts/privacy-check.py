@@ -54,6 +54,8 @@ from pathlib import Path
 
 MAX_BYTES = 1_000_000
 SKIP = re.compile(r'(^|/)(Cargo\.lock|package-lock\.json|LICENSE[^/]*|\.privacy-allow)$|(^|/)scripts/(licenses/|privacy-check\.py$)')
+# Generated tables of published constants, which the model takes for phone numbers and names. The rules still read them.
+TABLES = re.compile(r'^tools/processworks/crates/processworks/src/data/(compounds|pairs|unifac)\.txt$')
 HOME_PATH = re.compile(r'(?<![\w.])(/Users/[^/\s`\'")]+|/home/[^/\s`\'")]+|[A-Za-z]:\\Users\\[^\\\s]+)')
 EMAIL = re.compile(r'[\w.+-]+@[\w-]+(\.[\w-]+)+')
 PUBLIC_EMAIL = re.compile(r'(noreply|no-reply)[\w.+-]*@|@users\.noreply\.github\.com$|@example\.(com|org|net)$', re.I)
@@ -263,7 +265,7 @@ def model_check(files, allow):
     redactor = OPF(model=model_folder(), device=device, context_window_length=4096)
     findings = []
     for path, lines in files:
-        if SKIP.search(path) or LOCK.search(path) or not lines:
+        if SKIP.search(path) or LOCK.search(path) or TABLES.search(path) or not lines:
             continue
         text = '\n'.join(t for _, t in lines)
         starts, pos = [], 0
