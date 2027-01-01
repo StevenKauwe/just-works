@@ -1,6 +1,7 @@
 //! jw-queue: the machine's job queue. Heavy jobs (painting frames, encoding video, transcribing) take a ticket in
 //! the lane for the hardware they load, and run one at a time per lane, first come first served, whichever tool or
-//! process they come from. A job that is already queued or running is not started twice.
+//! process they come from. A job that is already queued or running is not started twice. Checking a change (`just ci`)
+//! is such a job too, for every core.
 //!
 //! The queue is one folder for the whole machine, `~/.just-works/queue/<lane>/`, wherever the store is: a command
 //! with a store of its own (`JUST_WORKS_HOME`) still waits its turn with everyone else. Only `JW_QUEUE_HOME` moves
@@ -21,10 +22,14 @@ use std::time::SystemTime;
 /// Every error is a sentence for the person at the command line.
 pub type Result<T> = std::result::Result<T, String>;
 
-/// A kind of hardware that one heavy job at a time should have to itself.
+/// What one heavy job at a time should have to itself. The order is the one lanes are taken in: a job that holds one
+/// may wait only for a later one ([`take`]), so no two jobs can ever wait for each other.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Lane {
+    /// The checks of a change (`just ci`) and other heavy builds: every core, for minutes. First, since a check may
+    /// run jobs of every other lane.
+    Check,
     /// Painting and other graphics work: on the GPU where there is one, else on every core.
     Gpu,
     /// Video encoding (the hardware encoder, or x264 on every core).
@@ -34,10 +39,11 @@ pub enum Lane {
 }
 
 impl Lane {
-    pub const ALL: [Lane; 3] = [Lane::Gpu, Lane::Encode, Lane::Transcribe];
+    pub const ALL: [Lane; 4] = [Lane::Check, Lane::Gpu, Lane::Encode, Lane::Transcribe];
 
     pub fn name(self) -> &'static str {
         match self {
+            Lane::Check => "check",
             Lane::Gpu => "gpu",
             Lane::Encode => "encode",
             Lane::Transcribe => "transcribe",
@@ -57,7 +63,10 @@ impl FromStr for Lane {
         Lane::ALL
             .into_iter()
             .find(|l| l.name() == s)
-            .ok_or_else(|| format!("{s:?} is not a lane: gpu, encode or transcribe"))
+            .ok_or_else(|| {
+                let names = Lane::ALL.map(Lane::name).join(", ");
+                format!("{s:?} is not a lane: {names}")
+            })
     }
 }
 
@@ -382,23 +391,67 @@ pub fn held_with(lane: Lane) -> String {
     lanes.iter().map(|l| l.name()).collect::<Vec<_>>().join(",")
 }
 
-/// Run `work` with a ticket in `lane`: join at the back, say on standard error what it waits for, run when first,
-/// and give the ticket back however `work` ends. Inside a job that already holds the lane ([`held`]) it runs at once.
-pub fn run<T>(lane: Lane, job: Job, work: impl FnOnce() -> Result<T>) -> Result<T> {
-    if held().contains(&lane) {
-        return work();
+/// Whether a job started by one that holds `held` runs in `lane` at once, inside that turn, or has to join. Joining a
+/// lane that comes before one it holds is refused: with one job holding `gpu` and waiting for `check`, and another
+/// holding `check` and waiting for `gpu`, neither would ever run.
+fn inside(held: &[Lane], lane: Lane) -> Result<bool> {
+    if held.contains(&lane) {
+        return Ok(true);
+    }
+    match held.iter().max() {
+        Some(last) if *last > lane => Err(format!(
+            "this was started inside a turn in the {last} lane, and what holds that may not wait for the {lane} lane: \
+             two such jobs could wait for each other for ever. Start it without `jw queue run {last}`: it takes the \
+             turns it needs itself"
+        )),
+        _ => Ok(false),
+    }
+}
+
+/// A turn in a lane, given back when dropped.
+#[derive(Debug)]
+pub struct Turn {
+    /// None inside the turn of the job that started this one.
+    _ticket: Option<Ticket>,
+    /// Whether it had to wait, so that what was read before may have changed.
+    pub waited: bool,
+}
+
+/// Take a turn in `lane`: join at the back, say on standard error what it waits for, and return when first. Inside a
+/// job that already holds the lane ([`held`]) that is at once; inside one that holds a later lane it is refused.
+pub fn take(lane: Lane, job: Job) -> Result<Turn> {
+    let mut waited = false;
+    if inside(&held(), lane)? {
+        return Ok(Turn {
+            _ticket: None,
+            waited,
+        });
     }
     let tool = job.tool.clone();
     let mut ticket = Queue::open().join(lane, job)?;
     ticket.wait(|first, ahead| {
+        waited = true;
+        // A job that has only just become first may not have said so yet.
+        let began = first.started.as_ref().unwrap_or(&first.queued);
         eprintln!(
-            "{tool}: waiting in the {lane} lane ({ahead} ahead): {} {} is running (process {})",
-            first.job.tool, first.job.what, first.pid
+            "{tool}: waiting in the {lane} lane ({ahead} ahead), and starts by itself when its turn comes; running: \
+             {} {} (process {}, for {}, since {began})",
+            first.job.tool,
+            first.job.what,
+            first.pid,
+            since(began)
         )
     })?;
-    let out = work();
-    drop(ticket);
-    out
+    Ok(Turn {
+        _ticket: Some(ticket),
+        waited,
+    })
+}
+
+/// Run `work` in a turn in `lane` ([`take`]), given back however `work` ends.
+pub fn run<T>(lane: Lane, job: Job, work: impl FnOnce() -> Result<T>) -> Result<T> {
+    let _turn = take(lane, job)?;
+    work()
 }
 
 #[cfg(test)]

@@ -3,8 +3,8 @@
 //! down, runs its tool's `check.sh`, and fails when the variable FAIL names it.
 
 use super::{Scene, said, with_stubs};
-use std::path::PathBuf;
-use std::process::Output;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 
 const JUSTFILE: &str = r#"
 mod a 'tools/a'
@@ -14,6 +14,10 @@ mod d 'tools/d'
 
 commits base:
     @test "$FAIL" != commits
+
+[positional-arguments]
+ci *args:
+    @"$JW" ci "$@"
 
 privacy:
     @echo privacy >> "$CALLS"
@@ -58,7 +62,7 @@ version = "0.1.0"
 "#;
 
 /// The scene, its change to every tool since origin/main already committed.
-fn workspace(name: &str) -> Scene {
+pub fn workspace(name: &str) -> Scene {
     let s = Scene::new(name);
     s.write("justfile", JUSTFILE);
     s.write("Cargo.lock", LOCK);
@@ -103,21 +107,32 @@ fn workspace(name: &str) -> Scene {
 }
 
 impl Scene {
-    fn write(&self, path: &str, text: &str) {
+    pub fn write(&self, path: &str, text: &str) {
         let path = self.repo.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
 
+    /// `jw ci` with these arguments, whose checks write their names in `calls`.
+    pub fn ci(&self, calls: &Path, args: &[&str]) -> Command {
+        let mut ci = self.jw(&with_stubs(), &[&["ci"], args].concat());
+        ci.env("CALLS", calls)
+            .env("FAIL", "")
+            .env("CARGO_NET_OFFLINE", "true")
+            // For the recipe `ci`, which a run that had to wait starts over with. The real one goes through cargo,
+            // which sets these two again; this one doesn't, so what ran the tests mustn't have set them either.
+            .env("JW", env!("CARGO_BIN_EXE_jw"))
+            .env_remove("RUSTUP_TOOLCHAIN")
+            .env_remove("RUST_RECURSION_COUNT");
+        ci
+    }
+
     /// `jw ci` with these arguments and variables, and the checks that ran.
-    fn ci_with(&self, args: &[&str], vars: &[(&str, &str)]) -> (Output, Vec<String>) {
+    pub fn ci_with(&self, args: &[&str], vars: &[(&str, &str)]) -> (Output, Vec<String>) {
         let calls = self.dir.join("checks");
         let _ = std::fs::remove_file(&calls);
         let out = self
-            .jw(&with_stubs(), &[&["ci"], args].concat())
-            .env("CALLS", &calls)
-            .env("FAIL", "")
-            .env("CARGO_NET_OFFLINE", "true")
+            .ci(&calls, args)
             .envs(vars.iter().copied())
             .output()
             .unwrap();
@@ -127,7 +142,7 @@ impl Scene {
 
     /// The checks a passing `jw ci` ran.
     #[track_caller]
-    fn passes(&self) -> Vec<String> {
+    pub fn passes(&self) -> Vec<String> {
         self.passes_with(&[], &[])
     }
 
@@ -150,7 +165,7 @@ impl Scene {
     }
 
     /// Commit everything, and let the stand-in GitHub take a status on it.
-    fn push(&self) -> String {
+    pub fn push(&self) -> String {
         self.git(&["add", "-A"]);
         let head = self.commit();
         self.answer("POST", &format!("statuses/{head}"), "{}");
@@ -158,7 +173,7 @@ impl Scene {
     }
 }
 
-const NONE: [&str; 0] = [];
+pub const NONE: [&str; 0] = [];
 
 #[test]
 fn a_check_runs_again_only_when_what_it_depends_on_changed() {
@@ -354,7 +369,12 @@ fn a_pass_counts_only_on_the_setup_it_was_made_on() {
     s.write("../.cargo/config.toml", "[build]\nrustflags = []\n");
     assert_eq!(s.passes(), all);
     // What the setup has nothing to do with, and what `cargo run` sets for jw itself.
-    for var in [("SOMETHING", "else"), ("CARGO_MANIFEST_DIR", "/elsewhere")] {
+    // Nor does it matter whose turn it runs in.
+    for var in [
+        ("SOMETHING", "else"),
+        ("CARGO_MANIFEST_DIR", "/elsewhere"),
+        ("JW_QUEUE_HELD", "check"),
+    ] {
         assert_eq!(s.passes_with(&[], &[var]), NONE, "{var:?}");
     }
 }
@@ -369,14 +389,7 @@ fn worktrees_share_their_passes_and_only_the_newest_are_kept() {
         std::fs::write(other.join("tools/d/notes"), change).unwrap();
         let calls = s.dir.join("checks");
         let _ = std::fs::remove_file(&calls);
-        let out = s
-            .jw(&with_stubs(), &["ci"])
-            .current_dir(&other)
-            .env("CALLS", &calls)
-            .env("FAIL", "")
-            .env("CARGO_NET_OFFLINE", "true")
-            .output()
-            .unwrap();
+        let out = s.ci(&calls, &[]).current_dir(&other).output().unwrap();
         assert!(out.status.success(), "{}", said(&out));
         std::fs::read_to_string(&calls).unwrap_or_default()
     };

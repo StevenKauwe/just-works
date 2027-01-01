@@ -38,9 +38,10 @@ What the tools make (models, transcripts, timing maps, frames, paintings) goes i
 `~/.just-works`, by id and name, with where it came from; one tool's result is another's input, and a size budget
 keeps it in check. `jw store list|du|gc|config` covers it all: [docs/store.md](docs/store.md).
 
-Heavy jobs (painting frames, encoding video, transcribing) take turns on the machine through one queue, a lane each
-for the GPU, the video encoder and transcription, first come first served, with no job run twice at once. `jw queue`
-shows it, and `jw queue run gpu -- <command>` puts any command in it: [docs/queue.md](docs/queue.md).
+Heavy jobs (checking a change, painting frames, encoding video, transcribing) take turns on the machine through one
+queue, a lane each for checks, the GPU, the video encoder and transcription, first come first served, with no job run
+twice at once. `jw queue` shows it, and `jw queue run gpu -- <command>` puts any command in it:
+[docs/queue.md](docs/queue.md).
 
 ## Tools
 
@@ -96,6 +97,9 @@ out and when they passed. `just ci --fresh` runs them all. A pass is remembered 
 check ran, and counts only on the same setup: system, compiler, the programs checks run, the variables that alter a
 build and cargo's own settings (`cli/src/passes.rs`). The passes are in `jw-ci/` in the clone's git folder, shared by
 its worktrees; deleting that folder forgets them.
+
+Runs in several worktrees take turns by themselves ([docs/queue.md](docs/queue.md)), so just run `just ci`: don't look
+for other jobs or wait for them first.
 
 A new worktree compiles everything once. [sccache](https://github.com/mozilla/sccache), if cargo is set up to use it
 (`rustc-wrapper` in your own `~/.cargo/config.toml`), brings the dependencies over from other worktrees; nothing here

@@ -6,6 +6,8 @@ fn jw(home: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_jw"))
         .args(args)
         .env("JW_QUEUE_HOME", home)
+        // `just ci` runs these tests inside its own turn.
+        .env_remove("JW_QUEUE_HELD")
         .output()
         .unwrap()
 }
@@ -34,6 +36,35 @@ fn run_status_and_json() {
         "{}",
         String::from_utf8_lossy(&nested.stderr)
     );
+    // The other way round could wait for ever: refused before the command runs.
+    let made = home.join("made");
+    let backwards = jw(
+        &home,
+        &[
+            "queue",
+            "run",
+            "gpu",
+            "--",
+            jw_bin,
+            "queue",
+            "run",
+            "check",
+            "--",
+            "touch",
+            made.to_str().unwrap(),
+        ],
+    );
+    let why = String::from_utf8_lossy(&backwards.stderr);
+    assert!(!backwards.status.success(), "{why}");
+    assert!(why.contains("Start it without `jw queue run gpu`"), "{why}");
+    assert!(!made.exists());
+    let forwards = jw(
+        &home,
+        &[
+            "queue", "run", "check", "--", jw_bin, "queue", "run", "gpu", "--", "true",
+        ],
+    );
+    assert!(forwards.status.success());
     let failed = jw(&home, &["queue", "run", "gpu", "--", "false"]);
     assert!(!failed.status.success());
     assert!(
@@ -43,7 +74,7 @@ fn run_status_and_json() {
         "no such lane"
     );
     let status = String::from_utf8(jw(&home, &["queue"]).stdout).unwrap();
-    for lane in ["gpu", "encode", "transcribe"] {
+    for lane in ["check", "gpu", "encode", "transcribe"] {
         assert!(status.contains(&format!("{lane:<11} free")), "{status}");
     }
     assert_eq!(
