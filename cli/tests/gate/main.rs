@@ -1,9 +1,12 @@
-//! `jw merge` (cli/src/gate.rs), of several in several.rs, and in ci.rs `jw ci`, on made-up repositories, with the stand-ins in tests/stub. No
-//! network. The stand-ins are committed scripts, so no test writes a file it then runs.
+//! `jw merge` (cli/src/gate.rs), of several in several.rs, and `jw ci` in ci.rs and turns.rs, on made-up repositories,
+//! with the stand-ins in tests/stub. No network. The stand-ins are committed scripts, so no test writes a file it then
+//! runs.
 #![cfg(unix)]
 
 mod ci;
+mod settings;
 mod several;
+mod turns;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -87,13 +90,15 @@ impl Scene {
         std::fs::read_to_string(self.gh.join("calls")).unwrap_or_default()
     }
 
-    /// `jw` with only what is in `path` to run.
+    /// `jw` with only what is in `path` to run, and a queue of its own, also when `just ci` runs this inside its turn.
     fn jw(&self, path: &str, args: &[&str]) -> Command {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_jw"));
         isolated(cmd.current_dir(&self.repo))
             .args(args)
             .env("PATH", path)
-            .env("GH_STUB", &self.gh);
+            .env("GH_STUB", &self.gh)
+            .env("JW_QUEUE_HOME", self.dir.join("queue"))
+            .env_remove("JW_QUEUE_HELD");
         cmd
     }
 

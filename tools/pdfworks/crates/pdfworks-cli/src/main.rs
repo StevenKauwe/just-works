@@ -1,5 +1,7 @@
 //! pdfworks on the command line: a PDF's text, page thumbnails saved as `pdfworks.thumbnail`, redacted PDFs saved as
-//! `pdfworks.redacted`, and smaller ones as `pdfworks.shrunk`.
+//! `pdfworks.redacted`, smaller ones as `pdfworks.shrunk`, and what two PDFs differ in as `pdfworks.comparison`.
+mod compare;
+
 use clap::{Parser, Subcommand};
 use jw_store::cli::Save;
 use jw_store::{Spec, Store};
@@ -95,6 +97,21 @@ enum Command {
         #[command(flatten)]
         save: Save,
     },
+    /// Say what is different in a newer version of a PDF, and mark it on pictures of the pages: text wherever it went,
+    /// and everything else that shows.
+    Compare {
+        /// The older PDF: a path, store id or @name.
+        old: String,
+        /// The newer one.
+        new: String,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        device: jw_device::cli::Device,
+        #[command(flatten)]
+        save: Save,
+    },
     #[command(flatten)]
     Store(jw_store::cli::Verb),
 }
@@ -128,8 +145,8 @@ fn main() {
     }
 }
 
-fn read(input: &str) -> Result<(pdfworks::Document, jw_store::Input), String> {
-    let (path, recorded) = Store::open().input(TOOL, "pdf", input)?;
+fn read(role: &str, input: &str) -> Result<(pdfworks::Document, jw_store::Input), String> {
+    let (path, recorded) = Store::open().input(TOOL, role, input)?;
     let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok((pdfworks::open(bytes).map_err(|e| e.to_string())?, recorded))
 }
@@ -143,7 +160,7 @@ fn run(cli: Cli) -> Result<(), String> {
     match cli.command {
         Command::Store(verb) => verb.run(TOOL),
         Command::Text { input, page, json } => {
-            let (doc, _) = read(&input)?;
+            let (doc, _) = read("pdf", &input)?;
             let pages = match page {
                 Some(page) => vec![index(page)?],
                 None => (0..doc.pages()).collect(),
@@ -174,7 +191,7 @@ fn run(cli: Cli) -> Result<(), String> {
             save,
         } => {
             let ran = pdfworks::device(device.device)?;
-            let (doc, recorded) = read(&input)?;
+            let (doc, recorded) = read("pdf", &input)?;
             let thumb = doc
                 .thumbnail(index(page)?, width, height)
                 .map_err(|e| e.to_string())?;
@@ -216,7 +233,7 @@ fn run(cli: Cli) -> Result<(), String> {
             save,
         } => {
             let ran = pdfworks::redaction_device(device.device)?;
-            let (doc, recorded) = read(&input)?;
+            let (doc, recorded) = read("pdf", &input)?;
             // The store keeps these: how much was asked for, not the words that had to go.
             let params = json!({"boxes": boxes.len(), "phrases": find.len(), "dpi": dpi});
             let new = doc
@@ -258,7 +275,7 @@ fn run(cli: Cli) -> Result<(), String> {
             save,
         } => {
             let ran = pdfworks::shrinking_device(device.device)?;
-            let (doc, recorded) = read(&input)?;
+            let (doc, recorded) = read("pdf", &input)?;
             let options = pdfworks::Shrinking {
                 dpi,
                 target,
@@ -283,6 +300,13 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
+        Command::Compare {
+            old,
+            new,
+            json,
+            device,
+            save,
+        } => compare::run(&old, &new, json, device.device, &save),
     }
 }
 

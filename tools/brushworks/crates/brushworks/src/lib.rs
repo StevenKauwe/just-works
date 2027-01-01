@@ -298,6 +298,23 @@ fn h32(mut x: u32) -> u32 {
 fn hf(a: u32, b: u32) -> f32 {
     (h32(a.wrapping_mul(0x9E37_79B1) ^ h32(b.wrapping_add(0x85EB_CA6B))) >> 8) as f32 / 16_777_216.0
 }
+
+/// A warm toned ground for a canvas of this size, row by row: the pale paper of watercolour and mixed media if `paper`.
+fn toned_ground([width, height]: [usize; 2], paper: bool) -> Vec<[f32; 3]> {
+    let mut col = vec![[0.0; 3]; width * height];
+    for (y, row) in col.chunks_exact_mut(width).enumerate() {
+        for (x, c) in row.iter_mut().enumerate() {
+            let n = noise(x as f32 / 140.0, y as f32 / 140.0, 7) * 0.06 - 0.03;
+            *c = if paper {
+                [0.955 + n * 0.3, 0.93 + n * 0.3, 0.875 + n * 0.3]
+            } else {
+                [0.60 + n, 0.50 + n, 0.37 + n]
+            };
+        }
+    }
+    col
+}
+
 /// Smooth noise in [0, 1).
 fn noise(x: f32, y: f32, seed: u32) -> f32 {
     noise_d(x, y, seed)[0]
@@ -595,20 +612,12 @@ impl Painting {
     }
     /// A fresh canvas on the toned ground.
     pub fn new() -> Painting {
-        // a warm toned ground
-        let mut col = vec![[0.0; 3]; WI * HI];
-        for y in 0..HI {
-            for x in 0..WI {
-                let n = noise(x as f32 / 140.0, y as f32 / 140.0, 7) * 0.06 - 0.03;
-                col[y * WI + x] = if MIXED.load(Ordering::Relaxed) || WATER.load(Ordering::Relaxed)
-                {
-                    [0.955 + n * 0.3, 0.93 + n * 0.3, 0.875 + n * 0.3]
-                } else {
-                    [0.60 + n, 0.50 + n, 0.37 + n]
-                };
-            }
-        }
-        Painting::on_ground(col)
+        // The same for every frame of a film, so each of the two is made once.
+        static GROUNDS: [std::sync::OnceLock<Vec<[f32; 3]>>; 2] =
+            [const { std::sync::OnceLock::new() }; 2];
+        let paper = MIXED.load(Ordering::Relaxed) || WATER.load(Ordering::Relaxed);
+        let ground = GROUNDS[usize::from(paper)].get_or_init(|| toned_ground([WI, HI], paper));
+        Painting::on_ground(ground.clone())
     }
 
     fn on_ground(col: Vec<[f32; 3]>) -> Painting {

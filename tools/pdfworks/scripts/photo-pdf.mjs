@@ -1,6 +1,6 @@
 // One-page PDFs for the scripts here. photoPdf: a photograph-like picture of 800 × 800 pixels shown 2 inches wide, a grey
 // one with a soft mask, and some words. scanPdf: a black and white page of 1241 × 1754 pixels, with a few shapes that come
-// back like letters do, and specks.
+// back like letters do, and specks. pagePdf: one line of text.
 import { deflateSync } from "node:zlib";
 
 const SIDE = 800;
@@ -29,6 +29,15 @@ export function photoPdf() {
     picture(1, ""),
   ];
   return file(objects);
+}
+
+export function pagePdf(words) {
+  return file([
+    ["/Type /Catalog /Pages 2 0 R"],
+    ["/Type /Pages /Kids [3 0 R] /Count 1"],
+    ["/Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>"],
+    ["", Buffer.from(`BT /F1 18 Tf 72 700 Td (${words}) Tj ET`)],
+  ]);
 }
 
 export function scanPdf() {

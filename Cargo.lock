@@ -2704,12 +2704,13 @@ dependencies = [
 
 [[package]]
 name = "pdfworks-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "jw-device",
  "jw-store",
  "pdfworks",
+ "serde",
  "serde_json",
 ]
 

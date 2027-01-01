@@ -17,8 +17,9 @@ use std::time::SystemTime;
 const KEEP: usize = 10;
 
 /// The checks worth remembering are the long ones, a tool's and the CLI's. The others (formatting, `just privacy`,
-/// `just deps`) take seconds and read more than `jw affected` lists them for: every file, or the crate registry.
-fn remembered(check: &str) -> bool {
+/// `just deps`) take seconds, so they don't wait for a turn either (ci.rs), and read more than `jw affected` lists them
+/// for: every file, or the crate registry.
+pub fn remembered(check: &str) -> bool {
     check == "just check-cli" || (check.starts_with("just ") && check.ends_with(" check"))
 }
 
@@ -143,8 +144,9 @@ const VARIABLES: [&str; 28] = [
     "TZ",
 ];
 
-/// The ones `cargo run` sets for this program itself. They differ from worktree to worktree.
-const OWN_VARIABLES: [&str; 2] = ["CARGO_MANIFEST_", "CARGO_PKG_"];
+/// Of those, the ones that say nothing about a check: what `cargo run` sets for this program itself, which differs from
+/// worktree to worktree, and which lanes of the queue this runs in.
+const OWN_VARIABLES: [&str; 3] = ["CARGO_MANIFEST_", "CARGO_PKG_", jw_queue::HELD];
 
 /// What besides the repository's files decides whether a check passes, as one id: the system and processor, the
 /// versions of the programs checks run, the variables above, and cargo's settings outside the repository. A pass

@@ -1,4 +1,5 @@
-//! What `shrink` takes to hold a black and white picture. One test, since all of a program's memory is counted together.
+//! What `shrink` takes to hold a black and white picture, and `compare` to hold pages that ask for too much. One test,
+//! since all of a program's memory is counted together.
 mod made;
 #[path = "made/scans.rs"]
 #[allow(dead_code)]
@@ -133,4 +134,95 @@ fn pictures_take_no_more_memory_than_their_size_needs() {
         println!("grain, {share} black: {peak:.0} MB");
         assert!(peak < 100.0, "grain, {share} black: {peak} MB");
     }
+
+    compared_within_bounds();
+}
+
+/// How many MB more than before were held at once to compare two files, and what came of it.
+fn compared(old: Vec<u8>, new: Vec<u8>) -> (Result<pdfworks::Comparison, pdfworks::Error>, f32) {
+    let (old, new) = (pdfworks::open(old).unwrap(), pdfworks::open(new).unwrap());
+    let before = MEMORY.current_usage_as_mb();
+    MEMORY.reset_peak_usage();
+    let found = old.compare(&new);
+    (found, MEMORY.peak_usage_as_mb() - before)
+}
+
+fn compared_within_bounds() {
+    // Pictures that ask for more than their size needs: no page is drawn, the words are still read, and that is said.
+    let data = [page(60_000), region(60_000)].concat();
+    let other = [page(60_001), region(60_001)].concat();
+    let (found, peak) = compared(hostile(&data, None), hostile(&other, None));
+    let found = found.unwrap();
+    println!("compared, pictures that ask for too much: {peak:.0} MB");
+    assert_eq!(found.verdict, pdfworks::Verdict::NoneFound);
+    assert_eq!(found.not_compared.len(), 16, "{:?}", found.not_compared);
+    assert!(peak < 30.0, "{peak} MB");
+
+    // Pictures that say they are huge and aren't, in every kind a file can say it in.
+    for dict in [
+        "/ColorSpace /DeviceRGB /BitsPerComponent 8",
+        "/ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 60000 /Rows 60000 >>",
+        "/ColorSpace /DeviceGray /BitsPerComponent 16 /Filter /FlateDecode",
+        "/ImageMask true /BitsPerComponent 1",
+    ] {
+        let file = |byte: u8| {
+            let contents = ["q 99 0 0 99 0 0 cm /P0 Do Q BT /F1 12 Tf 72 700 Td (Kites) Tj ET"; 4];
+            let mut pdf = Pdf::new(&contents, "", "/XObject << /P0 12 0 R >>", "");
+            let dict = format!("/Type /XObject /Subtype /Image /Width 60000 /Height 60000 {dict}");
+            assert_eq!(pdf.stream(&dict, &[byte; 40]), 12);
+            pdf.bytes()
+        };
+        let (found, peak) = compared(file(1), file(2));
+        println!("compared, {dict}: {peak:.0} MB");
+        let found = found.unwrap();
+        assert!(!found.not_compared.is_empty(), "{dict}: {found:?}");
+        assert!(peak < 30.0, "{dict}: {peak} MB");
+    }
+
+    // Pages as large as a file can say, and with no size to speak of, on which hayro draws nothing.
+    use pdfworks::Verdict::{Different, NoneFound};
+    for (side, most, verdict) in [
+        ("14400", 700.0, Different),
+        ("1000000000", 700.0, NoneFound),
+        ("0.001", 20.0, NoneFound),
+        ("0", 20.0, NoneFound),
+    ] {
+        let file = |x: u32| {
+            let content = format!("{x} 9 50 50 re f BT /F1 12 Tf 72 700 Td (Kites) Tj ET");
+            let pages = vec![content.as_str(); 24];
+            let mut pdf = Pdf::new(&pages, "", "", "");
+            for object in &mut pdf.0 {
+                let size = format!("/MediaBox [0 0 {side} {side}]");
+                let text = String::from_utf8_lossy(object);
+                *object = text.replace("/MediaBox [0 0 612 792]", &size).into_bytes();
+            }
+            pdf.bytes()
+        };
+        let (found, peak) = compared(file(9), file(200));
+        println!("compared, {side} points: {peak:.0} MB");
+        let found = found.unwrap();
+        assert_eq!(found.verdict, verdict, "{side}");
+        // What couldn't be drawn at its size is said, for every page.
+        assert_eq!(found.not_compared.len(), 48);
+        assert!(peak < most, "{side}: {peak} MB");
+    }
+
+    // A few bytes that draw for ever.
+    let bomb = |last: &str| {
+        let mut pdf = Pdf::new(&["/X0 Do"], "", "/XObject << /X0 6 0 R >>", "");
+        for i in 7..30 {
+            let form = format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << /XObject << /X {i} 0 R >> >>"
+            );
+            pdf.stream(&form, "/X Do ".repeat(100).as_bytes());
+        }
+        pdf.stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 9 9]",
+            last.as_bytes(),
+        );
+        pdf.bytes()
+    };
+    let (found, peak) = compared(bomb("0 0 1 1 re f"), bomb("0 0 2 2 re f"));
+    assert!(matches!(found, Err(pdfworks::Error::Unpacks)), "{found:?}");
+    assert!(peak < 30.0, "{peak} MB");
 }

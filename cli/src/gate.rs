@@ -5,14 +5,15 @@
 //!
 //! Both work on the repository they are run in, through `gh api` (REST only) and git.
 
-use crate::ci::tree;
+use crate::ci::{just_ci, tree};
 use crate::{Result, git};
 use serde_json::Value;
 use std::fs::File;
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
-const CONTEXT: &str = "ci/local";
+pub(crate) const CONTEXT: &str = "ci/local";
 const BASE: &str = "origin/main";
 
 /// Fail, naming one, when the files in `tree` are not exactly those of `commit`.
@@ -36,14 +37,41 @@ fn repo() -> Result<String> {
     }
 }
 
-/// One REST call, `path` being under `repos/<owner>/<name>/`.
-fn api(method: &str, path: &str, fields: &[(&str, &str)]) -> Result<Value> {
+/// One REST call, `path` being under `repos/<owner>/<name>/`, or empty for the repository itself.
+pub(crate) fn api(method: &str, path: &str, fields: &[(&str, &str)]) -> Result<Value> {
+    call(method, path, fields, None)
+}
+
+/// A REST call with a JSON body.
+pub(crate) fn send(method: &str, path: &str, body: &Value) -> Result<Value> {
+    call(method, path, &[], Some(body))
+}
+
+fn call(method: &str, path: &str, fields: &[(&str, &str)], body: Option<&Value>) -> Result<Value> {
+    let mut url = format!("repos/{}", repo()?);
+    if !path.is_empty() {
+        url = format!("{url}/{path}");
+    }
     let mut cmd = Command::new("gh");
-    cmd.args(["api", "-X", method, &format!("repos/{}/{path}", repo()?)]);
+    cmd.args(["api", "-X", method, &url]);
     for (key, value) in fields {
         cmd.args(["-f", &format!("{key}={value}")]);
     }
-    let out = cmd.output().map_err(|e| match e.kind() {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if body.is_some() {
+        cmd.args(["--input", "-"]).stdin(Stdio::piped());
+    }
+    let mut run = || {
+        let mut child = cmd.spawn()?;
+        if let (Some(body), Some(mut stdin)) = (body, child.stdin.take()) {
+            // A gh that failed before reading says why on stderr, which matters more.
+            let _ = stdin.write_all(body.to_string().as_bytes());
+        }
+        child.wait_with_output()
+    };
+    let out = run().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => "gh is not installed (https://cli.github.com)".into(),
         _ => format!("gh: {e}"),
     })?;
@@ -290,6 +318,12 @@ fn merge_several(numbers: &[u64], check: bool) -> Result {
     if let Some(twice) = (1..numbers.len()).find(|&i| numbers[..i].contains(&numbers[i])) {
         return Err(format!("#{} is named twice", numbers[twice]));
     }
+    // Another merge may hold the turn below while its `just ci` waits for the lane this would be holding.
+    if let (false, Some(lane)) = (check, jw_queue::held().first()) {
+        return Err(format!(
+            "start `just merge {list}` without `jw queue run {lane}`: its `just ci` takes its turn itself"
+        ));
+    }
     // Held until this returns, or the process ends.
     let _turn = if check { None } else { Some(turn()?) };
     let (main, pulls, commit) = together(numbers, &list).map_err(nothing)?;
@@ -470,13 +504,7 @@ fn again(list: &str) -> String {
 
 /// Run `just ci` on `commit`, checked out in `dir`: it must pass and be recorded, and no pull request change meanwhile.
 fn check_together(pulls: &[Pull], list: &str, commit: &str, dir: &str) -> Result {
-    // rustup sets these for this program. The commit names its own compiler, and `just ci` takes a different RUST_
-    // variable for a different setup, on which nothing has passed yet.
-    let ci = Command::new("just")
-        .arg("ci")
-        .current_dir(dir)
-        .env_remove("RUSTUP_TOOLCHAIN")
-        .env_remove("RUST_RECURSION_COUNT")
+    let ci = just_ci(Path::new(dir))
         .status()
         .map_err(|e| format!("just ci: {e}"))?;
     if !ci.success() {
