@@ -1,6 +1,6 @@
 // PDFWorks worker: runs the wasm engine off the page's thread. It keeps the current PDF open and sends each
 // page back as soon as it is ready. A newer file stops the older run. A message with `redact` asks for a new PDF
-// without what it names, and one with `shrink` for a smaller one.
+// without what it names, one with `shrink` for a smaller one, and one with `newer` for what is different in that file.
 import init, { Pdf } from './pkg/pdfworks_wasm.js';
 
 const MAX_PAGES = 200;
@@ -53,6 +53,23 @@ function page(id, index) {
   self.postMessage(out, transfer);
 }
 
+// What is different in the newer PDF, and the PDF that shows it, if anything is.
+function compare(id, bytes) {
+  let newer;
+  let found;
+  try {
+    newer = new Pdf(new Uint8Array(bytes));
+    found = pdf.compare(newer, 'auto');
+    const marked = found.pdf;
+    self.postMessage({ id, compared: found.report, marked: marked?.buffer }, marked ? [marked.buffer] : []);
+  } catch (error) {
+    self.postMessage({ id, compareError: words(error) });
+  } finally {
+    found?.free();
+    newer?.free();
+  }
+}
+
 // A new PDF, sent as `done`, or why there is none, as `failed`.
 function make(id, job, done, failed) {
   let made;
@@ -69,9 +86,10 @@ function make(id, job, done, failed) {
 
 self.addEventListener('message', async ({ data }) => {
   const { id, bytes } = data;
-  if (data.redact || data.shrink) {
+  if (data.redact || data.shrink || data.newer) {
     if (id !== current || !pdf) return;
-    if (data.redact) make(id, () => pdf.redact(data.redact, 'auto'), 'redacted', 'redactError');
+    if (data.newer) compare(id, data.newer);
+    else if (data.redact) make(id, () => pdf.redact(data.redact, 'auto'), 'redacted', 'redactError');
     else make(id, () => pdf.shrink(data.shrink, 'auto'), 'shrunk', 'shrinkError');
     return;
   }

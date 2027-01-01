@@ -1,6 +1,6 @@
 // The WebAssembly build against the native command line on the sample PDF: the same text, byte for byte, and
 // thumbnails of the same size whose pixels agree within a measured tolerance (the two builds round differently). Then
-// redaction, on a PDF a browser printed, and shrinking, on one with pictures.
+// redaction, on a PDF a browser printed, shrinking, on one with pictures, and comparing.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
-import { photoPdf, scanPdf } from "./photo-pdf.mjs";
+import { pagePdf, photoPdf, scanPdf } from "./photo-pdf.mjs";
 
 const require = createRequire(import.meta.url);
 const { Pdf } = require("../pkg/node/pdfworks_wasm.js");
@@ -153,6 +153,35 @@ try {
   assert.ok(packed.pdf.length < scan.length / 3, `${packed.pdf.length} of ${scan.length}`);
   console.log(`scan shrunk: ${scan.length} to ${packed.pdf.length} bytes`);
   for (const each of [packed, sheet]) each.free();
+
+  // Two versions: another word, another picture, and two files with nothing in common.
+  const pairs = [
+    [pagePdf("Two kites over a green field"), pagePdf("Two kites over a brown field"), "different", 1],
+    [photos, scan, "different"],
+    [photos, photos, "identical", 0],
+    [readFileSync(sample), order, "different"],
+  ];
+  for (const [a, b, verdict, changes] of pairs) {
+    const [old, newer] = [new Pdf(a), new Pdf(b)], out = join(tmp, "compared");
+    const found = old.compare(newer);
+    writeFileSync(large, a);
+    writeFileSync(small, b);
+    execFileSync(cli, ["compare", large, small, "--no-store", "--out", out], { stdio: "ignore" });
+    const there = JSON.parse(readFileSync(join(out, "report.json"), "utf8"));
+    assert.equal(found.report.verdict, verdict);
+    assert.equal(there.verdict, verdict);
+    if (changes !== undefined) assert.equal(found.report.changes.length, changes);
+    const told = (report) => report.changes.map((c) => [c.kind, c.part, c.old?.text, c.new?.text]);
+    assert.deepEqual(told(found.report), told(there));
+    assert.equal(found.pdf === undefined, verdict !== "different");
+    if (found.pdf) assert.match(Buffer.from(found.pdf.subarray(0, 5)).toString(), /^%PDF-/);
+    console.log(`compared: ${verdict}, ${found.report.changes.length} changes`);
+    rmSync(out, { recursive: true, force: true });
+    for (const each of [found, old, newer]) each.free();
+  }
+  const [kite, other] = [new Pdf(pairs[0][0]), new Pdf(pairs[0][1])];
+  assert.throws(() => kite.compare(other, "gpu"), /no GPU path/);
+  for (const each of [kite, other]) each.free();
 } finally {
   pdf.free();
   rmSync(tmp, { recursive: true, force: true });
