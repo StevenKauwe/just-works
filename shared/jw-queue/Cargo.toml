@@ -1,7 +1,7 @@
 [package]
 name = "jw-queue"
 version = "0.1.0"
-description = "The machine's job queue: one heavy job per lane (gpu, encode, transcribe) at a time, first come first served."
+description = "The machine's job queue: one heavy job per lane (check, gpu, encode, transcribe) at a time, first come first served."
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

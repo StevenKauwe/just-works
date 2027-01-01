@@ -5,7 +5,7 @@
 //!
 //! Both work on the repository they are run in, through `gh api` (REST only) and git.
 
-use crate::ci::tree;
+use crate::ci::{just_ci, tree};
 use crate::{Result, git};
 use serde_json::Value;
 use std::fs::File;
@@ -290,6 +290,12 @@ fn merge_several(numbers: &[u64], check: bool) -> Result {
     if let Some(twice) = (1..numbers.len()).find(|&i| numbers[..i].contains(&numbers[i])) {
         return Err(format!("#{} is named twice", numbers[twice]));
     }
+    // Another merge may hold the turn below while its `just ci` waits for the lane this would be holding.
+    if let (false, Some(lane)) = (check, jw_queue::held().first()) {
+        return Err(format!(
+            "start `just merge {list}` without `jw queue run {lane}`: its `just ci` takes its turn itself"
+        ));
+    }
     // Held until this returns, or the process ends.
     let _turn = if check { None } else { Some(turn()?) };
     let (main, pulls, commit) = together(numbers, &list).map_err(nothing)?;
@@ -470,13 +476,7 @@ fn again(list: &str) -> String {
 
 /// Run `just ci` on `commit`, checked out in `dir`: it must pass and be recorded, and no pull request change meanwhile.
 fn check_together(pulls: &[Pull], list: &str, commit: &str, dir: &str) -> Result {
-    // rustup sets these for this program. The commit names its own compiler, and `just ci` takes a different RUST_
-    // variable for a different setup, on which nothing has passed yet.
-    let ci = Command::new("just")
-        .arg("ci")
-        .current_dir(dir)
-        .env_remove("RUSTUP_TOOLCHAIN")
-        .env_remove("RUST_RECURSION_COUNT")
+    let ci = just_ci(Path::new(dir))
         .status()
         .map_err(|e| format!("just ci: {e}"))?;
     if !ci.success() {

@@ -1,9 +1,11 @@
 //! `jw affected`, which checks a change needs, and `jw ci`, which runs them (`just ci`). A check that passed on this
-//! machine is not run again until something it depends on changes (passes.rs).
+//! machine is not run again until something it depends on changes (passes.rs). The long checks load every core, so runs
+//! take turns in the `check` lane of the machine's queue (docs/queue.md).
 
-use crate::passes::Passes;
+use crate::passes::{self, Passes};
 use crate::tools::{self, Affected, Tool};
 use crate::{Result, gate, git};
+use jw_queue::Lane;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -214,8 +216,37 @@ fn check_commits(base: &str) -> Result {
     }
 }
 
+/// `just ci` in `dir`, as if typed there. rustup sets these variables for this program. The commit names its own
+/// compiler, and `just ci` takes a different RUST_ variable for a different setup, on which nothing has passed yet.
+pub fn just_ci(dir: &Path) -> Command {
+    let mut ci = Command::new("just");
+    ci.arg("ci")
+        .current_dir(dir)
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .env_remove("RUST_RECURSION_COUNT");
+    ci
+}
+
+/// A turn to run long checks. The same job is the same run on the same files: after an edit, a commit or a new main
+/// there is something else to check, and another worktree is always another job.
+fn turn(base: &str, fresh: bool, tree: &Result<String>) -> Result<jw_queue::Turn> {
+    let here = std::env::current_dir().map_err(|e| e.to_string())?;
+    let commit = |name: &str| git(&["rev-parse", name]).unwrap_or_default();
+    let (here, head, from) = (here.display(), commit("HEAD"), commit(base));
+    let args = if fresh { " --fresh" } else { "" };
+    let job = jw_queue::Job {
+        tool: "just".into(),
+        // Not the commit: what is there when its turn comes is what it checks.
+        what: format!("ci {base}{args} in {here}"),
+        key: format!("ci {base}{args} in {here}: {from} {head} {tree:?}"),
+    };
+    jw_queue::take(Lane::Check, job)
+}
+
 /// `jw ci`: every check a change since `base` needs, stopping at the first that fails. One that already passed, with
 /// nothing it depends on changed since, is not run again, unless `fresh`. A pass is recorded on GitHub (gate.rs).
+///
+/// It takes its turn before the first long check it has to run, so a run with none never waits.
 pub fn ci(base: &str, fresh: bool) -> Result {
     let began = Instant::now();
     check_commits(base)?;
@@ -235,6 +266,7 @@ pub fn ci(base: &str, fresh: bool) -> Result {
     }
     let passes = passes.ok();
     let (mut ran, mut earlier, mut times) = (Vec::new(), Vec::new(), Vec::new());
+    let mut held = None;
     for (i, check) in plan.iter().enumerate() {
         let passed = match (&passes, &now) {
             (Some(passes), Ok(tree)) if !fresh => earlier_pass(passes, check, tree),
@@ -248,12 +280,35 @@ pub fn ci(base: &str, fresh: bool) -> Result {
             earlier.push(check.as_str());
             continue;
         }
+        if held.is_none() && passes::remembered(check) {
+            let turn = turn(base, fresh, &now)?;
+            if turn.waited {
+                // The files, main, the passes and this program itself may have changed meanwhile: nothing read so far
+                // counts. A new run, inside this turn, reads it all again and is the one that reports and records.
+                println!("ci: its turn has come: starting over with the files as they are now");
+                let again = just_ci(Path::new("."))
+                    .arg(base)
+                    .args(fresh.then_some("--fresh"))
+                    .env(jw_queue::HELD, jw_queue::held_with(Lane::Check))
+                    .status()
+                    .map_err(|e| format!("just ci: {e}"))?;
+                return if again.success() {
+                    Ok(())
+                } else {
+                    Err("ci failed, as said above".into())
+                };
+            }
+            held = Some(turn);
+        }
         println!("== {check}");
         let started = Instant::now();
         let mut words = check.split(' ');
-        let status = Command::new(words.next().unwrap_or_default())
-            .args(words)
-            .status();
+        let mut command = Command::new(words.next().unwrap_or_default());
+        command.args(words);
+        if held.is_some() {
+            command.env(jw_queue::HELD, jw_queue::held_with(Lane::Check));
+        }
+        let status = command.status();
         if !status.as_ref().is_ok_and(|s| s.success()) {
             // It can fail on what it passed on before, so that pass says nothing.
             if let (Some(passes), Ok(tree)) = (&passes, &now) {
@@ -286,6 +341,7 @@ pub fn ci(base: &str, fresh: bool) -> Result {
         times.push(format!("{}s  {check}", started.elapsed().as_secs()));
         ran.push(check.as_str());
     }
+    drop(held);
     if !plan.is_empty() {
         println!("ci: passed\n{}", times.join("\n"));
     }

@@ -97,8 +97,8 @@ enum Cmd {
     /// The local artifact store every tool saves its results in ($JUST_WORKS_HOME, default ~/.just-works).
     #[command(subcommand)]
     Store(StoreCmd),
-    /// The machine's job queue: heavy jobs run one at a time in each lane (gpu, encode, transcribe), first come
-    /// first served. With no command: what is running and waiting.
+    /// The machine's job queue: heavy jobs run one at a time in each lane (check, gpu, encode, transcribe), first
+    /// come first served. With no command: what is running and waiting.
     Queue {
         #[command(subcommand)]
         command: Option<QueueCmd>,
@@ -109,12 +109,13 @@ enum Cmd {
 
 #[derive(Subcommand)]
 enum QueueCmd {
-    /// Run a command with a ticket in LANE: it waits its turn, and the same command is not queued twice.
+    /// Run a command with a ticket in LANE: it waits its turn, and the same command is not queued twice from one
+    /// folder. `just ci` takes its turn itself.
     /// `jw queue run gpu -- cargo bench -p brushworks`
     Run {
-        /// gpu, encode or transcribe.
+        /// check, gpu, encode or transcribe.
         lane: jw_queue::Lane,
-        /// What makes two runs the same job (default: the command line).
+        /// What makes two runs the same job (default: the command line and the folder).
         #[arg(long)]
         key: Option<String>,
         #[arg(trailing_var_arg = true, required = true)]
@@ -426,7 +427,8 @@ fn queue(command: Option<QueueCmd>, json: bool) -> Result {
             Ok(())
         }
         Some(QueueCmd::Run { lane, key, command }) => {
-            let line = command.join(" ");
+            let here = std::env::current_dir().map_err(|e| e.to_string())?;
+            let line = format!("{} in {}", command.join(" "), here.display());
             let job = jw_queue::Job {
                 tool: "jw".into(),
                 what: format!("queue run {line}"),
