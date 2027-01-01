@@ -262,6 +262,7 @@ fn a_word_layer_holds_more_characters_than_one_font() {
         size: (300.0, 200.0),
         picture: output::encode(600, 400, vec![255; 600 * 400 * 3]).unwrap(),
         words,
+        over: Vec::new(),
     };
     let written = output::write(&[
         page(vec![
