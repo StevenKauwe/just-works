@@ -121,7 +121,8 @@ Wilson; only NRTL has `alpha`. An equation of state takes `{"of": [...], "k": 0.
 
 ChemSep has a few hundred more measured pairs for `nrtl`, `uniquac`, `wilson`, `pr` and `srk`, acetone and water among
 them. They are not included here: they go back to a published collection, and nobody has said that they may be passed on.
-If you have [ChemSep](http://www.chemsep.org), its free LITE version included, ProcessWorks can use your copy:
+You can get them with [ChemSep](http://www.chemsep.org) itself: its free LITE version is on the
+[download page](http://www.chemsep.org/downloads/index.html). ProcessWorks can then use your copy:
 
 ```sh
 processworks chemsep "path/to/ChemSep/ipd" plant.json --out mine.json

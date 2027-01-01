@@ -62,7 +62,7 @@ enum Command {
         path: PathBuf,
     },
     /// Fill in a flowsheet's or simulation's pairs of compounds from your own ChemSep: none of its values come with
-    /// ProcessWorks.
+    /// ProcessWorks. ChemSep has a free version: <http://www.chemsep.org/downloads/index.html>.
     Chemsep {
         /// ChemSep's folder "ipd", or one of its files, such as nrtl.ipd.
         ipd: PathBuf,
