@@ -23,7 +23,7 @@ const native = (...args) => {
 };
 
 // The same shape, words and numbers. How often a solver went round, and what is left of its error, may differ.
-const counts = /passes|steps|iterations|evaluations|solves|rejected|error|residual|balance|worst|work\.|device/;
+const counts = /passes|steps|iterations|evaluations|solves|rejected|error|residual|balance|certificate|worst|work\.|device/;
 function same(a, b, off, at = "") {
   const amount = (x) => typeof x === "string" && /^(-?[\d.]+(?:e-?\d+)?)(?: (\S+))?$/.exec(x);
   const [one, other] = [amount(a), amount(b)];
@@ -40,8 +40,13 @@ function same(a, b, off, at = "") {
   } else assert.equal(a, b, at);
 }
 
-for (const name of ["starter.json", "hydrodealkylation.json", "distillation.json", "evaporator.json", "wellhead.json"])
-  same(JSON.parse(wasm.run(text(name))), native("run", example(name)), 1e-6, name);
+for (const name of ["starter.json", "hydrodealkylation.json", "distillation.json", "evaporator.json", "wellhead.json"]) {
+  const [here, there] = [JSON.parse(wasm.run(text(name))), native("run", example(name))];
+  same(here, there, 1e-6, name);
+  // The certificate bounds what is left of the solver's error: the same bounds are there, each of its own size.
+  same(here.certificate, there.certificate, Infinity, `${name} certificate`);
+  assert.ok(here.certificate.plant.material < 1e-6 && here.certificate.plant.energy < 1, name);
+}
 
 same(
   JSON.parse(wasm.sweep(text("starter.json"), ["feeds.feed.flow=50,100"], ["streams.vapor.flow"], false)),
