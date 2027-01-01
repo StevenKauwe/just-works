@@ -1,0 +1,40 @@
+-- Written from crates/processworks/src/proved/rates.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from Proofs.Ieee use
+    Bool, Float, Guesses, List, down, eq, every, if_, infinite, le, lt, mag, neg, not, root, true, false, up, ◌&&◌, ◌||◌,
+    ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Code.Split as Split
+use Proofs.Code.Bracket as Bracket
+use Proofs.Code.Linear as Linear
+use Proofs.Code.Phases as Phases
+from Proofs.Sum use sum
+
+pub record Order : Type 0 where
+  pub amount : Float
+  pub order : Float
+
+pub record Taking : Type 0 where
+  pub number : Float
+  pub ln_activity : Float
+  pub potential : Float
+
+abbrev pub R : Float
+R = (down 2340313171806303 47)
+
+unfoldable pub constant : (G : Guesses) → Float → Float → Float → Float → Near.Near
+constant G k n energy t = (Near.mul (Near.mul (Near.exact k) (Near.powf G (Near.exact t) (Near.exact n))) (Near.exp G (Near.div (Near.minus (Near.exact energy)) (Near.mul (Near.exact R) (Near.exact t)))))
+
+unfoldable pub powers : (G : Guesses) → (List Order) → Near.Near
+powers G orders = (sum (λ (o : Order). (Near.mul (Near.exact (o).order) (Near.ln G (Near.exact (o).amount)))) orders)
+
+unfoldable pub rate : (G : Guesses) → Float → Float → Float → Float → (List Order) → Near.Near
+rate G k n energy t orders = (Near.mul (constant G k n energy t) (Near.exp G (powers G orders)))
+
+unfoldable pub ln_k : (List Taking) → Float → Near.Near
+ln_k all t = (Near.div (Near.minus (sum (λ (s : Taking). (Near.mul (Near.exact (s).number) (Near.exact (s).potential))) all)) (Near.mul (Near.exact R) (Near.exact t)))
+
+unfoldable pub settled : (List Taking) → Float → Float → Bool
+settled all t limit = (Near.within (Near.sub (sum (λ (s : Taking). (Near.mul (Near.exact (s).number) (Near.exact (s).ln_activity))) all) (ln_k all t)) limit)

@@ -1,0 +1,26 @@
+-- Written from crates/processworks/src/proved/bracket.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ
+from Proofs.Words use
+    real, neg, abs, abs_ok, powf_ok, suc, zero, refl, sqrt, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤±◌, ◌≤◌, exp_ok, ln_ok, Bool, Float, Guesses, List, down, every, if_, infinite, le, lt, mag, not, root, true, false, up, ◌&&◌, ◌||◌, ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌, Maths, Sound, add_ok, div_ok, exact_ok, minus_ok, mul_ok, nonnegative_ok, positive_ok, sqrt_ok, sub_ok, within_ok, both, All, every_ok, if_ok, sum, sum_ok, total, exp, both_ok
+from Proofs.Code.Bracket use Bracket, opposite, bracket, around, better, ready, enough, closed, stepped, interpolated, next, told
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Meaning.Balance as Balanceᵐ
+use Proofs.Code.Split as Split
+use Proofs.Meaning.Split as Splitᵐ
+use Proofs.Code.Bracket as Bracket
+
+abbrev pub opposite-says : (M : Maths) → Float → Float → Type 0
+opposite-says M x y = ((((lt x (up 0 0)) && (lt (up 0 0) y)) || ((lt y (up 0 0)) && (lt (up 0 0) x))) ≡ true)
+
+pub opposite-ok : (M : Maths) (G : Guesses) → (x : Float) → (y : Float) → Bracket.opposite x y ≡ true → opposite-says M x y
+unfolding Bracket.opposite
+opposite-ok M G x y = (λ h. h)
+
+abbrev pub closed-says : (M : Maths) → Bracket.Bracket → Float → Type 0
+closed-says M s tol = ((le (mag ((down 1 0) ⊗ ((s).c ⊖ (s).b))) (enough s tol)) ≡ true)
+
+pub closed-ok : (M : Maths) (G : Guesses) → (s : Bracket.Bracket) → (tol : Float) → Bracket.closed s tol ≡ true → closed-says M s tol
+unfolding Bracket.closed
+closed-ok M G s tol = (λ h. h)

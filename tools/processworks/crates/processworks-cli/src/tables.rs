@@ -47,6 +47,15 @@ fn number(x: f64) -> String {
     }
 }
 
+/// A bound in one digit, rounded up.
+fn at_most(x: f64) -> String {
+    let power = x.log10().floor() as i32;
+    (1..=20)
+        .map(|digit| format!("{:.0e}", f64::from(digit) * 10_f64.powi(power)))
+        .find(|text| text.parse().is_ok_and(|bound: f64| x <= bound))
+        .unwrap_or_else(|| x.to_string())
+}
+
 /// A setting as it is written, with fewer digits: the JSON has them all.
 fn short(amount: &Value) -> String {
     let text = words(amount);
@@ -157,6 +166,22 @@ pub fn run(r: &Value) -> String {
         get(b, "mass"),
         get(b, "energy")
     );
+    let plant = &r["certificate"]["plant"];
+    let bounds: Vec<String> = [
+        ("material", "mol/s of any compound"),
+        ("atoms", "mol/s of any element's atoms"),
+        ("energy", "W"),
+    ]
+    .iter()
+    .filter_map(|(key, unit)| Some(format!("{} {unit}", at_most(plant[*key].as_f64()?))))
+    .collect();
+    if !bounds.is_empty() {
+        let _ = writeln!(
+            out,
+            "certain, rounding included, by proved checks: no unit or recycle loses or gains more than {} in all",
+            bounds.join(", ")
+        );
+    }
     out + &doubts(r)
 }
 

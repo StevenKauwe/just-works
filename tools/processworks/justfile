@@ -1,7 +1,7 @@
 # processworks: Chemical processes worked out on the device: phase equilibrium, distillation, reactors and whole flowsheets with recycles, with sweeps and optimisation, natively or in the browser. Recipes run in tools/processworks.
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-crates := "-p processworks -p processworks-cli -p processworks-wasm"
+crates := "-p processworks -p processworks-cli -p processworks-wasm -p processworks-proofs"
 target := env("CARGO_TARGET_DIR", "../../target")
 
 default:
@@ -16,6 +16,12 @@ check: wasm
     cargo test {{crates}} --profile release-test --locked
     cargo build -p processworks-cli --release --locked
     node scripts/test-wasm.mjs
+
+# Have every proof checked again after a change of the proofs or of the code that they are about (docs/proofs.md).
+# Fetches and builds the proof checker the first time, in the target folder; RATTLE says where there is one already.
+# `--strength` changes the code in hundreds of places instead, and finds which of the changes no proof would notice.
+prove *args:
+    cargo run -q --locked -p processworks-proofs -- {{args}}
 
 # The command line, run where you are: `just processworks cli run plant.json`.
 [no-cd]

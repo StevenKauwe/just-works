@@ -1,0 +1,104 @@
+-- The non-random two-liquid model: that the activity coefficients are slopes of one excess Gibbs energy, so that they agree
+-- with each other (Gibbs and Duhem's equation), and that the code works them out as near as it says.
+
+from Proofs.Base.Floats use real
+from Proofs.Base.Prelude use
+    In, List, [], <_of_<_of_≤, ap, ap₂, atom, follows, linear, multiple, neg, of_≡, refl, subst, sym, to_≡, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌&◌, ◌*◌,
+    ◌+◌, ◌-◌, ◌∙◌, ◌∷◌, ◌<◌, ◌≡◌, ◌≤◌, ◌✕◌
+from Proofs.Calculus use
+    Slope, one-over, over-is, slope-add, slope-const, slope-line, slope-mul, slope-one-over, slope-same
+from Proofs.Code.Activity use About, Centre, ln_gamma
+from Proofs.Ieee use Guesses
+from Proofs.Lists use total-add, total-ap
+from Proofs.Maths use Maths
+use Proofs.Meaning.Activity as Is
+from Proofs.Near use Sound
+from Proofs.Sum use All, total
+from reals.Analysis.Exp use exp, exp_nonneg
+
+mod _ (M : Maths) where
+  unfolding follows
+
+  infixl 70 ◌÷◌
+  abbrev ◌÷◌ : ℝ → ℝ → ℝ
+  x ÷ y = M.over x y
+
+  -- About molecule j of the mixture: Gᵢⱼ, Sⱼ = Σₖ xₖ Gₖⱼ and Cⱼ = Σₖ xₖ Gₖⱼ τₖⱼ
+  abbrev G' : Centre → ℝ
+  G' j = exp (neg (real j.alpha * real j.tau))
+  abbrev crowd : List About → ℝ
+  crowd = total λ k. real k.x * exp (neg (real k.alpha * real k.tau))
+  abbrev S' : Centre → ℝ
+  S' j = crowd j.about
+  abbrev pull : List About → ℝ
+  pull = total λ k. real k.x * exp (neg (real k.alpha * real k.tau)) * real k.tau
+  abbrev C' : Centre → ℝ
+  C' j = pull j.about
+
+  -- The excess Gibbs energy over R T, n₁ C₁/S₁ + n₂ C₂/S₂ + …, of one mole of the mixture and e more moles of compound i:
+  -- `own` is 1 for compound i itself, and 0 for the others.
+  abbrev pub excess : (own : Centre → ℝ) → List Centre → ℝ → ℝ
+  excess own all e =
+      total (λ j. (real j.x + own j * e) * ((C' j + G' j * real j.tau * e) ÷ (S' j + G' j * e))) all
+
+  abbrev part : (own : Centre → ℝ) (j : Centre) → ℝ → ℝ
+  part own j e =
+      let S = S' j + G' j * e in
+      let C = C' j + G' j * real j.tau * e in
+      own j * (C ÷ S) + ((real j.x + own j * e) * G' j) ÷ S * (real j.tau - C ÷ S)
+
+  -- What it grows by for each mole
+  abbrev pub growth : (own : Centre → ℝ) → List Centre → ℝ → ℝ
+  growth own all e = total (λ j. part own j e) all
+
+  pub activity_is_slope : (own : Centre → ℝ) (all : List Centre) (h low high : ℝ) → 𝟘 ≤ h → 𝟘 < low
+      → All (λ j. (low ≤ S' j - G' j * h) × (S' j + G' j * h ≤ high)) all
+      → Slope (𝟘 - h) h (excess own all) (growth own all)
+  unfolding total All
+  activity_is_slope own [] h low high h0 low+ _ = slope-const (𝟘 - h) h (linear h0 (reify atom)) 𝟘
+  activity_is_slope own (j ∷ rest) h low high h0 low+ ((lo, hi), more) =
+      let lh : 𝟘 - h ≤ h = linear h0 (reify atom) in
+      let g0 = exp_nonneg _ in
+      let g = G' j in
+      let S = λ (e : ℝ). S' j + g * e in
+      let into : (e : ℝ) → In (𝟘 - h) h e → In low high (S' j + g * e) = λ e i.
+        let g≥ : 𝟘 ≤ g = g0 in
+        (linear (lo & g≥ ✕ i.0) (reify atom), linear (hi & g≥ ✕ i.1) (reify atom)) in
+      slope-add _ _ lh (activity_is_slope own rest h low high h0 low+ more)
+        (slope-same _ _ lh _ _
+          (λ e i. ap (λ y. (real j.x + own j * e) * y)
+            (sym (over-is M _ _ (<_of_<_of_≤ _ _ _ low+ (into e i).0))))
+          (λ e i.
+            let p = <_of_<_of_≤ _ _ _ low+ (into e i).0 in
+            let s = one-over M (S' j + g * e) in
+            let C = C' j + g * real j.tau * e in
+            let n = real j.x + own j * e in
+            let q = of_≡ (over-is M C _ p) in
+            to_≡ (linear
+              (multiple (own j) q & multiple (real j.tau - C ÷ (S' j + g * e)) (of_≡ (over-is M (n * g) _ p))
+                & multiple (n * g * s) q)
+              (reify atom)))
+          (slope-mul _ _ lh (slope-line _ _ lh (real j.x) (own j))
+            (slope-mul _ _ lh (slope-line _ _ lh (C' j) (g * real j.tau))
+              (slope-one-over _ _ lh M low high low+ into (slope-line _ _ lh (S' j) g)))))
+
+  from_nothing : (own : Centre → ℝ) (all : List Centre)
+      → growth own all 𝟘
+          ≡ total (λ j. own j * (C' j ÷ S' j)) all
+            + total (λ j. (real j.x * G' j) ÷ S' j * (real j.tau - C' j ÷ S' j)) all
+  from_nothing own all =
+      total-ap _ _ all
+        (λ j.
+          let at = λ (S C n : ℝ). own j * (C ÷ S) + (n * G' j) ÷ S * (real j.tau - C ÷ S) in
+          ap (λ S. at S (C' j + G' j * real j.tau * 𝟘) (real j.x + own j * 𝟘)) (to_≡ (linear tt (reify atom)))
+            ∙ ap₂ (at (S' j)) (to_≡ (linear tt (reify atom))) (to_≡ (linear tt (reify atom))))
+        ∙ total-add (λ j. own j * (C' j ÷ S' j)) (λ j. (real j.x * G' j) ÷ S' j * (real j.tau - C' j ÷ S' j)) all
+
+  -- So the code's ln γᵢ is the slope of that energy, as near as it says: `about` is what is about compound i.
+  pub code_activity : (G : Guesses) (own : Centre → ℝ) (about : List About) (all : List Centre)
+      → total (λ j. own j * (C' j ÷ S' j)) all ≡ pull about ÷ crowd about
+      → Sound (growth own all 𝟘) (ln_gamma G about all)
+  code_activity G own about all picks =
+      subst (λ x. Sound x (ln_gamma G about all))
+        (sym (from_nothing own all ∙ ap (λ x. x + total (λ j. (real j.x * G' j) ÷ S' j * (real j.tau - C' j ÷ S' j)) all) picks))
+        (Is.ln_gamma-ok M G about all)

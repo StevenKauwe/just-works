@@ -1,0 +1,72 @@
+-- Doubles by their bits, for `Cases.antt`: there is nothing to prove here.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+from Proofs.Code.Bracket use Bracket
+from Proofs.Code.Near use Near
+from Proofs.Ieee use Float, Guesses, down, if_, le, mag, up, ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌
+from RattleIeee.Bits use of_bits, to_bits
+from RattleIeee.Float use binary64
+from std.Bool use Bool
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+
+unfoldable pub b : ℕ → Float
+b = of_bits binary64
+
+unfoldable pub float : Float → List ℕ
+float x = to_bits binary64 x ∷ []
+
+unfoldable pub bool : Bool → List ℕ
+bool x = if_ x 1 0 ∷ []
+
+unfoldable pub near : Near → List ℕ
+near x = to_bits binary64 x.v ∷ to_bits binary64 x.e ∷ []
+
+unfoldable pub bracket : Bracket → List ℕ
+bracket s =
+    to_bits binary64 s.a ∷ to_bits binary64 s.b ∷ to_bits binary64 s.c ∷ to_bits binary64 s.fa ∷ to_bits binary64 s.fb
+    ∷ to_bits binary64 s.fc ∷ to_bits binary64 s.d ∷ to_bits binary64 s.e ∷ []
+
+unfoldable pub found : Option Float → List ℕ
+found none = []
+found (some x) = to_bits binary64 x ∷ []
+
+-- The machine's guesses. Nothing is proved with them: the proofs hold for any.
+
+-- Modelled by hand from proved/near.rs:
+--   fn halvings(x: f64) -> u32 {
+--       (0..20)
+--           .find(|k| x.abs() <= 0.125 * f64::from(1_u32 << k))
+--           .unwrap_or(20)
+--   }
+unfoldable pub halvings : Float → (left at : ℕ) → ℕ
+halvings x zero at' = at'
+halvings x (suc left) at' = if_ (le (mag x) (down 1 2 ⊗ up 1 at')) at' (halvings x left (suc at'))
+
+-- Modelled by hand from proved/near.rs:
+--   fn logarithm(x: f64) -> f64 {
+--       let bits = x.to_bits();
+--       let power = (bits / (1 << 52)) as f64 - 1023.0;
+--       let rest = f64::from_bits(bits % (1 << 52) + (1023 << 52));
+--       // ln(√2 (1 + s)/(1 - s)) = ln(2)/2 + 2 (s + s³/3 + s⁵/5 + …), with s² under 0.03
+--       let s = (rest - std::f64::consts::SQRT_2) / (rest + std::f64::consts::SQRT_2);
+--       let series = [21.0, 19.0, 17.0, 15.0, 13.0, 11.0, 9.0, 7.0, 5.0, 3.0, 1.0]
+--           .iter()
+--           .fold(0.0, |sum, n| sum * (s * s) + 1.0 / n);
+--       (power + 0.5) * std::f64::consts::LN_2 + 2.0 * s * series
+--   }
+unfoldable pub logarithm : Float → Float
+logarithm x =
+    let bits = to_bits binary64 x in
+    let two52 : ℕ = 4503599627370496 in
+    let power = up (bits / two52) 0 ⊖ up 1023 0 in
+    let rest = b (bits % two52 + 1023 * two52) in
+    let r2 = b 4609047870845172685 in
+    let s = (rest ⊖ r2) ⊘ (rest ⊕ r2) in
+    let add = λ (sum : Float) (n : ℕ). sum ⊗ (s ⊗ s) ⊕ up 1 0 ⊘ up n 0 in
+    let series =
+      add (add (add (add (add (add (add (add (add (add (add (up 0 0) 21) 19) 17) 15) 13) 11) 9) 7) 5) 3) 1 in
+    (power ⊕ down 1 0) ⊗ b 4604418534313441775 ⊕ up 1 1 ⊗ s ⊗ series
+
+abbrev pub machine : Guesses
+machine = record { ln = logarithm; times = λ x. halvings x 20 0 }

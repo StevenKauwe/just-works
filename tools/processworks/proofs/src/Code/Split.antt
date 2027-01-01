@@ -1,0 +1,37 @@
+-- Written from crates/processworks/src/proved/split.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from Proofs.Ieee use
+    Bool, Float, Guesses, List, down, eq, every, if_, infinite, le, lt, mag, neg, not, root, true, false, up, ◌&&◌, ◌||◌,
+    ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+from Proofs.Sum use sum
+
+pub record Part : Type 0 where
+  pub z : Float
+  pub k : Float
+
+abbrev pub LARGEST_K : Float
+LARGEST_K = (up 1 60)
+
+abbrev pub LARGEST_SHARE : Float
+LARGEST_SHARE = (up 1 10)
+
+abbrev pub NEAREST : Float
+NEAREST = (down 1 40)
+
+unfoldable pub excess : Part → Near.Near
+excess p = (Near.sub (Near.exact (p).k) (Near.exact (up 1 0)))
+
+unfoldable pub denominator : Float → Part → Near.Near
+denominator beta p = (Near.add (Near.exact (up 1 0)) (Near.mul (Near.exact beta) (excess p)))
+
+unfoldable pub residual : Float → (List Part) → Near.Near
+residual beta parts = (sum (λ (p : Part). (Near.div (Near.mul (Near.exact (p).z) (excess p)) (denominator beta p))) parts)
+
+unfoldable pub sound : Part → Float → Float → Bool
+sound p lo hi = (((((Near.nonnegative (Near.exact (p).z)) && (Near.nonnegative (Near.sub (Near.exact (up 1 0)) (Near.exact (p).z)))) && (Near.within (excess p) LARGEST_K)) && (Near.nonnegative (Near.sub (denominator lo p) (Near.exact NEAREST)))) && (Near.nonnegative (Near.sub (denominator hi p) (Near.exact NEAREST))))
+
+unfoldable pub traps : (List Part) → Float → Float → Bool
+traps parts lo hi = ((((((Near.within (Near.exact lo) LARGEST_SHARE) && (Near.within (Near.exact hi) LARGEST_SHARE)) && (Near.nonnegative (Near.sub (Near.exact hi) (Near.exact lo)))) && (every (λ (p : Part). (sound p lo hi)) parts)) && (Near.positive (residual lo parts))) && (Near.positive (Near.minus (residual hi parts))))

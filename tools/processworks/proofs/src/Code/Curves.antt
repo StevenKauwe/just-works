@@ -1,0 +1,63 @@
+-- Written from crates/processworks/src/proved/curves.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from Proofs.Ieee use
+    Bool, Float, Guesses, List, down, eq, every, if_, infinite, le, lt, mag, neg, not, root, true, false, up, ◌&&◌, ◌||◌,
+    ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Code.Split as Split
+use Proofs.Code.Bracket as Bracket
+use Proofs.Code.Linear as Linear
+use Proofs.Code.Phases as Phases
+use Proofs.Code.Rates as Rates
+from Proofs.Sum use sum
+
+pub record Constants : Type 0 where
+  pub a : Float
+  pub b : Float
+  pub c : Float
+  pub d : Float
+  pub e : Float
+
+unfoldable pub polynomial : Constants → Float → Near.Near
+polynomial k t = (let t = (Near.exact t) in (Near.add (Near.exact (k).a) (Near.mul t (Near.add (Near.exact (k).b) (Near.mul t (Near.add (Near.exact (k).c) (Near.mul t (Near.add (Near.exact (k).d) (Near.mul t (Near.exact (k).e))))))))))
+
+unfoldable pub over_sinh : (G : Guesses) → Near.Near → Near.Near
+over_sinh G x = (Near.div (Near.add x x) (Near.sub (Near.exp G x) (Near.exp G (Near.minus x))))
+
+unfoldable pub over_cosh : (G : Guesses) → Near.Near → Near.Near
+over_cosh G x = (Near.div (Near.add x x) (Near.add (Near.exp G x) (Near.exp G (Near.minus x))))
+
+unfoldable pub square : Near.Near → Near.Near
+square x = (Near.mul x x)
+
+unfoldable pub aly_lee : (G : Guesses) → Constants → Float → Near.Near
+aly_lee G k t = (Near.add (Near.add (Near.exact (k).a) (Near.mul (Near.exact (k).b) (square (over_sinh G (Near.div (Near.exact (k).c) (Near.exact t)))))) (Near.mul (Near.exact (k).d) (square (over_cosh G (Near.div (Near.exact (k).e) (Near.exact t))))))
+
+unfoldable pub exponential : (G : Guesses) → Constants → Float → Near.Near
+exponential G k t = (let t = (Near.exact t) in (Near.exp G (Near.add (Near.add (Near.add (Near.exact (k).a) (Near.div (Near.exact (k).b) t)) (Near.mul (Near.exact (k).c) (Near.ln G t))) (Near.mul (Near.exact (k).d) (Near.powf G t (Near.exact (k).e))))))
+
+unfoldable pub antoine : (G : Guesses) → Constants → Float → Near.Near
+antoine G k t = (Near.exp G (Near.sub (Near.exact (k).a) (Near.div (Near.exact (k).b) (Near.add (Near.exact t) (Near.exact (k).c)))))
+
+unfoldable pub below : Float → Float → Near.Near
+below t tc = (Near.sub (Near.exact (up 1 0)) (Near.div (Near.exact t) (Near.exact tc)))
+
+unfoldable pub wagner : (G : Guesses) → Constants → Float → Float → Float → Near.Near
+wagner G k tc pc t = (let x = (below t tc) in let all = (Near.add (Near.add (Near.add (Near.mul (Near.exact (k).a) x) (Near.mul (Near.exact (k).b) (Near.powf G x (Near.exact (down 3 0))))) (Near.mul (Near.exact (k).c) (Near.powf G x (Near.exact (down 5 0))))) (Near.mul (Near.exact (k).d) (Near.powf G x (Near.exact (up 5 0))))) in (Near.mul (Near.exact pc) (Near.exp G (Near.div all (Near.div (Near.exact t) (Near.exact tc))))))
+
+unfoldable pub rackett : (G : Guesses) → Constants → Float → Near.Near
+rackett G k t = (Near.div (Near.exact (k).a) (Near.powf G (Near.exact (k).b) (Near.add (Near.exact (up 1 0)) (Near.powf G (below t (k).c) (Near.exact (k).d)))))
+
+unfoldable pub density : (G : Guesses) → Constants → Float → Float → Near.Near
+density G k tc t = (let x = (below t tc) in (Near.add (Near.add (Near.add (Near.add (Near.exact (k).a) (Near.mul (Near.exact (k).b) (Near.powf G x (Near.exact (down 3152519739159347 52))))) (Near.mul (Near.exact (k).c) (Near.powf G x (Near.div (Near.exact (up 1 1)) (Near.exact (up 3 0)))))) (Near.mul (Near.exact (k).d) x)) (Near.mul (Near.exact (k).e) (Near.powf G x (Near.div (Near.exact (up 1 2)) (Near.exact (up 3 0)))))))
+
+unfoldable pub power : (G : Guesses) → Constants → Float → Near.Near
+power G k t = (let t = (Near.exact t) in (Near.div (Near.mul (Near.exact (k).a) (Near.powf G t (Near.exact (k).b))) (Near.add (Near.add (Near.exact (up 1 0)) (Near.div (Near.exact (k).c) t)) (Near.div (Near.exact (k).d) (Near.mul t t)))))
+
+unfoldable pub watson : (G : Guesses) → Constants → Float → Float → Near.Near
+watson G k tc t = (let tr = (Near.div (Near.exact t) (Near.exact tc)) in let power = (Near.add (Near.exact (k).b) (Near.mul tr (Near.add (Near.exact (k).c) (Near.mul tr (Near.add (Near.exact (k).d) (Near.mul tr (Near.exact (k).e))))))) in (Near.mul (Near.exact (k).a) (Near.powf G (below t tc) power)))
+
+unfoldable pub offset : (G : Guesses) → Constants → Float → Near.Near
+offset G k t = (let t = (Near.exact t) in (Near.add (Near.exact (k).a) (Near.exp G (Near.add (Near.add (Near.div (Near.exact (k).b) t) (Near.exact (k).c)) (Near.mul t (Near.add (Near.exact (k).d) (Near.mul t (Near.exact (k).e))))))))

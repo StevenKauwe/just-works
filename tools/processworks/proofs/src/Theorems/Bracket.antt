@@ -1,0 +1,380 @@
+-- What Brent's method has found when it stops.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Proofs.Base.Floats use IsFinite, add_rounds, eq_false, le_true, lt_false, mul_rounds, real, sub_rounds
+from Proofs.Base.Prelude use
+    Bool, Float, Option, abs, abs-≤, atom, binary64, multiple, ≤±-abs, ≤±-mul, ◌*◌, ◌+◌, ◌-◌, ◌≤±◌, ◌//◌, rat, ◌✕◌, eq, false, follows, is_nan, linear, lt, none, of_≡, refl, some, subst, subst₂, sym, ap, to_≡, true, ℝ,
+    ℝ_field, 𝟘, 𝟙, In, ≤_refl, ◌&◌, ◌∙◌, ◌≡◌, ◌≤◌
+use Proofs.Code.Bracket as C
+from Proofs.Code.Bracket use Bracket, opposite
+from Proofs.Ieee use down, if_, le, mag, up, ◌&&◌, ◌||◌, ◌⊕◌, ◌⊖◌, ◌⊗◌
+from Proofs.Rounding use Off, both, real-down, real-mag, real-up, settle, size, spread, v, τ
+from Proofs.Base.Reals use bit
+from reals.Analysis.Continuous use Pointwise
+from reals_classical.Classical use ≤_total
+from reals_classical.Theorems use ivt
+use RattleIeee.Float as F
+from std.Logic use inl, inr, ∥∥₁_map, ◌⊎◌
+
+-- The loop of `numeric::root`, which takes the steps below: `f` gives the function's value at a double, and `steps` is how
+-- many are left. Its tests before the loop only refuse.
+--
+-- Modelled by hand from numeric.rs:
+--   pub fn root(
+--       what: &str,
+--       a: f64,
+--       b: f64,
+--       tol: f64,
+--       mut f: impl FnMut(f64) -> Result<f64>,
+--   ) -> Result<f64> {
+--       let (fa, fb) = (f(a)?, f(b)?);
+--       if fa == 0.0 {
+--           return Ok(a);
+--       }
+--       if fb == 0.0 {
+--           return Ok(b);
+--       }
+--       if !bracket::opposite(fa, fb) || !fa.is_finite() || !fb.is_finite() {
+--           return Err(Error::no_convergence(
+--               format!("{what}: no root between {a:.6} and {b:.6}"),
+--               fa.abs().min(fb.abs()),
+--           ));
+--       }
+--       let mut at = bracket::bracket(a, b, fa, fb);
+--       for _ in 0..200 {
+--           if at.fb == 0.0 {
+--               return Ok(at.b);
+--           }
+--           at = bracket::ready(at);
+--           if bracket::closed(at, tol) {
+--               return Ok(at.b);
+--           }
+--           at = bracket::next(at, tol);
+--           at = bracket::told(at, f(at.b)?);
+--           if at.fb.is_nan() {
+--               break;
+--           }
+--       }
+--       Err(Error::no_convergence(what, at.fb.abs()))
+--   }
+unfoldable pub search : (f : Float → Float) (tol : Float) → Bracket → (steps : ℕ) → Option Float
+search f tol s zero = none
+search f tol s (suc steps) =
+    if_ (eq s.fb (up 0 0)) (some s.b)
+      (let r = C.ready s in
+        if_ (C.closed r tol) (some r.b)
+          (let t = C.told (C.next r tol) (f (C.next r tol).b) in
+            if_ (is_nan t.fb) none (search f tol t steps)))
+
+-- ---- Signs of doubles.
+
+abbrev Below : Float → Type 0
+Below x = lt x (up 0 0) ≡ true
+
+abbrev Above : Float → Type 0
+Above x = lt (up 0 0) x ≡ true
+
+abbrev pub Sides : Float → Float → Type 0
+Sides x y = (Below x × Above y) ⊎ (Below y × Above x)
+
+finite_signed : (x : Float) → IsFinite x → eq x (up 0 0) ≡ false → Below x ⊎ Above x
+finite_signed x finite h = go (lt x (up 0 0)) refl (lt (up 0 0) x) refl
+  where
+    go : (a : Bool) → lt x (up 0 0) ≡ a → (b : Bool) → lt (up 0 0) x ≡ b → Below x ⊎ Above x
+    go true p b q = inl p
+    go false p true q = inr q
+    go false p false q =
+        let low = lt_false x (up 0 0) finite tt p in
+        let high = lt_false (up 0 0) x tt finite q in
+        absurd (eq_false x (up 0 0) finite tt h (unfold follows in to_≡ (linear (low & high) (reify atom))))
+
+-- A double that is neither 0 nor a NaN has a sign.
+signed : (x : Float) → eq x (up 0 0) ≡ false → is_nan x ≡ false → Below x ⊎ Above x
+signed (F.nan _ _ _) h k = absurd (cc k)
+signed (F.inf true) h k = inl refl
+signed (F.inf false) h k = inr refl
+signed (F.fin s m n) h k = finite_signed (F.fin s m n) tt h
+
+either : (a b : Bool) → a || b ≡ true → (a ≡ true) ⊎ (b ≡ true)
+either true b h = inl refl
+either false b h = inr h
+
+or-true : (a : Bool) → a || true ≡ true
+or-true true = refl
+or-true false = refl
+
+pub sides : (x y : Float) → opposite x y ≡ true → Sides x y
+unfolding C.opposite
+sides x y h = elim (either (lt x (up 0 0) && lt (up 0 0) y) _ h) [ inl k ↦ inl (both _ _ k) | inr k ↦ inr (both _ _ k) ]
+
+-- Of two points with opposite signs and a third with a sign, one has the sign opposite to the third's.
+between-them : (x y z : Float) → Sides x y → Below z ⊎ Above z → Sides z y ⊎ Sides x z
+between-them x y z (inl (bx, ay)) (inl bz) = inl (inl (bz, ay))
+between-them x y z (inl (bx, ay)) (inr az) = inr (inl (bx, az))
+between-them x y z (inr (b', ax)) (inl bz) = inr (inr (bz, ax))
+between-them x y z (inr (b', ax)) (inr az) = inl (inr (b', az))
+
+opposed : (x y : Float) → Sides x y → opposite x y ≡ true
+unfolding C.opposite
+opposed x y (inl (p, q)) = rw (p, q) refl
+opposed x y (inr (p, q)) = rw (p, q) (or-true _)
+
+-- ---- What every step keeps.
+
+mod _ (f : Float → Float) where
+  -- The bracket's values are the function's.
+  record Told (s : Bracket) : Type 0 where
+    pub at-a : s.fa ≡ f s.a
+    pub at-b : s.fb ≡ f s.b
+    pub at-c : s.fc ≡ f s.c
+
+  abbrev Open : Bracket → Type 0
+  Open s = Told s × (Sides s.fb s.fc ⊎ Sides s.fa s.fb)
+
+  abbrev Shut : Bracket → Type 0
+  Shut s = Told s × Sides s.fb s.fc
+
+  turn : {x y : Float} → Sides x y → Sides y x
+  turn (inl h) = inr h
+  turn (inr h) = inl h
+
+  around_ok : (s : Bracket) → Open s → Shut (C.around s)
+  unfolding C.around C.bracket
+  around_ok s (t, side) = go (opposite s.fb s.fc) refl
+    where
+      go : (b : Bool) → opposite s.fb s.fc ≡ b → Shut (if_ b s (C.bracket s.a s.b s.fa s.fb))
+      go true h = (t, sides _ _ h)
+      go false h = (record { at-a = t.at-a; at-b = t.at-b; at-c = t.at-a },
+          elim side [ inl k ↦ absurd (cc (sym h ∙ opposed _ _ k)) | inr k ↦ turn {x = s.fa} {y = s.fb} k ])
+
+  better_ok : (s : Bracket) → Shut s → Shut (C.better s)
+  unfolding C.better
+  better_ok s (t, side) = go (lt (mag s.fc) (mag s.fb))
+    where
+      go : (b : Bool) → Shut (if_ b (record { a = s.b; b = s.c; c = s.b; fa = s.fb; fb = s.fc; fc = s.fb; d = s.d; e = s.e }) s)
+      go true = (record { at-a = t.at-b; at-b = t.at-c; at-c = t.at-b }, turn {x = s.fb} {y = s.fc} side)
+      go false = (t, side)
+
+  -- The next point takes the best one's place, and the other end stays.
+  record Follows (s t : Bracket) : Type 0 where
+    pub a-is : t.a ≡ s.b
+    pub fa-is : t.fa ≡ s.fb
+    pub c-is : t.c ≡ s.c
+    pub fc-is : t.fc ≡ s.fc
+
+  if_both : {P : Bracket → Type 0} (b : Bool) {s t : Bracket} → P s → P t → P (if_ b s t)
+  if_both true p q = p
+  if_both false p q = q
+
+  stepped_ok : (s : Bracket) (d e m least : Float) → Follows s (C.stepped s d e m least)
+  unfolding C.stepped
+  stepped_ok s d e m least = record { a-is = refl; fa-is = refl; c-is = refl; fc-is = refl }
+
+  interpolated_ok : (s : Bracket) (p q m least : Float) → Follows s (C.interpolated s p q m least)
+  unfolding C.interpolated
+  interpolated_ok s p q m least = if_both {P = Follows s} _ (stepped_ok s _ _ m least) (stepped_ok s m m m least)
+
+  next_ok : (s : Bracket) (tol : Float) → Follows s (C.next s tol)
+  unfolding C.next
+  next_ok s tol =
+      if_both {P = Follows s} _ (if_both {P = Follows s} _ (interpolated_ok s _ _ _ _) (interpolated_ok s _ _ _ _))
+        (stepped_ok s _ _ _ _)
+
+  -- ---- The whole search.
+
+  -- x is where the function is 0, or the function has opposite signs there and at a point c that is as near as asked for.
+  abbrev pub Found : (tol x : Float) → Type 0
+  Found tol x =
+      (eq (f x) (up 0 0) ≡ true)
+      ⊎ ((c : Float) × Sides (f x) (f c)
+        × (le (mag (down 1 0 ⊗ (c ⊖ x))) (up 1 1 ⊗ down 1 51 ⊗ mag x ⊕ down 1 0 ⊗ tol) ≡ true))
+
+  -- What a search that goes on starts from.
+  Ready : Bracket → Type 0
+  Ready s = Told s × (eq s.fb (up 0 0) ≡ false → is_nan s.fb ≡ false → Open s) × (is_nan s.fb ≡ false)
+
+  search_ok : (tol : Float) (steps : ℕ) (s : Bracket) (x : Float)
+      → Ready s
+      → search f tol s steps ≡ some x
+      → Found tol x
+  unfolding search Ready C.ready C.closed C.enough C.told
+  search_ok tol zero s x _ h = absurd (cc h)
+  search_ok tol (suc steps) s x (t, open', number) h =
+      go (search_ok tol steps _ x) (eq s.fb (up 0 0)) refl h
+    where
+      r : Bracket
+      r = C.ready s
+      n : Bracket
+      n = C.told (C.next r tol) (f (C.next r tol).b)
+      go : (Ready n → search f tol n steps ≡ some x → Found tol x)
+          → (b : Bool) → eq s.fb (up 0 0) ≡ b
+          → if_ b (some s.b) (if_ (C.closed r tol) (some r.b) (if_ (is_nan n.fb) none (search f tol n steps))) ≡ some x
+          → Found tol x
+      go again true z k =
+          let same : s.b ≡ x = cc k in
+          inl (subst (λ y. eq (f y) (up 0 0) ≡ true) same (subst (λ y. eq y (up 0 0) ≡ true) t.at-b z))
+      go again false z k = closing (C.closed r tol) refl k
+        where
+          shut : Shut r
+          shut = better_ok _ (around_ok s (open' z number))
+          closing : (b : Bool) → C.closed r tol ≡ b
+              → if_ b (some r.b) (if_ (is_nan n.fb) none (search f tol n steps)) ≡ some x
+              → Found tol x
+          closing true near j =
+              let same : r.b ≡ x = cc j in
+              let signs : Sides (f r.b) (f r.c) = subst₂ Sides shut.0.at-b shut.0.at-c shut.1 in
+              subst (Found tol) same (inr (r.c, signs, near))
+          closing false far j = going (is_nan n.fb) refl j
+            where
+              it : Follows r (C.next r tol)
+              it = next_ok r tol
+              told : Told n
+              told = record {
+                at-a = it.fa-is ∙ shut.0.at-b ∙ ap f (sym it.a-is);
+                at-b = refl;
+                at-c = it.fc-is ∙ shut.0.at-c ∙ ap f (sym it.c-is)
+              }
+              apart : Sides n.fa n.fc
+              apart = subst₂ Sides (sym it.fa-is) (sym it.fc-is) shut.1
+              going : (b : Bool) → is_nan n.fb ≡ b → if_ b none (search f tol n steps) ≡ some x → Found tol x
+              going true nan i = absurd (cc i)
+              going false num i =
+                  again
+                    (told, (λ nonzero number'. (told, between-them n.fa n.fc n.fb apart (signed _ nonzero number'))), num) i
+
+  -- What `numeric::root` finds from two ends with opposite signs.
+  pub root_found : (a b tol x : Float)
+      → opposite (f a) (f b) ≡ true
+      → is_nan (f b) ≡ false
+      → search f tol (C.bracket a b (f a) (f b)) 200 ≡ some x
+      → Found tol x
+  unfolding C.bracket Ready
+  root_found a b tol x ends number h =
+      let told : Told (C.bracket a b (f a) (f b)) = record { at-a = refl; at-b = refl; at-c = refl } in
+      search_ok tol 200 _ x (told, (λ _ _. (told, inr (sides _ _ ends))), number) h
+
+-- Where the function is that of a continuous one over the reals to within δ, in so far as its signs say so, that one is
+-- within δ of 0 somewhere that near.
+mod _ (f : Float → Float) (g : ℝ → ℝ) (δ : ℝ) (δ+ : 𝟘 ≤ δ)
+    (domain : (y : Float) → Below (f y) ⊎ Above (f y) → IsFinite y × (real y ≤± size 200))
+    (low : (y : Float) → Below (f y) → g (real y) ≤ δ)
+    (high : (y : Float) → Above (f y) → 𝟘 - δ ≤ g (real y))
+    (zero : (y : Float) → eq (f y) (up 0 0) ≡ true → g (real y) ≤± δ)
+    (continuous : (a b : ℝ) → Pointwise a b g) where
+  unfolding follows
+
+  turned : (a b : ℝ) → Pointwise a b λ x. 𝟘 - g x
+  turned a b x i ε e = ∥∥₁_map (continuous a b x i ε e) λ (η, p, near).
+      (η, p, λ y j n. let k = near y j n in linear k (reify atom))
+
+  -- A point where g is within δ of 0, between one where it is low and one where it is high.
+  crossing : (u v : ℝ) → g u ≤ δ → 𝟘 - δ ≤ g v → (z : ℝ) × (In u v z ⊎ In v u z) × (g z ≤± δ)
+  crossing u v gu gv = elim (≤_total (𝟘 - δ) (g u)) [
+      | inl k ↦ (u, elim (≤_total u v) [ inl h ↦ inl (≤_refl u, h) | inr h ↦ inr (h, ≤_refl u) ], linear (gu & k) (reify atom))
+      | inr k ↦ elim (≤_total (g v) δ) [
+        | inl l ↦ (v, elim (≤_total u v) [ inl h ↦ inl (h, ≤_refl v) | inr h ↦ inr (≤_refl v, h) ], linear (gv & l) (reify atom))
+        | inr l ↦ elim (≤_total u v) [
+          | inl h ↦
+            let (z, i, e) = ivt u v g h (continuous u v) (linear (k & δ+) (reify atom)) (linear (l & δ+) (reify atom)) in
+            (z, inl i, linear (of_≡ e & δ+) (reify atom))
+          | inr h ↦
+            let (z, i, e) =
+              ivt v u (λ x. 𝟘 - g x) h (turned v u) (linear (l & δ+) (reify atom)) (linear (k & δ+) (reify atom)) in
+            (z, inr i, linear (of_≡ e & δ+) (reify atom))
+        ]
+      ]
+    ]
+
+  close : {b x m : ℝ} → Off b x → x ≤± m → abs b ≤ m * rat (1025 // 1024) + bit 1020
+  close {b} {x} {m} o x≤ =
+      let top : abs b ≤ m + v * (abs b + τ) = abs-≤ _ _ (linear (o & x≤) (reify atom)) in
+      linear (top & x≤ & ≤±-abs b) (reify atom)
+
+  sum-≤ : (p q : ℝ) → p + q ≤± abs p + abs q
+  sum-≤ p q = linear (≤±-abs p & ≤±-abs q) (reify atom)
+
+  near_enough : (x c tol : Float)
+      → IsFinite x × (real x ≤± size 200)
+      → IsFinite c × (real c ≤± size 200)
+      → IsFinite tol × (real tol ≤± size 200)
+      → le (mag (down 1 0 ⊗ (c ⊖ x))) (up 1 1 ⊗ down 1 51 ⊗ mag x ⊕ down 1 0 ⊗ tol) ≡ true
+      → real c - real x ≤± real tol + bit 46 * abs (real tol) + bit 48 * abs (real x) + bit 900
+  near_enough x c tol (xf, x≤) (cf, c≤) (tf, t≤) h =
+      let H≡ = of_≡ (real-down 1 0) in
+      let D≤ : real c - real x ≤± size 201 = linear (c≤ & x≤) (reify atom) in
+      let (df, do') = settle (sub_rounds binary64 c x cf xf) _ (D≤, linear tt (reify atom)) in
+      let d≤ = spread _ do' D≤ in
+      let M≤ : real (down 1 0) * real (c ⊖ x) ≤± size 203 = linear (multiple (real (c ⊖ x)) H≡ & d≤) (reify atom) in
+      let (mf, mo) = settle (mul_rounds binary64 (down 1 0) _ tt df) _ (M≤, linear tt (reify atom)) in
+      let (af, a≡) = real-mag _ mf in
+      -- what is enough
+      let (xmf, xm≡) = real-mag x xf in
+      let X0 = ≤±-abs (real x) in
+      let X≤ = abs-≤ _ _ x≤ in
+      let A0 : 𝟘 ≤ abs (real x) = linear X0 (reify atom) in
+      let K≤ : real (up 1 1) * real (down 1 51) ≤± size 1 =
+        linear (multiple (real (down 1 51)) (of_≡ (real-up 1 1)) & of_≡ (real-down 1 51)) (reify atom) in
+      let (kf, ko) = settle (mul_rounds binary64 (up 1 1) (down 1 51) tt tt) _ (K≤, linear tt (reify atom)) in
+      let k = real (up 1 1 ⊗ down 1 51) in
+      let K≡ : k ≤± bit 50 =
+        linear (≤±-abs k & close {m = bit 51} ko
+          (linear (multiple (real (down 1 51)) (of_≡ (real-up 1 1)) & of_≡ (real-down 1 51)) (reify atom))) (reify atom) in
+      let P≤ : k * real (mag x) ≤± size 202 =
+        linear (multiple k (of_≡ xm≡) & K≡.0 ✕ A0 & K≡.1 ✕ A0 & X≤) (reify atom) in
+      let (pf, po) = settle (mul_rounds binary64 _ (mag x) kf xmf) _ (P≤, linear tt (reify atom)) in
+      let T≤ : real (down 1 0) * real tol ≤± size 202 = linear (multiple (real tol) H≡ & t≤) (reify atom) in
+      let (qf, qo) = settle (mul_rounds binary64 (down 1 0) tol tt tf) _ (T≤, linear tt (reify atom)) in
+      let S≤ : real (up 1 1 ⊗ down 1 51 ⊗ mag x) + real (down 1 0 ⊗ tol) ≤± size 205 =
+        linear (spread _ po P≤ & spread _ qo T≤) (reify atom) in
+      let (sf, so) = settle (add_rounds binary64 _ _ pf qf) _ (S≤, linear tt (reify atom)) in
+      let order = le_true _ _ af sf h in
+      let M = real (down 1 0 ⊗ (c ⊖ x)) in
+      let d = real (c ⊖ x) in
+      let A = abs (real x) in
+      let T = abs (real tol) in
+      let P = real (up 1 1 ⊗ down 1 51 ⊗ mag x) in
+      let Q = real (down 1 0 ⊗ tol) in
+      let S = real (up 1 1 ⊗ down 1 51 ⊗ mag x ⊕ down 1 0 ⊗ tol) in
+      let T0 = ≤±-abs (real tol) in
+      let kA : k * real (mag x) ≤± bit 50 * A =
+        linear (multiple k (of_≡ xm≡) & K≡.0 ✕ A0 & K≡.1 ✕ A0) (reify atom) in
+      let P' : abs P ≤ bit 50 * A * rat (1025 // 1024) + bit 1000 =
+        linear (close po kA & A0) (reify atom) in
+      let tT : real (down 1 0) * real tol ≤± T * rat (1 // 2) = linear (multiple (real tol) H≡ & T0) (reify atom) in
+      let Q' : abs Q ≤ T * rat (513 // 1024) + bit 1000 = linear (close qo tT & T0) (reify atom) in
+      let S' : abs S ≤ bit 50 * A * rat (1030 // 1024) + T * rat (515 // 1024) + bit 990 =
+        linear (close so (sum-≤ P Q)
+          & P' & Q' & A0 & T0) (reify atom) in
+      let top : abs M ≤ S = linear (order & of_≡ a≡) (reify atom) in
+      let M0 = ≤±-abs M in
+      let H = multiple d H≡ in
+      let d' : abs d ≤ abs M * rat (2050 // 1024) + bit 990 = abs-≤ _ _ (linear (mo & H & M0) (reify atom)) in
+      linear (do' & d' & mo & H & M0 & ≤±-abs S & top & so & po & qo & kA & P' & Q' & S' & T0 & A0 & multiple (real tol) H≡) (reify atom)
+
+  -- The point x that `numeric::root` gives: g is within δ of 0 no further from x than `tol` and a few units in the last place.
+  pub root_near : (a b tol x : Float)
+      → IsFinite tol × (real tol ≤± size 200)
+      → 𝟘 ≤ real tol
+      → IsFinite x × (real x ≤± size 200)
+      → opposite (f a) (f b) ≡ true
+      → is_nan (f b) ≡ false
+      → search f tol (C.bracket a b (f a) (f b)) 200 ≡ some x
+      → (z : ℝ) × (g z ≤± δ) × (z - real x ≤± real tol * (𝟙 + bit 46) + bit 48 * abs (real x) + bit 900)
+  root_near a b tol x tol-ok tol+ x-ok ends number h = elim (root_found f a b tol x ends number h) [
+      | inl e ↦ (real x, zero x e, linear (tol+ & ≤±-abs (real x)) (reify atom))
+      | inr (c, signs, near) ↦
+        let (c-ok, (z, where', small)) : (IsFinite c × (real c ≤± size 200))
+            × ((z : ℝ) × (In (real x) (real c) z ⊎ In (real c) (real x) z) × (g z ≤± δ)) =
+          elim signs [
+            | inl (x-, c+) ↦ (domain c (inr c+), crossing (real x) (real c) (low x x-) (high c c+))
+            | inr (c-, x+) ↦
+              let (z, w, s) = crossing (real c) (real x) (low c c-) (high x x+) in
+              (domain c (inl c-), (z, elim w [ inl i ↦ inr i | inr i ↦ inl i ], s))
+          ] in
+        let d = near_enough x c tol x-ok c-ok tol-ok near in
+        let t : abs (real tol) ≤ real tol = abs-≤ _ _ (linear tol+ (reify atom)) in
+        (z, small, elim where' [
+          | inl i ↦ linear (i & d & t & tol+ & ≤±-abs (real x)) (reify atom)
+          | inr i ↦ linear (i & d & t & tol+ & ≤±-abs (real x)) (reify atom)
+        ])
+    ]

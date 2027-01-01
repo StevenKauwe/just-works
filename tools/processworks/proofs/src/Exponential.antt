@@ -1,0 +1,235 @@
+-- Exponentials and logarithms from multiplication alone.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from Proofs.Base.Floats use IsFinite, le_true, mul_rounds, real
+from Proofs.Base.Prelude use
+    ap, atom, binary64, follows, le, linear, multiple, neg, of_≡, rat, refl, subst, sym, to_≡, true, whole, ℝ, ℝ_archimedean,
+    ℝ_complete, ℝ_field, ℚ, ≤_stable, 𝟘, 𝟙, ◌&◌, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌∙◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌✕◌, ◌<◌, ◌≺◌, <_of_<_of_≤
+from Proofs.Base.Reals use bit, by_margin
+from Proofs.Code.Near use REST
+use Proofs.Code.Near as C
+from Proofs.Ieee use Float, Guesses, down, up, ◌⊕◌, ◌⊗◌
+from Proofs.Maths use Maths
+from Proofs.Near use
+    Sound, Within, add_ok, div_ok, exact_ok, mul_ok, near_ok, size_ok, sizes, sub_ok, three, when, wider_ok, within_ok
+from Proofs.Rounding use both, from_below, real-down, real-up, settle, size, spread
+from RattleFloats.Value use val
+from reals.Analysis.Exp use exp, exp-add, exp-neg, exp-pos, exp-zero, exp_injective, exp_lower, exp_nonneg, exp_remainder
+from reals.Analysis.Series use divided, divided-suc, divided-zero, partial, partial-suc, partial-zero
+from reals.Field.CompleteField use ◌#◌
+from reals.Field.FieldLaws use mul-pos
+use reals.Rational.Rat as Q
+from std.Logic use inl, inr
+
+-- 13! times the first 14 terms of the series of exp, as the code sums them.
+abbrev Horner : ℝ → ℝ
+Horner r =
+    let p0 = r + rat (13 // 1) in
+    let p1 = p0 * r + rat (156 // 1) in
+    let p2 = p1 * r + rat (1716 // 1) in
+    let p3 = p2 * r + rat (17160 // 1) in
+    let p4 = p3 * r + rat (154440 // 1) in
+    let p5 = p4 * r + rat (1235520 // 1) in
+    let p6 = p5 * r + rat (8648640 // 1) in
+    let p7 = p6 * r + rat (51891840 // 1) in
+    let p8 = p7 * r + rat (259459200 // 1) in
+    let p9 = p8 * r + rat (1037836800 // 1) in
+    let p10 = p9 * r + rat (3113510400 // 1) in
+    let p11 = p10 * r + rat (6227020800 // 1) in
+    let p12 = p11 * r + rat (6227020800 // 1) in
+    p12
+
+mod _ where
+  unfolding follows
+
+  series_is : (r : ℝ) → rat (6227020800 // 1) * partial (λ k. Q.𝟙) 14 r ≡ Horner r
+  series_is r =
+      let d0 : divided 0 r ≡ 𝟙 = divided-zero r in
+      let c0 : rat (6227020800 // 1) * divided 0 r ≡ rat (6227020800 // 1) * 𝟙 = to_≡ (linear (of_≡ d0) (reify atom)) in
+      let c1 : rat (6227020800 // 1) * divided 1 r ≡ rat (6227020800 // 1) * (r) =
+        to_≡ (linear (of_≡ (divided-suc 0 r) & multiple r (of_≡ c0)) (reify atom)) in
+      let c2 : rat (6227020800 // 1) * divided 2 r ≡ rat (3113510400 // 1) * (r * r) =
+        to_≡ (linear (of_≡ (divided-suc 1 r) & multiple r (of_≡ c1)) (reify atom)) in
+      let c3 : rat (6227020800 // 1) * divided 3 r ≡ rat (1037836800 // 1) * (r * r * r) =
+        to_≡ (linear (of_≡ (divided-suc 2 r) & multiple r (of_≡ c2)) (reify atom)) in
+      let c4 : rat (6227020800 // 1) * divided 4 r ≡ rat (259459200 // 1) * (r * r * r * r) =
+        to_≡ (linear (of_≡ (divided-suc 3 r) & multiple r (of_≡ c3)) (reify atom)) in
+      let c5 : rat (6227020800 // 1) * divided 5 r ≡ rat (51891840 // 1) * (r * r * r * r * r) =
+        to_≡ (linear (of_≡ (divided-suc 4 r) & multiple r (of_≡ c4)) (reify atom)) in
+      let c6 : rat (6227020800 // 1) * divided 6 r ≡ rat (8648640 // 1) * (r * r * r * r * r * r) =
+        to_≡ (linear (of_≡ (divided-suc 5 r) & multiple r (of_≡ c5)) (reify atom)) in
+      let c7 : rat (6227020800 // 1) * divided 7 r ≡ rat (1235520 // 1) * (r * r * r * r * r * r * r) =
+        to_≡ (linear (of_≡ (divided-suc 6 r) & multiple r (of_≡ c6)) (reify atom)) in
+      let c8 : rat (6227020800 // 1) * divided 8 r ≡ rat (154440 // 1) * (r * r * r * r * r * r * r * r) =
+        to_≡ (linear (of_≡ (divided-suc 7 r) & multiple r (of_≡ c7)) (reify atom)) in
+      let c9 : rat (6227020800 // 1) * divided 9 r ≡ rat (17160 // 1) * (r * r * r * r * r * r * r * r * r) =
+        to_≡ (linear (of_≡ (divided-suc 8 r) & multiple r (of_≡ c8)) (reify atom)) in
+      let c10 : rat (6227020800 // 1) * divided 10 r ≡ rat (1716 // 1) * (r * r * r * r * r * r * r * r * r * r) =
+        to_≡ (linear (of_≡ (divided-suc 9 r) & multiple r (of_≡ c9)) (reify atom)) in
+      let c11 : rat (6227020800 // 1) * divided 11 r ≡ rat (156 // 1) * (r * r * r * r * r * r * r * r * r * r * r) =
+        to_≡ (linear (of_≡ (divided-suc 10 r) & multiple r (of_≡ c10)) (reify atom)) in
+      let c12 : rat (6227020800 // 1) * divided 12 r ≡ rat (13 // 1) * (r * r * r * r * r * r * r * r * r * r * r * r) =
+        to_≡ (linear (of_≡ (divided-suc 11 r) & multiple r (of_≡ c11)) (reify atom)) in
+      let c13 : rat (6227020800 // 1) * divided 13 r ≡ rat (1 // 1) * (r * r * r * r * r * r * r * r * r * r * r * r * r) =
+        to_≡ (linear (of_≡ (divided-suc 12 r) & multiple r (of_≡ c12)) (reify atom)) in
+      let s0 = of_≡ (partial-suc (λ k. Q.𝟙) 0 r) in
+      let s1 = of_≡ (partial-suc (λ k. Q.𝟙) 1 r) in
+      let s2 = of_≡ (partial-suc (λ k. Q.𝟙) 2 r) in
+      let s3 = of_≡ (partial-suc (λ k. Q.𝟙) 3 r) in
+      let s4 = of_≡ (partial-suc (λ k. Q.𝟙) 4 r) in
+      let s5 = of_≡ (partial-suc (λ k. Q.𝟙) 5 r) in
+      let s6 = of_≡ (partial-suc (λ k. Q.𝟙) 6 r) in
+      let s7 = of_≡ (partial-suc (λ k. Q.𝟙) 7 r) in
+      let s8 = of_≡ (partial-suc (λ k. Q.𝟙) 8 r) in
+      let s9 = of_≡ (partial-suc (λ k. Q.𝟙) 9 r) in
+      let s10 = of_≡ (partial-suc (λ k. Q.𝟙) 10 r) in
+      let s11 = of_≡ (partial-suc (λ k. Q.𝟙) 11 r) in
+      let s12 = of_≡ (partial-suc (λ k. Q.𝟙) 12 r) in
+      let s13 = of_≡ (partial-suc (λ k. Q.𝟙) 13 r) in
+      to_≡ (linear (of_≡ (partial-zero (λ k. Q.𝟙) r) & s0 & of_≡ c0 & s1 & of_≡ c1 & s2 & of_≡ c2 & s3 & of_≡ c3 & s4 & of_≡ c4 & s5 & of_≡ c5 & s6 & of_≡ c6 & s7 & of_≡ c7 & s8 & of_≡ c8 & s9 & of_≡ c9 & s10 & of_≡ c10 & s11 & of_≡ c11 & s12 & of_≡ c12 & s13 & of_≡ c13) (reify atom))
+
+  -- 1 / (4 ^ 14 14!) is less than 2 ^ -62.
+  left_out : whole 2 * divided 14 (rat (1 // 4)) ≤ bit 60
+  left_out =
+      let q = rat (1 // 4) in
+      let d0 : divided 0 q ≡ 𝟙 = divided-zero q in
+      let d1 : divided 1 q ≡ rat (1 // 4) =
+        to_≡ (linear (of_≡ (divided-suc 0 q) & of_≡ d0) (reify atom)) in
+      let d2 : divided 2 q ≡ rat (1 // 32) =
+        to_≡ (linear (of_≡ (divided-suc 1 q) & of_≡ d1) (reify atom)) in
+      let d3 : divided 3 q ≡ rat (1 // 384) =
+        to_≡ (linear (of_≡ (divided-suc 2 q) & of_≡ d2) (reify atom)) in
+      let d4 : divided 4 q ≡ rat (1 // 6144) =
+        to_≡ (linear (of_≡ (divided-suc 3 q) & of_≡ d3) (reify atom)) in
+      let d5 : divided 5 q ≡ rat (1 // 122880) =
+        to_≡ (linear (of_≡ (divided-suc 4 q) & of_≡ d4) (reify atom)) in
+      let d6 : divided 6 q ≡ rat (1 // 2949120) =
+        to_≡ (linear (of_≡ (divided-suc 5 q) & of_≡ d5) (reify atom)) in
+      let d7 : divided 7 q ≡ rat (1 // 82575360) =
+        to_≡ (linear (of_≡ (divided-suc 6 q) & of_≡ d6) (reify atom)) in
+      let d8 : divided 8 q ≡ rat (1 // 2642411520) =
+        to_≡ (linear (of_≡ (divided-suc 7 q) & of_≡ d7) (reify atom)) in
+      let d9 : divided 9 q ≡ rat (1 // 95126814720) =
+        to_≡ (linear (of_≡ (divided-suc 8 q) & of_≡ d8) (reify atom)) in
+      let d10 : divided 10 q ≡ rat (1 // 3805072588800) =
+        to_≡ (linear (of_≡ (divided-suc 9 q) & of_≡ d9) (reify atom)) in
+      let d11 : divided 11 q ≡ rat (1 // 167423193907200) =
+        to_≡ (linear (of_≡ (divided-suc 10 q) & of_≡ d10) (reify atom)) in
+      let d12 : divided 12 q ≡ rat (1 // 8036313307545600) =
+        to_≡ (linear (of_≡ (divided-suc 11 q) & of_≡ d11) (reify atom)) in
+      let d13 : divided 13 q ≡ rat (1 // 417888291992371200) =
+        to_≡ (linear (of_≡ (divided-suc 12 q) & of_≡ d12) (reify atom)) in
+      let d14 : divided 14 q ≡ rat (1 // 23401744351572787200) =
+        to_≡ (linear (of_≡ (divided-suc 13 q) & of_≡ d13) (reify atom)) in
+      linear (of_≡ d14) (reify atom)
+
+  near_series : (r P : ℝ) → r ≤± rat (1 // 4) → P * rat (6227020800 // 1) ≡ Horner r → P - exp r ≤± bit 60
+  near_series r P small is =
+      let far = exp_remainder 14 r (rat (1 // 4)) small (linear tt (reify atom)) in
+      linear (far & left_out & of_≡ (series_is r) & of_≡ is) (reify atom)
+
+  quarter : real (down 1 1) ≡ rat (1 // 4)
+  quarter = real-down 1 1
+
+  rest_is : IsFinite REST × (real REST ≤± size 200) × (real REST ≡ bit 60)
+  rest_is = let it = real-down 1 59 in (tt, linear (of_≡ it) (reify atom), it)
+
+mod _ (M : Maths) where
+  unfolding follows
+
+  polynomial_ok : {r : ℝ} {x : C.Near} → Sound r x → Sound (exp r) (C.polynomial x)
+  unfolding C.polynomial val
+  polynomial_ok {r} {x} sx = when _ _ λ small.
+    let r≤ : r ≤± rat (1 // 4) = linear (within_ok sx (down 1 1) small & of_≡ quarter) (reify atom) in
+    let p0 = add_ok sx (exact_ok (up 13 0)) in
+    let p1 = add_ok (mul_ok p0 sx) (exact_ok (up 39 2)) in
+    let p2 = add_ok (mul_ok p1 sx) (exact_ok (up 429 2)) in
+    let p3 = add_ok (mul_ok p2 sx) (exact_ok (up 2145 3)) in
+    let p4 = add_ok (mul_ok p3 sx) (exact_ok (up 19305 3)) in
+    let p5 = add_ok (mul_ok p4 sx) (exact_ok (up 19305 6)) in
+    let p6 = add_ok (mul_ok p5 sx) (exact_ok (up 135135 6)) in
+    let p7 = add_ok (mul_ok p6 sx) (exact_ok (up 405405 7)) in
+    let p8 = add_ok (mul_ok p7 sx) (exact_ok (up 2027025 7)) in
+    let p9 = add_ok (mul_ok p8 sx) (exact_ok (up 2027025 9)) in
+    let p10 = add_ok (mul_ok p9 sx) (exact_ok (up 6081075 9)) in
+    let p11 = add_ok (mul_ok p10 sx) (exact_ok (up 6081075 10)) in
+    let p12 = add_ok (mul_ok p11 sx) (exact_ok (up 6081075 10)) in
+    let n≡ : real (up 6081075 10) ≡ rat (6227020800 // 1) = real-up 6081075 10 in
+    let n#0 : real (up 6081075 10) # 𝟘 = inr (by_margin 0 (linear (of_≡ n≡) (reify atom))) in
+    let (bf, b≤, b≡) = rest_is in
+    let fits = M.over_law _ (real (up 6081075 10)) n#0 in
+    wider_ok REST (div_ok M p12 (exact_ok (up 6081075 10))) (bf, b≤) (let all = near_series r _ r≤ fits in linear (all & of_≡ b≡) (reify atom))
+
+  halved_ok : (times : ℕ) {r : ℝ} {x : C.Near} → Sound r x → Sound (exp r) (C.halved x times)
+  unfolding C.halved
+  halved_ok zero sx = polynomial_ok sx
+  halved_ok (suc times) {r} {x} sx =
+      let h = real (down 1 0) in
+      let half = halved_ok times (mul_ok sx (exact_ok (down 1 0))) in
+      let twice : r * h + r * h ≡ r = to_≡ (linear (multiple r (of_≡ (real-down 1 0))) (reify atom)) in
+      subst (λ y. Sound y (C.halved x (suc times))) (sym (exp-add (r * h) (r * h)) ∙ ap exp twice) (mul_ok half half)
+
+  pub exp_ok : (G : Guesses) {r : ℝ} {x : C.Near} → Sound r x → Sound (exp r) (C.exp G x)
+  unfolding C.exp
+  exp_ok G {r} {x} sx = halved_ok (G.times x.v) sx
+
+  -- Near 1 a logarithm is hardly further from 0 than the number from 1.
+  ln_near : (X l q : ℝ)
+      → q * exp l ≡ X
+      → (s : ℝ) → (q - 𝟙 ≤± s) × (s ≤ rat (1 // 4))
+      → l - M.ln X ≤± rat (4 // 3) * s
+  ln_near X l q is s (gap, small) =
+      let E0 = exp-pos l in
+      let q0 : 𝟘 < q = by_margin 1 (linear (gap & small) (reify atom)) in
+      let X0 : 𝟘 < X = subst (λ w. 𝟘 < w) is (mul-pos _ _ q0 E0) in
+      let y = M.ln X - l in
+      -- exp y = q
+      let sum : exp l * exp y ≡ X =
+        sym (exp-add l y) ∙ ap exp (to_≡ (linear tt (reify atom))) ∙ M.ln_law X X0 in
+      let back = exp-neg l in
+      let Eʸ : exp y ≡ q = to_≡ (
+          linear
+            (multiple (exp (neg l)) (of_≡ sum) & multiple (exp y) (of_≡ back) & multiple (exp (neg l)) (of_≡ is)
+              & multiple q (of_≡ back))
+            (reify atom)) in
+      let low = exp_lower y in
+      let high = exp_lower (neg y) in
+      let undo = exp-neg y in
+      let y≤ : y ≤ s = linear (low & of_≡ Eʸ & gap) (reify atom) in
+      let y≥ : neg (rat (4 // 3) * s) ≤ y =
+        let inverse : exp (neg y) * q ≡ 𝟙 = to_≡ (linear (of_≡ undo & multiple (exp (neg y)) (of_≡ Eʸ)) (reify atom)) in
+        let q≥ : rat (3 // 4) ≤ q = linear (gap & small) (reify atom) in
+        let n0 = exp_nonneg (neg y) in
+        let s0 : 𝟘 ≤ s = linear gap (reify atom) in
+        let n≤ : exp (neg y) ≤ rat (4 // 3) = linear (n0 ✕ q≥ & of_≡ inverse) (reify atom) in
+        linear (high & of_≡ inverse & n0 ✕ gap.0 & n0 ✕ gap.1 & n≤ & n0 & n≤ ✕ s0) (reify atom) in
+      linear (y≤ & y≥ & gap) (reify atom)
+
+  pub ln_ok : (G : Guesses) {r : ℝ} {x : C.Near} → Sound r x → Sound (M.ln r) (C.ln G x)
+  unfolding C.ln C.within val
+  ln_ok G {r} {x} sx = when _ _ λ tested.
+    let guess = G.ln x.v in
+    let l = real guess in
+    let guessed = exp_ok G (exact_ok guess) in
+    let quotient = div_ok M sx guessed in
+    let off = C.sub (C.div x (C.exp G (C.exact guess))) (C.exact (up 1 0)) in
+    let off_ok = sub_ok quotient (exact_ok (up 1 0)) in
+    let (ko, _, fits) = three _ _ _ tested in
+    let (sf, far, least) = size_ok (off_ok ko) in
+    let s = real (C.size off) in
+    let small : s ≤ rat (1 // 4) = linear (le_true (C.size off) (down 1 1) sf tt fits & of_≡ quarter) (reify atom) in
+    let E0 : exp l # 𝟘 = inr (exp-pos l) in
+    let law = M.over_law r (exp l) E0 in
+    let near' = ln_near r l (M.over r (exp l)) law s (linear far (reify atom), small) in
+    -- the bound is twice the size
+    let B≤ : s * real (up 1 1) ≤± size 2 = linear (multiple s (of_≡ (real-up 1 1)) & small & least) (reify atom) in
+    let (bf, bo) = settle (mul_rounds binary64 (C.size off) (up 1 1) sf tt) _ (B≤, linear tt (reify atom)) in
+    let b = from_below 𝟘 bo (linear (multiple s (of_≡ (real-up 1 1)) & least) (reify atom)) in
+    wider_ok _ (exact_ok guess) (bf, linear (spread _ bo B≤) (reify atom))
+      (linear (near' & b & multiple s (of_≡ (real-up 1 1)) & least) (reify atom))
+
+  -- A power is the exponential of its exponent times the logarithm.
+  pub powf_ok : (G : Guesses) {r s : ℝ} {x y : C.Near}
+      → Sound r x → Sound s y → Sound (exp (s * M.ln r)) (C.powf G x y)
+  unfolding C.powf
+  powf_ok G sx sy = exp_ok G (mul_ok sy (ln_ok G sx))

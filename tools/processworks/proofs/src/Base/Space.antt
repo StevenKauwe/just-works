@@ -1,0 +1,13 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+-- Adapted from Rattle's ray tracer example.
+
+from Prim.Native.Nat use ℕ
+pub from reals.Analysis.Sqrt use sqrt
+pub from reals.Dedekind use ℝ
+pub from reals.Dedekind.Real use ℝ_archimedean, ℝ_complete, ℝ_field
+pub from reals.Field.CompleteField use In, abs, max, rat, whole, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from reals.Rational.Rat use ◌//◌
+infixl 70 ◌/◌
+abbrev pub ◌/◌ : ℝ → ℕ → ℝ
+x / n = x * rat (1 // n)

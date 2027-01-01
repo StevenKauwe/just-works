@@ -69,3 +69,8 @@ The MIT licence of the last two, of CoolProp and of FeOs:
 Handbook values (CRC, Perry, VDI, NIST, IUPAC and others) were only compared with, to find wrong records. The scripts copy
 none. Where a correlation in a closed handbook that `chemicals` carries has the constants of one of ChemSep's curves, within
 0.1 %, `compounds.txt` has the next source's curve or a marked estimate instead, or none.
+
+**Proofs**: the files under `proofs/src/Base` (and nothing that is built into the tool) are adapted from the example proofs of
+Rattle, <https://github.com/anthropics/rattle>, Copyright 2026 Anthropic PBC, under the Apache License 2.0; changed: cut
+down to what is used here and renamed. Rattle's proof checker and libraries are fetched when the proofs are checked, and are
+not part of this repository.

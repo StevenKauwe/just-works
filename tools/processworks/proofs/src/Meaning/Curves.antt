@@ -1,0 +1,118 @@
+-- Written from crates/processworks/src/proved/curves.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ
+from Proofs.Words use
+    real, neg, abs, abs_ok, powf_ok, suc, zero, refl, sqrt, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤±◌, ◌≤◌, exp_ok, ln_ok, Bool, Float, Guesses, List, down, every, if_, infinite, le, lt, mag, not, root, true, false, up, ◌&&◌, ◌||◌, ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌, Maths, Sound, add_ok, div_ok, exact_ok, minus_ok, mul_ok, nonnegative_ok, positive_ok, sqrt_ok, sub_ok, within_ok, both, All, every_ok, if_ok, sum, sum_ok, total, exp, both_ok
+from Proofs.Code.Curves use Constants, polynomial, over_sinh, over_cosh, square, aly_lee, exponential, antoine, below, wagner, rackett, density, power, watson, offset
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Meaning.Balance as Balanceᵐ
+use Proofs.Code.Split as Split
+use Proofs.Meaning.Split as Splitᵐ
+use Proofs.Code.Bracket as Bracket
+use Proofs.Meaning.Bracket as Bracketᵐ
+use Proofs.Code.Linear as Linear
+use Proofs.Meaning.Linear as Linearᵐ
+use Proofs.Code.Phases as Phases
+use Proofs.Meaning.Phases as Phasesᵐ
+use Proofs.Code.Rates as Rates
+use Proofs.Meaning.Rates as Ratesᵐ
+use Proofs.Code.Curves as Curves
+
+abbrev pub polynomial-is : (M : Maths) → Curves.Constants → Float → ℝ
+polynomial-is M k t = (let tʳ = (real t) in ((real (k).a) + (tʳ * ((real (k).b) + (tʳ * ((real (k).c) + (tʳ * ((real (k).d) + (tʳ * (real (k).e))))))))))
+
+pub polynomial-ok : (M : Maths) (G : Guesses) → (k : Curves.Constants) → (t : Float) → Sound (polynomial-is M k t) (Curves.polynomial k t)
+unfolding Curves.polynomial
+polynomial-ok M G k t = (let tᵖ = (exact_ok t) in (add_ok (exact_ok (k).a) (mul_ok tᵖ (add_ok (exact_ok (k).b) (mul_ok tᵖ (add_ok (exact_ok (k).c) (mul_ok tᵖ (add_ok (exact_ok (k).d) (mul_ok tᵖ (exact_ok (k).e))))))))))
+
+abbrev pub over_sinh-is : (M : Maths) → ℝ → ℝ
+over_sinh-is M xʳ = (M.over (xʳ + xʳ) ((exp xʳ) - (exp (neg xʳ))))
+
+pub over_sinh-ok : (M : Maths) (G : Guesses) → {xʳ : ℝ} {x : Near.Near} → Sound xʳ x → Sound (over_sinh-is M xʳ) (Curves.over_sinh G x)
+unfolding Curves.over_sinh
+over_sinh-ok M G {xʳ} {x} xᵖ = (div_ok M (add_ok xᵖ xᵖ) (sub_ok (exp_ok M G xᵖ) (exp_ok M G (minus_ok xᵖ))))
+
+abbrev pub over_cosh-is : (M : Maths) → ℝ → ℝ
+over_cosh-is M xʳ = (M.over (xʳ + xʳ) ((exp xʳ) + (exp (neg xʳ))))
+
+pub over_cosh-ok : (M : Maths) (G : Guesses) → {xʳ : ℝ} {x : Near.Near} → Sound xʳ x → Sound (over_cosh-is M xʳ) (Curves.over_cosh G x)
+unfolding Curves.over_cosh
+over_cosh-ok M G {xʳ} {x} xᵖ = (div_ok M (add_ok xᵖ xᵖ) (add_ok (exp_ok M G xᵖ) (exp_ok M G (minus_ok xᵖ))))
+
+abbrev pub square-is : (M : Maths) → ℝ → ℝ
+square-is M xʳ = (xʳ * xʳ)
+
+pub square-ok : (M : Maths) (G : Guesses) → {xʳ : ℝ} {x : Near.Near} → Sound xʳ x → Sound (square-is M xʳ) (Curves.square x)
+unfolding Curves.square
+square-ok M G {xʳ} {x} xᵖ = (mul_ok xᵖ xᵖ)
+
+abbrev pub aly_lee-is : (M : Maths) → Curves.Constants → Float → ℝ
+aly_lee-is M k t = (((real (k).a) + ((real (k).b) * (square-is M (over_sinh-is M (M.over (real (k).c) (real t)))))) + ((real (k).d) * (square-is M (over_cosh-is M (M.over (real (k).e) (real t))))))
+
+pub aly_lee-ok : (M : Maths) (G : Guesses) → (k : Curves.Constants) → (t : Float) → Sound (aly_lee-is M k t) (Curves.aly_lee G k t)
+unfolding Curves.aly_lee
+aly_lee-ok M G k t = (add_ok (add_ok (exact_ok (k).a) (mul_ok (exact_ok (k).b) (square-ok M G (over_sinh-ok M G (div_ok M (exact_ok (k).c) (exact_ok t)))))) (mul_ok (exact_ok (k).d) (square-ok M G (over_cosh-ok M G (div_ok M (exact_ok (k).e) (exact_ok t))))))
+
+abbrev pub exponential-is : (M : Maths) → Curves.Constants → Float → ℝ
+exponential-is M k t = (let tʳ = (real t) in (exp ((((real (k).a) + (M.over (real (k).b) tʳ)) + ((real (k).c) * (M.ln tʳ))) + ((real (k).d) * (exp ((real (k).e) * M.ln tʳ))))))
+
+pub exponential-ok : (M : Maths) (G : Guesses) → (k : Curves.Constants) → (t : Float) → Sound (exponential-is M k t) (Curves.exponential G k t)
+unfolding Curves.exponential
+exponential-ok M G k t = (let tᵖ = (exact_ok t) in (exp_ok M G (add_ok (add_ok (add_ok (exact_ok (k).a) (div_ok M (exact_ok (k).b) tᵖ)) (mul_ok (exact_ok (k).c) (ln_ok M G tᵖ))) (mul_ok (exact_ok (k).d) (powf_ok M G tᵖ (exact_ok (k).e))))))
+
+abbrev pub antoine-is : (M : Maths) → Curves.Constants → Float → ℝ
+antoine-is M k t = (exp ((real (k).a) - (M.over (real (k).b) ((real t) + (real (k).c)))))
+
+pub antoine-ok : (M : Maths) (G : Guesses) → (k : Curves.Constants) → (t : Float) → Sound (antoine-is M k t) (Curves.antoine G k t)
+unfolding Curves.antoine
+antoine-ok M G k t = (exp_ok M G (sub_ok (exact_ok (k).a) (div_ok M (exact_ok (k).b) (add_ok (exact_ok t) (exact_ok (k).c)))))
+
+abbrev pub below-is : (M : Maths) → Float → Float → ℝ
+below-is M t tc = ((real (up 1 0)) - (M.over (real t) (real tc)))
+
+pub below-ok : (M : Maths) (G : Guesses) → (t : Float) → (tc : Float) → Sound (below-is M t tc) (Curves.below t tc)
+unfolding Curves.below
+below-ok M G t tc = (sub_ok (exact_ok (up 1 0)) (div_ok M (exact_ok t) (exact_ok tc)))
+
+abbrev pub wagner-is : (M : Maths) → Curves.Constants → Float → Float → Float → ℝ
+wagner-is M k tc pc t = (let xʳ = (below-is M t tc) in let allʳ = (((((real (k).a) * xʳ) + ((real (k).b) * (exp ((real (down 3 0)) * M.ln xʳ)))) + ((real (k).c) * (exp ((real (down 5 0)) * M.ln xʳ)))) + ((real (k).d) * (exp ((real (up 5 0)) * M.ln xʳ)))) in ((real pc) * (exp (M.over allʳ (M.over (real t) (real tc))))))
+
+pub wagner-ok : (M : Maths) (G : Guesses) → (k : Curves.Constants) → (tc : Float) → (pc : Float) → (t : Float) → Sound (wagner-is M k tc pc t) (Curves.wagner G k tc pc t)
+unfolding Curves.wagner
+wagner-ok M G k tc pc t = (let xᵖ = (below-ok M G t tc) in let allᵖ = (add_ok (add_ok (add_ok (mul_ok (exact_ok (k).a) xᵖ) (mul_ok (exact_ok (k).b) (powf_ok M G xᵖ (exact_ok (down 3 0))))) (mul_ok (exact_ok (k).c) (powf_ok M G xᵖ (exact_ok (down 5 0))))) (mul_ok (exact_ok (k).d) (powf_ok M G xᵖ (exact_ok (up 5 0))))) in (mul_ok (exact_ok pc) (exp_ok M G (div_ok M allᵖ (div_ok M (exact_ok t) (exact_ok tc))))))
+
+abbrev pub rackett-is : (M : Maths) → Curves.Constants → Float → ℝ
+rackett-is M k t = (M.over (real (k).a) (exp (((real (up 1 0)) + (exp ((real (k).d) * M.ln (below-is M t (k).c)))) * M.ln (real (k).b))))
+
+pub rackett-ok : (M : Maths) (G : Guesses) → (k : Curves.Constants) → (t : Float) → Sound (rackett-is M k t) (Curves.rackett G k t)
+unfolding Curves.rackett
+rackett-ok M G k t = (div_ok M (exact_ok (k).a) (powf_ok M G (exact_ok (k).b) (add_ok (exact_ok (up 1 0)) (powf_ok M G (below-ok M G t (k).c) (exact_ok (k).d)))))
+
+abbrev pub density-is : (M : Maths) → Curves.Constants → Float → Float → ℝ
+density-is M k tc t = (let xʳ = (below-is M t tc) in (((((real (k).a) + ((real (k).b) * (exp ((real (down 3152519739159347 52)) * M.ln xʳ)))) + ((real (k).c) * (exp ((M.over (real (up 1 1)) (real (up 3 0))) * M.ln xʳ)))) + ((real (k).d) * xʳ)) + ((real (k).e) * (exp ((M.over (real (up 1 2)) (real (up 3 0))) * M.ln xʳ)))))
+
+pub density-ok : (M : Maths) (G : Guesses) → (k : Curves.Constants) → (tc : Float) → (t : Float) → Sound (density-is M k tc t) (Curves.density G k tc t)
+unfolding Curves.density
+density-ok M G k tc t = (let xᵖ = (below-ok M G t tc) in (add_ok (add_ok (add_ok (add_ok (exact_ok (k).a) (mul_ok (exact_ok (k).b) (powf_ok M G xᵖ (exact_ok (down 3152519739159347 52))))) (mul_ok (exact_ok (k).c) (powf_ok M G xᵖ (div_ok M (exact_ok (up 1 1)) (exact_ok (up 3 0)))))) (mul_ok (exact_ok (k).d) xᵖ)) (mul_ok (exact_ok (k).e) (powf_ok M G xᵖ (div_ok M (exact_ok (up 1 2)) (exact_ok (up 3 0)))))))
+
+abbrev pub power-is : (M : Maths) → Curves.Constants → Float → ℝ
+power-is M k t = (let tʳ = (real t) in (M.over ((real (k).a) * (exp ((real (k).b) * M.ln tʳ))) (((real (up 1 0)) + (M.over (real (k).c) tʳ)) + (M.over (real (k).d) (tʳ * tʳ)))))
+
+pub power-ok : (M : Maths) (G : Guesses) → (k : Curves.Constants) → (t : Float) → Sound (power-is M k t) (Curves.power G k t)
+unfolding Curves.power
+power-ok M G k t = (let tᵖ = (exact_ok t) in (div_ok M (mul_ok (exact_ok (k).a) (powf_ok M G tᵖ (exact_ok (k).b))) (add_ok (add_ok (exact_ok (up 1 0)) (div_ok M (exact_ok (k).c) tᵖ)) (div_ok M (exact_ok (k).d) (mul_ok tᵖ tᵖ)))))
+
+abbrev pub watson-is : (M : Maths) → Curves.Constants → Float → Float → ℝ
+watson-is M k tc t = (let trʳ = (M.over (real t) (real tc)) in let powerʳ = ((real (k).b) + (trʳ * ((real (k).c) + (trʳ * ((real (k).d) + (trʳ * (real (k).e))))))) in ((real (k).a) * (exp (powerʳ * M.ln (below-is M t tc)))))
+
+pub watson-ok : (M : Maths) (G : Guesses) → (k : Curves.Constants) → (tc : Float) → (t : Float) → Sound (watson-is M k tc t) (Curves.watson G k tc t)
+unfolding Curves.watson
+watson-ok M G k tc t = (let trᵖ = (div_ok M (exact_ok t) (exact_ok tc)) in let powerᵖ = (add_ok (exact_ok (k).b) (mul_ok trᵖ (add_ok (exact_ok (k).c) (mul_ok trᵖ (add_ok (exact_ok (k).d) (mul_ok trᵖ (exact_ok (k).e))))))) in (mul_ok (exact_ok (k).a) (powf_ok M G (below-ok M G t tc) powerᵖ)))
+
+abbrev pub offset-is : (M : Maths) → Curves.Constants → Float → ℝ
+offset-is M k t = (let tʳ = (real t) in ((real (k).a) + (exp (((M.over (real (k).b) tʳ) + (real (k).c)) + (tʳ * ((real (k).d) + (tʳ * (real (k).e))))))))
+
+pub offset-ok : (M : Maths) (G : Guesses) → (k : Curves.Constants) → (t : Float) → Sound (offset-is M k t) (Curves.offset G k t)
+unfolding Curves.offset
+offset-ok M G k t = (let tᵖ = (exact_ok t) in (add_ok (exact_ok (k).a) (exp_ok M G (add_ok (add_ok (div_ok M (exact_ok (k).b) tᵖ) (exact_ok (k).c)) (mul_ok tᵖ (add_ok (exact_ok (k).d) (mul_ok tᵖ (exact_ok (k).e))))))))

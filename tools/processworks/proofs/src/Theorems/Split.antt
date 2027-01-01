@@ -1,0 +1,173 @@
+-- What a feed's split into vapour and liquid has to be.
+
+use Prim.Native.Nat as Nat
+from Proofs.Base.Floats use rat_inward, real, strictly
+from Proofs.Base.Prelude use
+    <_of_<_of_≤, Float, In, List, [], ap, atom, follows, linear, multiple, neg, of_≡, rat, refl, subst, subst₂, sym, to_≡,
+    true, ℚ, ℝ, ℝ_field, inr, ≤_antisymm, ≤_of_not-≤, ≤_refl, ≤_stable, 𝟘, 𝟙, ◌&◌, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌∙◌, ◌∷◌, ◌≡◌,
+    ◌≤±◌, ◌≤◌, ◌≺◌, ◌<◌, ◌✕◌
+from Proofs.Base.Reals use bit, by_margin
+from Proofs.Code.Split use Part, traps
+from Proofs.Ieee use Guesses
+from Proofs.Maths use Maths
+from Proofs.Meaning.Split use denominator-is, residual-is, sound-says, traps-ok
+use Proofs.Residual as R
+from Proofs.Residual use Apart, Parts, Positive, Sized, between, continuous, denominator, drive, falls, flat, inverse, num, positive, rises, total_is, undo
+from Proofs.Sum use All, total
+from RattleFloats.Value use val
+from reals.Analysis.Root use root
+from reals.Field.CompleteField use ◌#◌
+from reals.Field.FieldLaws use <_irrefl, not-≤_of_<, ≤_of_not-lt
+use reals.Rational.Rat as Q
+
+-- ---- The physics, which is all that a reader has to believe.
+
+-- `Divides β parts L V`: where the share β of the moles is vapour, the feed divides into mole fractions x of the liquid
+-- and y of the vapour, compound by compound: y = K x, and (1 - β) x + β y = z, so that nothing is lost. L and V add up
+-- the x and the y.
+unfoldable pub Divides : ℝ → List Part → (L V : ℝ) → Type 1
+Divides β [] L V = (L ≡ 𝟘) × (V ≡ 𝟘)
+Divides β (part ∷ rest) L V =
+    (x y L' V' : ℝ)
+    × (𝟘 ≤ x)
+    × (y ≡ real part.k * x)
+    × ((𝟙 - β) * x + β * y ≡ real part.z)
+    × Divides β rest L' V'
+    × (L ≡ L' + x) × (V ≡ V' + y)
+
+-- β is a split: both phases' mole fractions add up to the same.
+unfoldable pub Splits : ℝ → List Part → Type 1
+Splits β parts = (L : ℝ) × Divides β parts L L
+
+-- Fractions at which no compound would have to be there in a negative or unlimited amount: all from 0 to 1 are, where
+-- the K values are over 0.
+abbrev pub Possible : ℝ → List Part → Type 0
+Possible β parts = All (λ part. 𝟘 ≺ 𝟙 + β * (real part.k - 𝟙)) parts
+
+-- ---- The proof.
+
+abbrev pair : Part → ℚ × ℚ
+pair part = (val part.z, val part.k Q.- Q.𝟙)
+
+unfoldable pairs : List Part → Parts
+pairs [] = []
+pairs (part ∷ rest) = pair part ∷ pairs rest
+
+excess_is : (part : Part) → num (val part.k Q.- Q.𝟙) ≡ real part.k - 𝟙
+excess_is part = simp rat_inward
+
+mod _ where
+  unfolding Divides pairs R.All All R.Residual total follows val
+
+  residual_of : (β : ℝ) (parts : List Part) (L V : ℝ)
+      → Divides β parts L V
+      → R.Residual β (pairs parts) (V - L)
+  residual_of β [] L V (l, v) = to_≡ (linear (of_≡ l & of_≡ v) (reify atom))
+  residual_of β (part ∷ rest) L V (x, y, L', V', _, y≡, z≡, more, l, v) =
+      let c = num (val part.k Q.- Q.𝟙) in
+      let c≡ = of_≡ (excess_is part) in
+      (c * x, V' - L',
+        to_≡ (linear (multiple c (of_≡ z≡) & multiple (c * β) (of_≡ y≡) & multiple (c * β * x) c≡) (reify atom)),
+        residual_of β rest L' V' more,
+        to_≡ (linear (of_≡ l & of_≡ v & of_≡ y≡ & multiple x c≡) (reify atom)))
+
+  split_of : (β : ℝ) (parts : List Part)
+      → R.All Sized (pairs parts) → R.All (Apart β) (pairs parts)
+      → (L V : ℝ) × Divides β parts L V × (V ≡ L + R.total (pairs parts) β)
+  unfolding R.total
+  split_of β [] _ _ = (𝟘, 𝟘, (refl, refl), to_≡ (linear tt (reify atom)))
+  split_of β (part ∷ rest) (sized, more) (d, ds) =
+      let (L', V', split, sum) = split_of β rest more ds in
+      let c≡ = of_≡ (excess_is part) in
+      let i = inverse (denominator β (pair part).1) in
+      let one-over = of_≡ (undo _ d) in
+      let i0 : 𝟘 ≤ i = ≤_stable _ _ λ below. linear (one-over & below ✕ d & below) (reify atom) in
+      let x = num (val part.z) * i in
+      (L' + x, V' + real part.k * x,
+        (x, real part.k * x, L', V', linear (sized.0 ✕ i0) (reify atom), refl,
+          to_≡ (linear (multiple (num (val part.z)) one-over & multiple (β * x) c≡) (reify atom)), split, refl, refl),
+        to_≡ (linear (of_≡ sum & multiple x c≡) (reify atom)))
+
+  -- What the code found out of every compound, for the sum's lemmas.
+  found : (M : Maths) (parts : List Part) (lo hi : Float)
+      → All (λ part. sound-says M part lo hi) parts
+      → R.All Sized (pairs parts) × R.All (Apart (real lo)) (pairs parts) × R.All (Apart (real hi)) (pairs parts)
+  found M [] lo hi _ = (tt, tt, tt)
+  found M (part ∷ rest) lo hi (((((z0, z1), c), dl), dh), more) =
+      let (s, a, b) = found M rest lo hi more in
+      let c≡ = of_≡ (excess_is part) in
+      (((linear z0 (reify atom), linear z1 (reify atom), linear (c & c≡) (reify atom)), s),
+        (linear (dl & multiple (real lo) c≡) (reify atom), a), (linear (dh & multiple (real hi) c≡) (reify atom), b))
+
+  residual_is : (M : Maths) (β : Float) (parts : List Part)
+      → R.All (Apart (real β)) (pairs parts)
+      → R.Residual (real β) (pairs parts) (residual-is M β parts)
+  residual_is M β [] _ = refl
+  residual_is M β (part ∷ rest) (d, ds) =
+      let c≡ = of_≡ (excess_is part) in
+      let D = denominator-is M β part in
+      let D0 : D # 𝟘 = inr (by_margin 41 (linear (d & multiple (real β) c≡) (reify atom))) in
+      let law = M.over_law (real part.z * (real part.k - 𝟙)) D D0 in
+      let T = M.over (real part.z * (real part.k - 𝟙)) D in
+      (T, residual-is M β rest,
+        to_≡ (linear (of_≡ law & multiple (T * real β) c≡ & multiple (real part.z) c≡) (reify atom)),
+        residual_is M β rest ds, refl)
+
+  possible : (β : ℝ) (parts : List Part) → Possible β parts → R.All (Positive β) (pairs parts)
+  possible β [] _ = tt
+  possible β (part ∷ rest) (d, ds) =
+      (linear (d & multiple β (of_≡ (excess_is part))) (reify atom), possible β rest ds)
+
+-- If the check passes, then over the real numbers: a split exists, its vapour fraction lies from lo to hi, and there is
+-- no other possible one.
+pub one_split : (M : Maths) (G : Guesses) (parts : List Part) (lo hi : Float)
+    → traps parts lo hi ≡ true
+    → (β : ℝ) × In (real lo) (real hi) β × Splits β parts
+      × ((β' : ℝ) → Possible β' parts → Splits β' parts → β' ≡ β)
+unfolding Splits follows val
+one_split M G parts lo hi passed =
+    let (((((lo≤, hi≤), ab), all), up), down) = traps-ok M G parts lo hi passed in
+    let (sized, da, db) = found M parts lo hi all in
+    let list = pairs parts in
+    let Ra = residual_is M lo parts da in
+    let Rb = residual_is M hi parts db in
+    let pa = positive (real lo) list da in
+    let pb = positive (real hi) list db in
+    let ta = total_is (real lo) list da in
+    let tb = total_is (real hi) list db in
+    let r0 : 𝟘 ≺ residual-is M lo parts = not-≤_of_< _ _ up in
+    let q0 : residual-is M hi parts ≺ 𝟘 = linear (not-≤_of_< _ _ down) (reify atom) in
+    let order : real lo ≤ real hi = linear ab (reify atom) in
+    let start : neg (R.total list (real lo)) ≤ 𝟘 =
+      linear (falls (real lo) (real lo) list _ _ (≤_refl _) sized pa pa ta Ra & r0) (reify atom) in
+    let end : 𝟘 ≤ neg (R.total list (real hi)) =
+      linear (falls (real hi) (real hi) list _ _ (≤_refl _) sized pb pb Rb tb & q0) (reify atom) in
+    let driven : 𝟘 < rat {R = ℝ} (drive list) =
+      strictly {p = Q.𝟘} λ none-left.
+        r0 (linear (flat (real lo) list _ none-left sized pa Ra) (reify atom)) in
+    let lo≤' : real lo ≤± rat ((2 Nat.^ 10) // 1) = linear lo≤ (reify atom) in
+    let hi≤' : real hi ≤± rat ((2 Nat.^ 10) // 1) = linear hi≤ (reify atom) in
+    let strict = rises (real lo) (real hi) list sized da db driven (lo≤', hi≤') in
+    let (β, inside, zero-there) =
+      root (real lo) (real hi) (λ x. neg (R.total list x)) (continuous (real lo) (real hi) list sized da db) strict
+        order start end in
+    let safe = between (real lo) (real hi) β inside list da db in
+    let (L, V, split, sum) = split_of β parts sized safe in
+    let same : V ≡ L = to_≡ (linear (of_≡ sum & of_≡ zero-there) (reify atom)) in
+    (β, inside, (L, subst (λ W. Divides β parts L W) same split),
+      λ β' may (M', split').
+        let ps = possible β' parts may in
+        let R' = residual_of β' parts M' M' split' in
+        let low : real lo ≤ β' = ≤_of_not-≤ _ _ λ k.
+          r0 (linear (falls β' (real lo) list _ _ k sized ps pa R' Ra) (reify atom)) in
+        let high : β' ≤ real hi = ≤_of_not-≤ _ _ λ k.
+          q0 (linear (falls (real hi) β' list _ _ k sized pb ps Rb R') (reify atom)) in
+        let safe' = between (real lo) (real hi) β' (low, high) list da db in
+        let t' = total_is β' list safe' in
+        let zero-here : neg (R.total list β') ≡ 𝟘 = to_≡ (
+            linear
+              (falls β' β' list _ _ (≤_refl _) sized ps ps t' R' & falls β' β' list _ _ (≤_refl _) sized ps ps R' t')
+              (reify atom)) in
+        ≤_antisymm _ _
+          (≤_of_not-lt _ _ λ k. <_irrefl _ (subst₂ ◌<◌ zero-there zero-here (strict _ _ inside (low, high) k)))
+          (≤_of_not-lt _ _ λ k. <_irrefl _ (subst₂ ◌<◌ zero-here zero-there (strict _ _ (low, high) inside k))))

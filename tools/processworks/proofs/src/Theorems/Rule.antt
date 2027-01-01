@@ -1,0 +1,164 @@
+-- The rules that add up curves and step through time: what their constants, as the code has them, are good for.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from Proofs.Base.Floats use real
+from Proofs.Base.Prelude use
+    Float, List, [], abs, ap, atom, follows, linear, multiple, of_≡, refl, square, sym, to_≡, true, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, ≤±-abs, ≤±-mul, 𝟘, 𝟙, ◌&◌,
+    ◌*◌, ◌+◌, ◌-◌, ◌∙◌, ◌∷◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌✕◌
+use Proofs.Code.Near as N
+use Proofs.Code.Rule as C
+from Proofs.Code.Rule use Integral, Node, Stage, adds_up, fourth
+use Proofs.Constants as Constants
+from Proofs.Ieee use Guesses, every, down, up
+from Proofs.Lists use total-add, total-ap, total-scale, total-swap, total-zero
+from Proofs.Maths use Maths
+from Proofs.Meaning.Rule use adds_up-ok, adds_up-says, fourth-ok, times-is
+from Proofs.Base.Reals use bit
+from Proofs.Rounding use real-down
+from Proofs.Sum use All, sum, total
+
+-- ---- The constants pass the checks, worked out with the proofs' own doubles.
+
+mod _ where
+  unfolding
+    adds_up fourth every sum C.moment C.times C.slopes C.second N.add N.sub N.mul N.div N.near N.exact N.known N.within N.size
+
+  -- Gauss and Legendre's rule: every power up to the fifteenth, to within 2⁻⁴⁰.
+  pub gauss_passes : adds_up Constants.gauss Constants.gauss_integrals (down 1 39) ≡ true
+  gauss_passes = refl
+
+  -- The main method for stiff equations: every condition for it to be of fourth order.
+  pub step_passes : adds_up Constants.step Constants.step_integrals (down 1 39) ≡ true
+  step_passes = refl
+
+  pub stages_pass : fourth Constants.stages (down 1 39) ≡ true
+  stages_pass = refl
+
+  -- Its estimate of its own error is none for what a method of third order gets right.
+  pub error_passes : adds_up Constants.error Constants.no_integrals (down 1 39) ≡ true
+  error_passes = refl
+
+  -- The plainer method is of second order.
+  pub plain_passes : adds_up Constants.plain Constants.plain_integrals (down 1 39) ≡ true
+  plain_passes = refl
+
+-- ---- What passing means.
+
+mod _ where
+  unfolding follows total All
+
+  -- A polynomial: the sum of c n · xⁿ over the powers n of a list of integrals.
+  abbrev pub polynomial : Maths → (c : ℕ → ℝ) → List Integral → ℝ → ℝ
+  polynomial M c powers x = total (λ i. c i.n * times-is M x i.n) powers
+
+  -- Its integral, from those of the powers.
+  abbrev pub integral : Maths → (c : ℕ → ℝ) → List Integral → ℝ
+  integral M c powers = total (λ i. c i.n * M.over (real i.above) (real i.under)) powers
+
+  abbrev ruled : Maths → (c : ℕ → ℝ) → List Node → Integral → ℝ
+  ruled M c rule i = c i.n * total (λ (p : Node). real p.w * times-is M (real p.x) i.n) rule
+
+  -- A rule that passes gives the integral of every polynomial in those powers, to within the limit times the sizes of the
+  -- coefficients.
+  pub integrates : (M : Maths) (G : Guesses) (rule : List Node) (powers : List Integral) (limit : Float)
+      → adds_up rule powers limit ≡ true
+      → (c : ℕ → ℝ)
+      → total (λ p. real p.w * polynomial M c powers (real p.x)) rule - integral M c powers
+          ≤± total (λ (i : Integral). abs (c i.n)) powers * real limit
+  integrates M G rule powers limit passed c =
+      linear (of_≡ turned & each powers (adds_up-ok M G rule powers limit passed)) (reify atom)
+    where
+      turned : total (λ p. real p.w * polynomial M c powers (real p.x)) rule ≡ total (ruled M c rule) powers
+      turned =
+          total-ap _ _ rule (λ p. total-scale (real p.w) (λ i. c i.n * times-is M (real p.x) i.n) powers)
+            ∙ total-swap (λ p i. real p.w * (c i.n * times-is M (real p.x) i.n)) rule powers
+            ∙ total-ap _ _ powers (λ i. total-ap _ _ rule (λ p. to_≡ (linear tt (reify atom)))
+              ∙ sym (total-scale (c i.n) (λ p. real p.w * times-is M (real p.x) i.n) rule))
+      each : (list : List Integral) → adds_up-says M rule list limit
+          → total (ruled M c rule) list - integral M c list ≤± total (λ (i : Integral). abs (c i.n)) list * real limit
+      each [] _ = linear tt (reify atom)
+      each (i ∷ rest) (h, more) =
+          let one = ≤±-mul (c i.n) (abs (c i.n)) _ (real limit) (≤±-abs (c i.n)) h in
+          linear (one & each rest more) (reify atom)
+
+-- ---- Steps through time over the real numbers.
+
+mod _ where
+  unfolding follows total
+
+  -- One step of any Runge-Kutta method: each quantity j starts at y j, stage i's slope of it is k i j and weighs b i.
+  abbrev pub after : {S J : Type 0} → List S → (h : ℝ) (b : S → ℝ) (k : S → J → ℝ) (y : J → ℝ) → J → ℝ
+  after stages h b k y j = y j + h * total (λ i. b i * k i j) stages
+
+  -- What the quantities come to (moles of an element, energy, …, each quantity j counting w j times) changes over a step
+  -- by what the stages say came in, weighed as the method weighs them, and by nothing else: no method loses any.
+  pub counts : {S J : Type 0} (stages : List S) (js : List J) (h : ℝ) (b : S → ℝ) (k : S → J → ℝ) (y w : J → ℝ) (came : S → ℝ)
+      → ((i : S) → total (λ j. w j * k i j) js ≡ came i)
+      → total (λ j. w j * after stages h b k y j) js
+          ≡ total (λ j. w j * y j) js + h * total (λ i. b i * came i) stages
+  counts stages js h b k y w came in' =
+      total-ap _ _ js (λ j. to_≡ (linear (multiple h (of_≡ (total-scale (w j) (λ i. b i * k i j) stages))) (reify atom)))
+        ∙ total-add (λ j. w j * y j) (λ j. h * total (λ i. w j * (b i * k i j)) stages) js
+        ∙ ap (λ s. total (λ j. w j * y j) js + s)
+          (sym (total-scale h (λ j. total (λ i. w j * (b i * k i j)) stages) js)
+            ∙ ap (λ s. h * s)
+              (total-swap (λ j i. w j * (b i * k i j)) js stages
+                ∙ total-ap _ _ stages (λ i. total-ap _ _ js (λ j. to_≡ (linear tt (reify atom)))
+                  ∙ sym (total-scale (b i) (λ j. w j * k i j) js)
+                  ∙ ap (λ s. b i * s) (in' i))))
+
+-- ---- The order of a step
+
+mod _ (M : Maths) where
+  abbrev weighed : (s : Stage) (n : ℕ) → ℝ
+  weighed s n = total (λ l. real l.a * times-is M (real l.c) n) s.links
+
+  -- If the check passes: Σⱼ aᵢⱼ = cᵢ and Σⱼ aᵢⱼ cⱼ = cᵢ²/2 for each stage i, and Σᵢ bᵢ Σⱼ aᵢⱼ cⱼ² = 1/12, but for the limit.
+  -- With Σᵢ bᵢ cᵢⁿ = 1/(n + 1) for n from 0 to 3, which `adds_up` checks, these are Butcher's eight conditions for the fourth
+  -- order: Σᵢⱼ bᵢ cᵢ aᵢⱼ cⱼ = Σᵢ bᵢ cᵢ³/2 and the others follow.
+  pub order_conditions : (G : Guesses) (stages : List Stage) (limit : Float)
+      → fourth stages limit ≡ true
+      → All
+          (λ s. (weighed s 0 - real s.c ≤± real limit)
+            × (weighed s 1 - real (down 1 0) * real s.c * real s.c ≤± real limit))
+          stages
+        × (total (λ s. real s.b * weighed s 2) stages - M.over (real (up 1 0)) (real (up 3 2)) ≤± real limit)
+  order_conditions = fourth-ok M
+
+-- ---- The plainer method is stable however stiff the equations are.
+
+mod _ where
+  unfolding follows
+
+  -- For y' = λ y, with h λ = -u + v i, a step multiplies y by (1 + (1 - 2 γ) h λ)/(1 - γ h λ)²: the square of the size of
+  -- the numerator, and of 1 - γ h λ.
+  abbrev pub above : (γ u v : ℝ) → ℝ
+  above γ u v =
+      (𝟙 - (𝟙 - γ - γ) * u) * (𝟙 - (𝟙 - γ - γ) * u) + (𝟙 - γ - γ) * v * ((𝟙 - γ - γ) * v)
+
+  abbrev pub under : (γ u v : ℝ) → ℝ
+  under γ u v = (𝟙 + γ * u) * (𝟙 + γ * u) + γ * v * (γ * v)
+
+  -- Where the real part of h λ isn't over 0, y doesn't grow, if only 1 - 2 γ isn't more than √2 γ but for some κ.
+  steady : (γ u v κ : ℝ) → 𝟘 ≤ u → 𝟘 ≤ γ → 𝟘 ≤ 𝟙 - γ - γ
+      → (𝟙 - γ - γ) * (𝟙 - γ - γ) ≤ (𝟙 + κ) * (γ * γ + γ * γ)
+      → above γ u v ≤ under γ u v * under γ u v + κ * κ
+  steady γ u v κ u0 γ0 c0 h =
+      let c = 𝟙 - γ - γ in
+      let r0 : 𝟘 ≤ u * u + v * v = linear (square u & square v) (reify atom) in
+      let B = γ * γ * (u * u + v * v) in
+      let A0 = γ0 ✕ u0 in
+      let B0 : 𝟘 ≤ B = linear (square γ ✕ r0) (reify atom) in
+      let top : above γ u v ≤ 𝟙 + B + B + κ * (B + B) = linear (c0 ✕ u0 & h ✕ r0) (reify atom) in
+      let low : 𝟙 + B + B + B * B ≤ under γ u v * under γ u v = linear (A0 & A0 ✕ B0 & square (γ * u)) (reify atom) in
+      linear (top & low & square (B - κ)) (reify atom)
+
+  -- So the code's own γ keeps every decaying or swinging solution from growing, but for a part in 10²⁹.
+  pub plain_is_steady : (u v : ℝ) → 𝟘 ≤ u
+      → let γ = real Constants.plain_share in
+        above γ u v ≤ under γ u v * under γ u v + bit 49 * bit 49
+  plain_is_steady u v u0 =
+      let γ = real Constants.plain_share in
+      let is = of_≡ (real-down 2638147582215219 52) in
+      steady γ u v (bit 49) u0 (linear is (reify atom)) (linear is (reify atom))
+        (linear (is & multiple γ is) (reify atom))

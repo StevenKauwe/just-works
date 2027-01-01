@@ -1,0 +1,62 @@
+-- Written from crates/processworks/src/proved/cubic.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from Proofs.Ieee use
+    Bool, Float, Guesses, List, down, eq, every, if_, infinite, le, lt, mag, neg, not, root, true, false, up, ◌&&◌, ◌||◌,
+    ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Code.Split as Split
+use Proofs.Code.Bracket as Bracket
+use Proofs.Code.Linear as Linear
+use Proofs.Code.Phases as Phases
+use Proofs.Code.Rates as Rates
+use Proofs.Code.Curves as Curves
+use Proofs.Code.Activity as Activity
+from Proofs.Sum use sum
+
+pub record Kind : Type 0 where
+  pub x : Float
+  pub a : Float
+  pub tc : Float
+  pub kappa : Float
+  pub b : Float
+
+pub record Other : Type 0 where
+  pub kind : Kind
+  pub left : Float
+
+pub record Among : Type 0 where
+  pub own : Kind
+  pub others : (List Other)
+
+pub record Shape : Type 0 where
+  pub d1 : Float
+  pub d2 : Float
+
+unfoldable pub root_pull : Kind → Float → Near.Near
+root_pull k t = (Near.mul (Near.sqrt (Near.exact (k).a)) (Near.add (Near.exact (up 1 0)) (Near.mul (Near.exact (k).kappa) (Near.sub (Near.exact (up 1 0)) (Near.sqrt (Near.div (Near.exact t) (Near.exact (k).tc)))))))
+
+unfoldable pub attraction : Among → Float → Near.Near
+attraction i t = (Near.mul (Near.mul (Near.exact (up 1 1)) (root_pull (i).own t)) (sum (λ (j : Other). (Near.mul (Near.mul (Near.exact ((j).kind).x) (root_pull (j).kind t)) (Near.exact (j).left))) (i).others))
+
+unfoldable pub attractions : (List Among) → Float → Near.Near
+attractions all t = (Near.mul (Near.exact (down 1 0)) (sum (λ (i : Among). (Near.mul (Near.exact ((i).own).x) (attraction i t))) all))
+
+unfoldable pub volumes : (List Among) → Near.Near
+volumes all = (sum (λ (i : Among). (Near.mul (Near.exact ((i).own).x) (Near.exact ((i).own).b))) all)
+
+unfoldable pub pressure : (List Among) → Shape → Float → Float → Near.Near
+pressure all shape t v = (let b = (volumes all) in (Near.sub (Near.div (Near.mul (Near.exact Rates.R) (Near.exact t)) (Near.sub (Near.exact v) b)) (Near.div (attractions all t) (Near.mul (Near.add (Near.exact v) (Near.mul (Near.exact (shape).d1) b)) (Near.add (Near.exact v) (Near.mul (Near.exact (shape).d2) b))))))
+
+unfoldable pub fits : (List Among) → Shape → Float → Float → Float → Float → Bool
+fits all shape t v p limit = (Near.within (Near.sub (pressure all shape t v) (Near.exact p)) limit)
+
+unfoldable pub stretch : (G : Guesses) → (List Among) → Shape → Float → Near.Near
+stretch G all shape v = (let b = (volumes all) in (Near.div (Near.ln G (Near.div (Near.add (Near.exact v) (Near.mul (Near.exact (shape).d1) b)) (Near.add (Near.exact v) (Near.mul (Near.exact (shape).d2) b)))) (Near.mul (Near.mul (Near.exact Rates.R) b) (Near.sub (Near.exact (shape).d1) (Near.exact (shape).d2)))))
+
+unfoldable pub stretch_by_b : (G : Guesses) → (List Among) → Shape → Float → Near.Near
+stretch_by_b G all shape v = (let b = (volumes all) in (Near.div (Near.sub (Near.div (Near.exact v) (Near.mul (Near.mul (Near.exact Rates.R) (Near.add (Near.exact v) (Near.mul (Near.exact (shape).d1) b))) (Near.add (Near.exact v) (Near.mul (Near.exact (shape).d2) b)))) (stretch G all shape v)) b))
+
+unfoldable pub ln_phi : (G : Guesses) → (List Among) → Among → Shape → Float → Float → Float → Near.Near
+ln_phi G all i shape t v p = (let b = (volumes all) in let by_b = (Near.sub (Near.div (Near.exact (up 1 0)) (Near.sub (Near.exact v) b)) (Near.div (Near.mul (attractions all t) (stretch_by_b G all shape v)) (Near.exact t))) in (Near.sub (Near.sub (Near.add (Near.minus (Near.ln G (Near.sub (Near.exact (up 1 0)) (Near.div b (Near.exact v))))) (Near.mul (Near.exact ((i).own).b) by_b)) (Near.div (Near.mul (stretch G all shape v) (attraction i t)) (Near.exact t))) (Near.ln G (Near.div (Near.mul (Near.exact p) (Near.exact v)) (Near.mul (Near.exact Rates.R) (Near.exact t))))))

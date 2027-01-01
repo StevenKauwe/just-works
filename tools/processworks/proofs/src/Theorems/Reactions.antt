@@ -1,0 +1,41 @@
+-- What reactions in equilibrium have in common, once the checks of them have passed.
+
+from Proofs.Base.Floats use real
+from Proofs.Base.Prelude use
+    Float, List, true, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, ◌*◌, ◌+◌, ◌≡◌, neg, refl
+from Proofs.Code.Rates use Order, R, Taking, rate, settled
+from Proofs.Ieee use Guesses
+from Proofs.Maths use Maths
+from Proofs.Meaning.Rates use rate-ok, settled-ok
+from Proofs.Near use Sound
+from Proofs.Sum use total
+from Proofs.Theorems.Phases use Same, same_of_ln
+from reals.Analysis.Exp use exp
+
+mod _ (M : Maths) (G : Guesses) where
+  -- x to the power y.
+  abbrev pub power : (x y : ℝ) → ℝ
+  power x y = exp (y * M.ln x)
+
+  -- The product of the activities, each to the power of how many are made of it.
+  abbrev pub quotient : List Taking → ℝ
+  quotient all = exp (total (λ s. real s.number * real s.ln_activity) all)
+
+  -- exp(-ΔG/(R T)), where ΔG is the sum of the standard potentials of what is made less those of what is used up.
+  abbrev pub equilibrium_constant : List Taking → (t : Float) → ℝ
+  equilibrium_constant all t =
+      exp (M.over (neg (total (λ s. real s.number * real s.potential) all)) (real R * real t))
+
+  -- If the check passes, the activities' quotient is the equilibrium constant, but for a factor of exp (± limit).
+  pub at_equilibrium : (all : List Taking) (t limit : Float)
+      → settled all t limit ≡ true
+      → Same (real limit) (quotient all) (equilibrium_constant all t)
+  at_equilibrium all t limit passed = same_of_ln M _ _ _ _ _ refl refl (settled-ok M G all t limit passed)
+
+  -- Arrhenius' law and the law of mass action: k Tⁿ exp(-E/(R T)) times the amounts to the powers of their orders.
+  pub mass_action : (k n energy t : Float) (orders : List Order)
+      → Sound
+          (real k * power (real t) (real n) * exp (M.over (neg (real energy)) (real R * real t))
+            * exp (total (λ o. real o.order * M.ln (real o.amount)) orders))
+          (rate G k n energy t orders)
+  mass_action = rate-ok M G

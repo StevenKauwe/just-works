@@ -104,7 +104,8 @@ impl Flowsheet {
 }
 
 impl Solution {
-    /// The whole solution, in SI: `streams` and `units` by name, `specs`, `loops` and `balance`. An expression's
+    /// The whole solution, in SI: `streams` and `units` by name, `specs`, `loops`, `balance` and
+    /// `certificate`. An expression's
     /// paths lead into `streams` and `units`.
     pub fn to_json(&self) -> Value {
         let sheet = &self.sheet;
@@ -159,6 +160,7 @@ impl Solution {
             "specs": specs,
             "loops": loops,
             "balance": {"mass": self.mass_error, "energy": self.energy_error},
+            "certificate": self.certificate(),
         });
         if let Some(oils) = crate::oil::to_json(sheet.model.compounds()) {
             out["oils"] = oils;

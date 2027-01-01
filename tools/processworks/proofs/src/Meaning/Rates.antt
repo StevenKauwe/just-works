@@ -1,0 +1,53 @@
+-- Written from crates/processworks/src/proved/rates.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ
+from Proofs.Words use
+    real, neg, abs, abs_ok, powf_ok, suc, zero, refl, sqrt, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤±◌, ◌≤◌, exp_ok, ln_ok, Bool, Float, Guesses, List, down, every, if_, infinite, le, lt, mag, not, root, true, false, up, ◌&&◌, ◌||◌, ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌, Maths, Sound, add_ok, div_ok, exact_ok, minus_ok, mul_ok, nonnegative_ok, positive_ok, sqrt_ok, sub_ok, within_ok, both, All, every_ok, if_ok, sum, sum_ok, total, exp, both_ok
+from Proofs.Code.Rates use Order, Taking, R, constant, powers, rate, ln_k, settled
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Meaning.Balance as Balanceᵐ
+use Proofs.Code.Split as Split
+use Proofs.Meaning.Split as Splitᵐ
+use Proofs.Code.Bracket as Bracket
+use Proofs.Meaning.Bracket as Bracketᵐ
+use Proofs.Code.Linear as Linear
+use Proofs.Meaning.Linear as Linearᵐ
+use Proofs.Code.Phases as Phases
+use Proofs.Meaning.Phases as Phasesᵐ
+use Proofs.Code.Rates as Rates
+
+abbrev pub constant-is : (M : Maths) → Float → Float → Float → Float → ℝ
+constant-is M k n energy t = (((real k) * (exp ((real n) * M.ln (real t)))) * (exp (M.over (neg (real energy)) ((real R) * (real t)))))
+
+pub constant-ok : (M : Maths) (G : Guesses) → (k : Float) → (n : Float) → (energy : Float) → (t : Float) → Sound (constant-is M k n energy t) (Rates.constant G k n energy t)
+unfolding Rates.constant
+constant-ok M G k n energy t = (mul_ok (mul_ok (exact_ok k) (powf_ok M G (exact_ok t) (exact_ok n))) (exp_ok M G (div_ok M (minus_ok (exact_ok energy)) (mul_ok (exact_ok R) (exact_ok t)))))
+
+abbrev pub powers-is : (M : Maths) → (List Rates.Order) → ℝ
+powers-is M orders = (total (λ (o : Rates.Order). ((real (o).order) * (M.ln (real (o).amount)))) orders)
+
+pub powers-ok : (M : Maths) (G : Guesses) → (orders : (List Rates.Order)) → Sound (powers-is M orders) (Rates.powers G orders)
+unfolding Rates.powers
+powers-ok M G orders = (sum_ok (λ (o : Rates.Order). (mul_ok (exact_ok (o).order) (ln_ok M G (exact_ok (o).amount)))) orders)
+
+abbrev pub rate-is : (M : Maths) → Float → Float → Float → Float → (List Rates.Order) → ℝ
+rate-is M k n energy t orders = ((constant-is M k n energy t) * (exp (powers-is M orders)))
+
+pub rate-ok : (M : Maths) (G : Guesses) → (k : Float) → (n : Float) → (energy : Float) → (t : Float) → (orders : (List Rates.Order)) → Sound (rate-is M k n energy t orders) (Rates.rate G k n energy t orders)
+unfolding Rates.rate
+rate-ok M G k n energy t orders = (mul_ok (constant-ok M G k n energy t) (exp_ok M G (powers-ok M G orders)))
+
+abbrev pub ln_k-is : (M : Maths) → (List Rates.Taking) → Float → ℝ
+ln_k-is M all t = (M.over (neg (total (λ (s : Rates.Taking). ((real (s).number) * (real (s).potential))) all)) ((real R) * (real t)))
+
+pub ln_k-ok : (M : Maths) (G : Guesses) → (all : (List Rates.Taking)) → (t : Float) → Sound (ln_k-is M all t) (Rates.ln_k all t)
+unfolding Rates.ln_k
+ln_k-ok M G all t = (div_ok M (minus_ok (sum_ok (λ (s : Rates.Taking). (mul_ok (exact_ok (s).number) (exact_ok (s).potential))) all)) (mul_ok (exact_ok R) (exact_ok t)))
+
+abbrev pub settled-says : (M : Maths) → (List Rates.Taking) → Float → Float → Type 0
+settled-says M all t limit = (((total (λ (s : Rates.Taking). ((real (s).number) * (real (s).ln_activity))) all) - (ln_k-is M all t)) ≤± real limit)
+
+pub settled-ok : (M : Maths) (G : Guesses) → (all : (List Rates.Taking)) → (t : Float) → (limit : Float) → Rates.settled all t limit ≡ true → settled-says M all t limit
+unfolding Rates.settled
+settled-ok M G all t limit = (within_ok (sub_ok (sum_ok (λ (s : Rates.Taking). (mul_ok (exact_ok (s).number) (exact_ok (s).ln_activity))) all) (ln_k-ok M G all t)) limit)

@@ -25,6 +25,7 @@
 //! model with options is an object, `{"kind": "pr", "pairs": [{"of": ["benzene", "toluene"], "k": 0.01}]}`. Each spec
 //! changes one number of a feed or unit until a result (an [`Expression`]) comes to what is asked.
 
+mod certificate;
 pub(crate) mod file;
 mod graph;
 mod loops;
@@ -33,6 +34,7 @@ mod solve;
 #[cfg(test)]
 mod tests;
 
+pub use certificate::{Certificate, Kept, StreamBounds, UnitBounds};
 pub use file::Amount;
 pub use solve::{LoopReport, Progress, Solution};
 

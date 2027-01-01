@@ -1,0 +1,17 @@
+-- The words in which the generated files say what the code means.
+
+pub from Proofs.Base.Floats use real
+pub from Proofs.Base.Prelude use abs, neg, refl, suc, zero, sqrt, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤±◌, ◌≤◌
+pub from Proofs.Exponential use exp_ok, ln_ok, powf_ok
+pub from Proofs.Ieee use
+    Bool, Float, Guesses, List, down, every, if_, infinite, le, lt, mag, not, root, true, false, up, ◌&&◌, ◌||◌, ◌⊕◌, ◌⊖◌,
+    ◌⊗◌, ◌⊘◌
+pub from Proofs.Maths use Maths
+pub from Proofs.Near use
+    Sound, abs_ok, add_ok, div_ok, exact_ok, minus_ok, mul_ok, nonnegative_ok, positive_ok, sqrt_ok, sub_ok, within_ok
+pub from Proofs.Rounding use both
+pub from Proofs.Sum use All, every_ok, if_ok, sum, sum_ok, total
+pub from reals.Analysis.Exp use exp
+
+pub both_ok : {a b : Bool} {P Q : Type 0} → (a ≡ true → P) → (b ≡ true → Q) → a && b ≡ true → P × Q
+both_ok {a} {b} p q h = let (x, y) = both a b h in (p x, q y)

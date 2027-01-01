@@ -1,0 +1,83 @@
+-- Sums over lists of real numbers.
+
+from Proofs.Base.Prelude use
+    List, [], abs, ap, atom, follows, linear, max, max-le, of_≡, refl, sym, to_≡, ℝ, ℝ_field, ≤_refl, ≤_trans, ≤±-abs, ≤±-mul, 𝟘,
+    ◌&◌, ◌*◌, ◌+◌, ◌-◌, ◌∙◌, ◌∷◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌✕◌
+from Proofs.Sum use All, total
+
+unfoldable pub map : {A B : Type 0} → (A → B) → List A → List B
+map f [] = []
+map f (x ∷ rest) = f x ∷ map f rest
+
+mod _ where
+  unfolding follows total map All
+
+  pub total-map : {A B : Type 0} (f : B → ℝ) (g : A → B) (l : List A) → total f (map g l) ≡ total (λ x. f (g x)) l
+  total-map f g [] = refl
+  total-map f g (x ∷ l) = ap (λ s. s + f (g x)) (total-map f g l)
+
+  pub total-ap : {A : Type 0} (f g : A → ℝ) (l : List A) → ((x : A) → f x ≡ g x) → total f l ≡ total g l
+  total-ap f g [] h = refl
+  total-ap f g (x ∷ l) h = to_≡ (linear (of_≡ (total-ap f g l h) & of_≡ (h x)) (reify atom))
+
+  pub all-map : {A B : Type 0} (P : B → Type 0) (g : A → B) (l : List A) → All P (map g l) → All (λ x. P (g x)) l
+  all-map P g [] _ = tt
+  all-map P g (x ∷ l) (h, more) = (h, all-map P g l more)
+
+  pub all-with : {A : Type 0} {P Q R : A → Type 0} → ((x : A) → P x → Q x → R x) → (l : List A) → All P l → All Q l → All R l
+  all-with f [] _ _ = tt
+  all-with f (x ∷ l) (p, ps) (q, qs) = (f x p q, all-with f l ps qs)
+
+  pub total-scale : {A : Type 0} (c : ℝ) (f : A → ℝ) (l : List A) → c * total f l ≡ total (λ x. c * f x) l
+  total-scale c f [] = to_≡ (linear tt (reify atom))
+  total-scale c f (x ∷ l) = to_≡ (linear (of_≡ (total-scale c f l)) (reify atom))
+
+  pub total-sub : {A : Type 0} (f g : A → ℝ) (l : List A) → total (λ x. f x - g x) l ≡ total f l - total g l
+  total-sub f g [] = to_≡ (linear tt (reify atom))
+  total-sub f g (x ∷ l) = to_≡ (linear (of_≡ (total-sub f g l)) (reify atom))
+
+  pub total-add : {A : Type 0} (f g : A → ℝ) (l : List A) → total (λ x. f x + g x) l ≡ total f l + total g l
+  total-add f g [] = to_≡ (linear tt (reify atom))
+  total-add f g (x ∷ l) = to_≡ (linear (of_≡ (total-add f g l)) (reify atom))
+
+  pub total-zero : {A : Type 0} (l : List A) → total (λ (x : A). 𝟘) l ≡ 𝟘
+  total-zero [] = refl
+  total-zero (x ∷ l) = to_≡ (linear (of_≡ (total-zero l)) (reify atom))
+
+  -- The order of two sums doesn't matter.
+  pub total-swap : {A B : Type 0} (f : A → B → ℝ) (l : List A) (k : List B)
+      → total (λ x. total (f x) k) l ≡ total (λ y. total (λ x. f x y) l) k
+  total-swap f [] k = sym (total-zero k)
+  total-swap f (x ∷ l) k =
+      ap (λ s. s + total (f x) k) (total-swap f l k) ∙ sym (total-add (λ y. total (λ x. f x y) l) (f x) k)
+
+  -- A sum of products, where the second factors are at most E in size.
+  pub sized : {A : Type 0} (d e : A → ℝ) (E : ℝ) (l : List A)
+      → All (λ x. abs (e x) ≤ E) l → total (λ x. d x * e x) l ≤± total (λ x. abs (d x)) l * E
+  sized d e E [] _ = linear tt (reify atom)
+  sized d e E (x ∷ l) (h, more) =
+      let D = ≤±-abs (d x) in
+      let D0 : 𝟘 ≤ abs (d x) = linear D (reify atom) in
+      let e± : e x ≤± E = linear (≤±-abs (e x) & h) (reify atom) in
+      let E0 : 𝟘 ≤ E = linear e± (reify atom) in
+      let one = ≤±-mul (d x) (abs (d x)) (e x) E D e± in
+      linear (one & sized d e E l more) (reify atom)
+
+  -- The largest size there is.
+  pub largest : {A : Type 0} → (A → ℝ) → List A → ℝ
+  largest e [] = 𝟘
+  largest e (x ∷ l) = max (largest e l) (abs (e x))
+
+  pub largest_is : {A : Type 0} (e : A → ℝ) (l : List A) → (𝟘 ≤ largest e l) × All (λ x. abs (e x) ≤ largest e l) l
+  unfolding largest
+  largest_is e [] = (≤_refl _, tt)
+  largest_is e (x ∷ l) =
+      let (pos, all) = largest_is e l in
+      let (rest, this) = (max-le (largest e l) (abs (e x)) _).0 (≤_refl _) in
+      (≤_trans _ _ _ pos rest, (this, all-with (λ y h _. ≤_trans _ _ _ h rest) l all all))
+
+  pub largest_least : {A : Type 0} (e : A → ℝ) (B : ℝ) → 𝟘 ≤ B → (l : List A) → All (λ x. abs (e x) ≤ B) l → largest e l ≤ B
+  unfolding largest
+  largest_least e B pos [] _ = pos
+  largest_least e B pos (x ∷ l) (h, more) = (max-le _ _ B).1 (largest_least e B pos l more, h)
+

@@ -1,5 +1,7 @@
 //! The few numerical methods everything shares.
 
+use crate::proved::bracket;
+use crate::proved::tables::GAUSS;
 use crate::{Error, Result};
 
 /// Solve the `n` by `n` system `a x = b` in place (row by row; `b` becomes `x`), by elimination with partial pivoting.
@@ -95,99 +97,55 @@ pub fn solve_convex(a: &mut [f64], b: &mut [f64]) -> bool {
     b.iter().all(|x| x.is_finite())
 }
 
-/// The root of `f` between `a` and `b`, where it changes sign, to within `tol` (Brent's method).
+/// The root of `f` between `a` and `b`, where it changes sign, to within `tol` (Brent's method). That each step keeps the
+/// sign change between its ends is proved: see [`crate::proved::bracket`].
 pub fn root(
     what: &str,
-    mut a: f64,
-    mut b: f64,
+    a: f64,
+    b: f64,
     tol: f64,
     mut f: impl FnMut(f64) -> Result<f64>,
 ) -> Result<f64> {
-    let (mut fa, mut fb) = (f(a)?, f(b)?);
+    let (fa, fb) = (f(a)?, f(b)?);
     if fa == 0.0 {
         return Ok(a);
     }
     if fb == 0.0 {
         return Ok(b);
     }
-    if fa.signum() == fb.signum() || !fa.is_finite() || !fb.is_finite() {
+    if !bracket::opposite(fa, fb) || !fa.is_finite() || !fb.is_finite() {
         return Err(Error::no_convergence(
             format!("{what}: no root between {a:.6} and {b:.6}"),
             fa.abs().min(fb.abs()),
         ));
     }
-    let (mut c, mut fc) = (a, fa);
-    let mut d = b - a;
-    let mut e = d;
+    let mut at = bracket::bracket(a, b, fa, fb);
     for _ in 0..200 {
-        if fb.signum() == fc.signum() {
-            (c, fc) = (a, fa);
-            d = b - a;
-            e = d;
+        if at.fb == 0.0 {
+            return Ok(at.b);
         }
-        if fc.abs() < fb.abs() {
-            (a, b, c) = (b, c, b);
-            (fa, fb, fc) = (fb, fc, fb);
+        at = bracket::ready(at);
+        if bracket::closed(at, tol) {
+            return Ok(at.b);
         }
-        let tol1 = 2.0 * f64::EPSILON * b.abs() + 0.5 * tol;
-        let m = 0.5 * (c - b);
-        if m.abs() <= tol1 || fb == 0.0 {
-            return Ok(b);
+        at = bracket::next(at, tol);
+        at = bracket::told(at, f(at.b)?);
+        if at.fb.is_nan() {
+            break;
         }
-        if e.abs() >= tol1 && fa.abs() > fb.abs() {
-            let s = fb / fa;
-            let (mut p, mut q) = if a == c {
-                (2.0 * m * s, 1.0 - s)
-            } else {
-                let (q, r) = (fa / fc, fb / fc);
-                (
-                    s * (2.0 * m * q * (q - r) - (b - a) * (r - 1.0)),
-                    (q - 1.0) * (r - 1.0) * (s - 1.0),
-                )
-            };
-            if p > 0.0 {
-                q = -q;
-            }
-            p = p.abs();
-            if 2.0 * p < (3.0 * m * q - (tol1 * q).abs()).min((e * q).abs()) {
-                e = d;
-                d = p / q;
-            } else {
-                d = m;
-                e = m;
-            }
-        } else {
-            d = m;
-            e = m;
-        }
-        (a, fa) = (b, fb);
-        b += if d.abs() > tol1 { d } else { tol1.copysign(m) };
-        fb = f(b)?;
     }
-    Err(Error::no_convergence(what, fb.abs()))
+    Err(Error::no_convergence(what, at.fb.abs()))
 }
 
 /// `∫ f` from `a` to `b` by Gauss and Legendre's rule with 8 points on each of 4 panels.
 pub fn gauss(a: f64, b: f64, f: impl Fn(f64) -> f64) -> f64 {
-    const X: [f64; 4] = [
-        0.183_434_642_495_649_8,
-        0.525_532_409_916_329,
-        0.796_666_477_413_626_7,
-        0.960_289_856_497_536_3,
-    ];
-    const W: [f64; 4] = [
-        0.362_683_783_378_362,
-        0.313_706_645_877_887_3,
-        0.222_381_034_453_374_48,
-        0.101_228_536_290_376_26,
-    ];
     let h = (b - a) / 8.0;
     (0..4)
         .map(|k| {
             let mid = a + h * f64::from(2 * k + 1);
-            X.iter()
-                .zip(W)
-                .map(|(x, w)| w * (f(mid - h * x) + f(mid + h * x)))
+            GAUSS
+                .iter()
+                .map(|[x, w]| w * (f(mid - h * x) + f(mid + h * x)))
                 .sum::<f64>()
         })
         .sum::<f64>()

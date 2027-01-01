@@ -1,0 +1,86 @@
+-- Written from crates/processworks/src/proved/tables.rs by `just processworks prove`: change that, not this.
+
+from Proofs.Code.Rule use Integral, Node, Stage
+from Proofs.Ieee use Float, down, up
+from RattleIeee.Float use neg
+from std.List use List, [], ◌∷◌
+
+abbrev pub gauss : List Node
+gauss = (
+    record { x = (neg (down 6608929500721989 54)); w = (down 6533530206704451 53) } ∷ 
+    record { x = (down 6608929500721989 54); w = (down 6533530206704451 53) } ∷ 
+    record { x = (neg (down 1183393782735149 50)); w = (down 2825618266958603 52) } ∷ 
+    record { x = (down 1183393782735149 50); w = (down 2825618266958603 52) } ∷ 
+    record { x = (neg (down 3587866850818575 51)); w = (down 4006060575593931 53) } ∷ 
+    record { x = (down 3587866850818575 51); w = (down 4006060575593931 53) } ∷ 
+    record { x = (neg (down 8649522079779943 52)); w = (down 1823571193266397 53) } ∷ 
+    record { x = (down 8649522079779943 52); w = (down 1823571193266397 53) } ∷ [])
+
+abbrev pub gauss_integrals : List Integral
+gauss_integrals = (
+    record { n = 0; above = (up 1 1); under = (up 1 0) } ∷ 
+    record { n = 1; above = (up 0 0); under = (up 1 1) } ∷ 
+    record { n = 2; above = (up 1 1); under = (up 3 0) } ∷ 
+    record { n = 3; above = (up 0 0); under = (up 1 2) } ∷ 
+    record { n = 4; above = (up 1 1); under = (up 5 0) } ∷ 
+    record { n = 5; above = (up 0 0); under = (up 3 1) } ∷ 
+    record { n = 6; above = (up 1 1); under = (up 7 0) } ∷ 
+    record { n = 7; above = (up 0 0); under = (up 1 3) } ∷ 
+    record { n = 8; above = (up 1 1); under = (up 9 0) } ∷ 
+    record { n = 9; above = (up 0 0); under = (up 5 1) } ∷ 
+    record { n = 10; above = (up 1 1); under = (up 11 0) } ∷ 
+    record { n = 11; above = (up 0 0); under = (up 3 2) } ∷ 
+    record { n = 12; above = (up 1 1); under = (up 13 0) } ∷ 
+    record { n = 13; above = (up 0 0); under = (up 7 1) } ∷ 
+    record { n = 14; above = (up 1 1); under = (up 15 0) } ∷ 
+    record { n = 15; above = (up 0 0); under = (up 1 4) } ∷ [])
+
+abbrev pub step : List Node
+step = (
+    record { x = (up 0 0); w = (down 5689534144366659 54) } ∷ 
+    record { x = (down 1 0); w = (up 0 0) } ∷ 
+    record { x = (down 5980780305148019 53); w = (down 1682174989903997 52) } ∷ 
+    record { x = (down 5584463537939415 52); w = (down 3064993610356411 51) } ∷ 
+    record { x = (down 7656119366529843 52); w = (neg (down 2479146305652739 52)) } ∷ 
+    record { x = (up 1 0); w = (down 1 1) } ∷ [])
+
+abbrev pub step_integrals : List Integral
+step_integrals = (
+    record { n = 0; above = (up 1 0); under = (up 1 0) } ∷ 
+    record { n = 1; above = (up 1 0); under = (up 1 1) } ∷ 
+    record { n = 2; above = (up 1 0); under = (up 3 0) } ∷ 
+    record { n = 3; above = (up 1 0); under = (up 1 2) } ∷ [])
+
+abbrev pub stages : List Stage
+stages = (
+    record { b = (down 5689534144366659 54); c = (up 0 0); links = ([]) } ∷ 
+    record { b = (up 0 0); c = (down 1 0); links = (record { a = (down 1 1); c = (up 0 0) } ∷ record { a = (down 1 1); c = (down 1 0) } ∷ []) } ∷ 
+    record { b = (down 1682174989903997 52); c = (down 5980780305148019 53); links = (record { a = (down 1240975884521195 52); c = (up 0 0) } ∷ record { a = (neg (down 8038168730118937 56)); c = (down 1 0) } ∷ record { a = (down 1 1); c = (down 5980780305148019 53) } ∷ []) } ∷ 
+    record { b = (down 3064993610356411 51); c = (down 5584463537939415 52); links = (record { a = (down 2605546143772613 53); c = (up 0 0) } ∷ record { a = (neg (down 4033998622735295 53)); c = (down 1 0) } ∷ record { a = (down 1011722490933877 50); c = (down 5980780305148019 53) } ∷ record { a = (down 1 1); c = (down 5584463537939415 52) } ∷ []) } ∷ 
+    record { b = (neg (down 2479146305652739 52)); c = (down 7656119366529843 52); links = (record { a = (down 3540145758253925 54); c = (up 0 0) } ∷ record { a = (neg (down 1332039215767915 50)); c = (down 1 0) } ∷ record { a = (down 7296921752292247 52); c = (down 5980780305148019 53) } ∷ record { a = (down 1275259112030263 51); c = (down 5584463537939415 52) } ∷ record { a = (down 1 1); c = (down 7656119366529843 52) } ∷ []) } ∷ 
+    record { b = (down 1 1); c = (up 1 0); links = (record { a = (down 5689534144366659 54); c = (up 0 0) } ∷ record { a = (up 0 0); c = (down 1 0) } ∷ record { a = (down 1682174989903997 52); c = (down 5980780305148019 53) } ∷ record { a = (down 3064993610356411 51); c = (down 5584463537939415 52) } ∷ record { a = (neg (down 2479146305652739 52)); c = (down 7656119366529843 52) } ∷ record { a = (down 1 1); c = (up 1 0) } ∷ []) } ∷ [])
+
+abbrev pub error : List Node
+error = (
+    record { x = (up 0 0); w = (down 7389061006751533 60) } ∷ 
+    record { x = (down 1 0); w = (up 0 0) } ∷ 
+    record { x = (down 5980780305148019 53); w = (neg (down 1410167770573345 58)) } ∷ 
+    record { x = (down 5584463537939415 52); w = (neg (down 1547802590517491 55)) } ∷ 
+    record { x = (down 7656119366529843 52); w = (down 1583352789261785 54) } ∷ 
+    record { x = (up 1 0); w = (neg (down 418385043286349 53)) } ∷ [])
+
+abbrev pub no_integrals : List Integral
+no_integrals = (record { n = 0; above = (up 0 0); under = (up 1 0) } ∷ record { n = 1; above = (up 0 0); under = (up 1 0) } ∷ record { n = 2; above = (up 0 0); under = (up 1 0) } ∷ [])
+
+abbrev pub plain : List Node
+plain = (
+    record { x = (down 2638147582215219 52); w = (down 6369051672525773 52) } ∷ 
+    record { x = (up 1 0); w = (down 2638147582215219 52) } ∷ [])
+
+abbrev pub plain_integrals : List Integral
+plain_integrals = (
+    record { n = 0; above = (up 1 0); under = (up 1 0) } ∷ 
+    record { n = 1; above = (up 1 0); under = (up 1 1) } ∷ [])
+
+abbrev pub plain_share : Float
+plain_share = (down 2638147582215219 52)

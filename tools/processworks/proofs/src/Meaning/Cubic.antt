@@ -1,0 +1,87 @@
+-- Written from crates/processworks/src/proved/cubic.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ
+from Proofs.Words use
+    real, neg, abs, abs_ok, powf_ok, suc, zero, refl, sqrt, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤±◌, ◌≤◌, exp_ok, ln_ok, Bool, Float, Guesses, List, down, every, if_, infinite, le, lt, mag, not, root, true, false, up, ◌&&◌, ◌||◌, ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌, Maths, Sound, add_ok, div_ok, exact_ok, minus_ok, mul_ok, nonnegative_ok, positive_ok, sqrt_ok, sub_ok, within_ok, both, All, every_ok, if_ok, sum, sum_ok, total, exp, both_ok
+from Proofs.Code.Cubic use Kind, Other, Among, Shape, root_pull, attraction, attractions, volumes, pressure, fits, stretch, stretch_by_b, ln_phi
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Meaning.Balance as Balanceᵐ
+use Proofs.Code.Split as Split
+use Proofs.Meaning.Split as Splitᵐ
+use Proofs.Code.Bracket as Bracket
+use Proofs.Meaning.Bracket as Bracketᵐ
+use Proofs.Code.Linear as Linear
+use Proofs.Meaning.Linear as Linearᵐ
+use Proofs.Code.Phases as Phases
+use Proofs.Meaning.Phases as Phasesᵐ
+use Proofs.Code.Rates as Rates
+use Proofs.Meaning.Rates as Ratesᵐ
+use Proofs.Code.Curves as Curves
+use Proofs.Meaning.Curves as Curvesᵐ
+use Proofs.Code.Activity as Activity
+use Proofs.Meaning.Activity as Activityᵐ
+use Proofs.Code.Cubic as Cubic
+
+abbrev pub root_pull-is : (M : Maths) → Cubic.Kind → Float → ℝ
+root_pull-is M k t = ((sqrt (real (k).a)) * ((real (up 1 0)) + ((real (k).kappa) * ((real (up 1 0)) - (sqrt (M.over (real t) (real (k).tc)))))))
+
+pub root_pull-ok : (M : Maths) (G : Guesses) → (k : Cubic.Kind) → (t : Float) → Sound (root_pull-is M k t) (Cubic.root_pull k t)
+unfolding Cubic.root_pull
+root_pull-ok M G k t = (mul_ok (sqrt_ok (exact_ok (k).a)) (add_ok (exact_ok (up 1 0)) (mul_ok (exact_ok (k).kappa) (sub_ok (exact_ok (up 1 0)) (sqrt_ok (div_ok M (exact_ok t) (exact_ok (k).tc)))))))
+
+abbrev pub attraction-is : (M : Maths) → Cubic.Among → Float → ℝ
+attraction-is M i t = (((real (up 1 1)) * (root_pull-is M (i).own t)) * (total (λ (j : Cubic.Other). (((real ((j).kind).x) * (root_pull-is M (j).kind t)) * (real (j).left))) (i).others))
+
+pub attraction-ok : (M : Maths) (G : Guesses) → (i : Cubic.Among) → (t : Float) → Sound (attraction-is M i t) (Cubic.attraction i t)
+unfolding Cubic.attraction
+attraction-ok M G i t = (mul_ok (mul_ok (exact_ok (up 1 1)) (root_pull-ok M G (i).own t)) (sum_ok (λ (j : Cubic.Other). (mul_ok (mul_ok (exact_ok ((j).kind).x) (root_pull-ok M G (j).kind t)) (exact_ok (j).left))) (i).others))
+
+abbrev pub attractions-is : (M : Maths) → (List Cubic.Among) → Float → ℝ
+attractions-is M all t = ((real (down 1 0)) * (total (λ (i : Cubic.Among). ((real ((i).own).x) * (attraction-is M i t))) all))
+
+pub attractions-ok : (M : Maths) (G : Guesses) → (all : (List Cubic.Among)) → (t : Float) → Sound (attractions-is M all t) (Cubic.attractions all t)
+unfolding Cubic.attractions
+attractions-ok M G all t = (mul_ok (exact_ok (down 1 0)) (sum_ok (λ (i : Cubic.Among). (mul_ok (exact_ok ((i).own).x) (attraction-ok M G i t))) all))
+
+abbrev pub volumes-is : (M : Maths) → (List Cubic.Among) → ℝ
+volumes-is M all = (total (λ (i : Cubic.Among). ((real ((i).own).x) * (real ((i).own).b))) all)
+
+pub volumes-ok : (M : Maths) (G : Guesses) → (all : (List Cubic.Among)) → Sound (volumes-is M all) (Cubic.volumes all)
+unfolding Cubic.volumes
+volumes-ok M G all = (sum_ok (λ (i : Cubic.Among). (mul_ok (exact_ok ((i).own).x) (exact_ok ((i).own).b))) all)
+
+abbrev pub pressure-is : (M : Maths) → (List Cubic.Among) → Cubic.Shape → Float → Float → ℝ
+pressure-is M all shape t v = (let bʳ = (volumes-is M all) in ((M.over ((real Rates.R) * (real t)) ((real v) - bʳ)) - (M.over (attractions-is M all t) (((real v) + ((real (shape).d1) * bʳ)) * ((real v) + ((real (shape).d2) * bʳ))))))
+
+pub pressure-ok : (M : Maths) (G : Guesses) → (all : (List Cubic.Among)) → (shape : Cubic.Shape) → (t : Float) → (v : Float) → Sound (pressure-is M all shape t v) (Cubic.pressure all shape t v)
+unfolding Cubic.pressure
+pressure-ok M G all shape t v = (let bᵖ = (volumes-ok M G all) in (sub_ok (div_ok M (mul_ok (exact_ok Rates.R) (exact_ok t)) (sub_ok (exact_ok v) bᵖ)) (div_ok M (attractions-ok M G all t) (mul_ok (add_ok (exact_ok v) (mul_ok (exact_ok (shape).d1) bᵖ)) (add_ok (exact_ok v) (mul_ok (exact_ok (shape).d2) bᵖ))))))
+
+abbrev pub fits-says : (M : Maths) → (List Cubic.Among) → Cubic.Shape → Float → Float → Float → Float → Type 0
+fits-says M all shape t v p limit = (((pressure-is M all shape t v) - (real p)) ≤± real limit)
+
+pub fits-ok : (M : Maths) (G : Guesses) → (all : (List Cubic.Among)) → (shape : Cubic.Shape) → (t : Float) → (v : Float) → (p : Float) → (limit : Float) → Cubic.fits all shape t v p limit ≡ true → fits-says M all shape t v p limit
+unfolding Cubic.fits
+fits-ok M G all shape t v p limit = (within_ok (sub_ok (pressure-ok M G all shape t v) (exact_ok p)) limit)
+
+abbrev pub stretch-is : (M : Maths) → (List Cubic.Among) → Cubic.Shape → Float → ℝ
+stretch-is M all shape v = (let bʳ = (volumes-is M all) in (M.over (M.ln (M.over ((real v) + ((real (shape).d1) * bʳ)) ((real v) + ((real (shape).d2) * bʳ)))) (((real Rates.R) * bʳ) * ((real (shape).d1) - (real (shape).d2)))))
+
+pub stretch-ok : (M : Maths) (G : Guesses) → (all : (List Cubic.Among)) → (shape : Cubic.Shape) → (v : Float) → Sound (stretch-is M all shape v) (Cubic.stretch G all shape v)
+unfolding Cubic.stretch
+stretch-ok M G all shape v = (let bᵖ = (volumes-ok M G all) in (div_ok M (ln_ok M G (div_ok M (add_ok (exact_ok v) (mul_ok (exact_ok (shape).d1) bᵖ)) (add_ok (exact_ok v) (mul_ok (exact_ok (shape).d2) bᵖ)))) (mul_ok (mul_ok (exact_ok Rates.R) bᵖ) (sub_ok (exact_ok (shape).d1) (exact_ok (shape).d2)))))
+
+abbrev pub stretch_by_b-is : (M : Maths) → (List Cubic.Among) → Cubic.Shape → Float → ℝ
+stretch_by_b-is M all shape v = (let bʳ = (volumes-is M all) in (M.over ((M.over (real v) (((real Rates.R) * ((real v) + ((real (shape).d1) * bʳ))) * ((real v) + ((real (shape).d2) * bʳ)))) - (stretch-is M all shape v)) bʳ))
+
+pub stretch_by_b-ok : (M : Maths) (G : Guesses) → (all : (List Cubic.Among)) → (shape : Cubic.Shape) → (v : Float) → Sound (stretch_by_b-is M all shape v) (Cubic.stretch_by_b G all shape v)
+unfolding Cubic.stretch_by_b
+stretch_by_b-ok M G all shape v = (let bᵖ = (volumes-ok M G all) in (div_ok M (sub_ok (div_ok M (exact_ok v) (mul_ok (mul_ok (exact_ok Rates.R) (add_ok (exact_ok v) (mul_ok (exact_ok (shape).d1) bᵖ))) (add_ok (exact_ok v) (mul_ok (exact_ok (shape).d2) bᵖ)))) (stretch-ok M G all shape v)) bᵖ))
+
+abbrev pub ln_phi-is : (M : Maths) → (List Cubic.Among) → Cubic.Among → Cubic.Shape → Float → Float → Float → ℝ
+ln_phi-is M all i shape t v p = (let bʳ = (volumes-is M all) in let by_bʳ = ((M.over (real (up 1 0)) ((real v) - bʳ)) - (M.over ((attractions-is M all t) * (stretch_by_b-is M all shape v)) (real t))) in ((((neg (M.ln ((real (up 1 0)) - (M.over bʳ (real v))))) + ((real ((i).own).b) * by_bʳ)) - (M.over ((stretch-is M all shape v) * (attraction-is M i t)) (real t))) - (M.ln (M.over ((real p) * (real v)) ((real Rates.R) * (real t))))))
+
+pub ln_phi-ok : (M : Maths) (G : Guesses) → (all : (List Cubic.Among)) → (i : Cubic.Among) → (shape : Cubic.Shape) → (t : Float) → (v : Float) → (p : Float) → Sound (ln_phi-is M all i shape t v p) (Cubic.ln_phi G all i shape t v p)
+unfolding Cubic.ln_phi
+ln_phi-ok M G all i shape t v p = (let bᵖ = (volumes-ok M G all) in let by_bᵖ = (sub_ok (div_ok M (exact_ok (up 1 0)) (sub_ok (exact_ok v) bᵖ)) (div_ok M (mul_ok (attractions-ok M G all t) (stretch_by_b-ok M G all shape v)) (exact_ok t))) in (sub_ok (sub_ok (add_ok (minus_ok (ln_ok M G (sub_ok (exact_ok (up 1 0)) (div_ok M bᵖ (exact_ok v))))) (mul_ok (exact_ok ((i).own).b) by_bᵖ)) (div_ok M (mul_ok (stretch-ok M G all shape v) (attraction-ok M G i t)) (exact_ok t))) (ln_ok M G (div_ok M (mul_ok (exact_ok p) (exact_ok v)) (mul_ok (exact_ok Rates.R) (exact_ok t))))))

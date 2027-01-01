@@ -1,0 +1,93 @@
+-- What one operation on doubles does to the numbers, as facts for linear arithmetic.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use suc
+from Proofs.Base.Floats use
+    IsFinite, Rounds, add_rounds, div_rounds, huge, le_true, lt_true, mul_rounds, rat_inward, real, rounding_error,
+    sqrt_rounds, sub_rounds, tiny
+from Proofs.Base.Prelude use
+    Bool, Float, abs, abs-≤, ap, atom, binary64, false, fin, follows, le, linear, lt, multiple, negsuc, of_≡, pos,
+    rat, refl, true, whole, ℕ, ℝ, ℝ_field, ℤ, ≤±-abs, 𝟘, 𝟙, ◌&◌, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌/◌, ◌∙◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌✕◌
+from Proofs.Base.Reals use bit
+from Proofs.Ieee use down, mag, up, ◌&&◌
+from RattleFloats.Proofs.FloatOps use abs_val
+from RattleFloats.Value use val
+from RattleIeee.Float use inf, nan
+
+-- Twice the unit roundoff of f64: the error of one operation for each unit of its result.
+abbrev pub v : ℝ
+v = bit 52
+
+abbrev pub τ : ℝ
+τ = bit 1000
+
+-- 2 ^ k
+abbrev pub size : ℕ → ℝ
+size k = rat ((2 Nat.^ k) // 1)
+
+-- What one operation gives: b stands for x.
+abbrev pub Off : (b x : ℝ) → Type 0
+Off b x = b - x ≤± v * (abs b + τ)
+
+pub both : (a b : Bool) → a && b ≡ true → (a ≡ true) × (b ≡ true)
+both true b h = (refl, h)
+both false b h = absurd (cc h)
+
+mod _ where
+  unfolding follows
+
+  -- The error of one operation, for each unit of what it gave.
+  pub settle : {a : Float} {x : ℝ}
+      → Rounds binary64 a x
+      → (s : ℝ) → (x ≤± s) × (s ≤ whole 2 * huge)
+      → IsFinite a × Off (real a) x
+  settle {a} {x} step s small =
+      let top : abs x ≤ s = abs-≤ _ _ small.0 in
+      let (finite, error) =
+        rounding_error step (abs x) (≤±-abs x, linear (top & small.1) (reify atom)) in
+      let back : abs x ≤ abs (real a) + bit 53 * (abs x + tiny / 8) =
+        abs-≤ _ _ (linear (error & ≤±-abs (real a)) (reify atom)) in
+      (finite, linear (error & back) (reify atom))
+
+  -- A computed value is hardly larger than the true one.
+  pub spread : (m : ℝ) {b x : ℝ} → Off b x → x ≤± m → b ≤± m * rat (3 // 2) + 𝟙
+  spread m {b} {x} o x≤ =
+      let top : abs b ≤ m + v * (abs b + τ) = abs-≤ _ _ (linear (o & x≤) (reify atom)) in
+      linear (top & ≤±-abs b & x≤) (reify atom)
+
+  -- When the true result x is not negative (or by no more than r), the computed b is hardly smaller.
+  pub from_below : {b x : ℝ} (r : ℝ)
+      → Off b x
+      → (𝟘 ≤ r) × (𝟘 ≤ x + r)
+      → (x ≤ b + bit 50 * b + bit 1040 + rat (4 // 1) * r)
+        × (abs b ≤ b + bit 50 * b + bit 1040 + rat (4 // 1) * r)
+  from_below {b} {x} r o x0 =
+      let small : abs b ≤ b + v * abs b * rat (2 // 1) + bit 1045 + rat (3 // 1) * r =
+        abs-≤ _ _ (linear (o & x0 & ≤±-abs b) (reify atom)) in
+      linear (small & o & x0) (reify atom)
+
+pub real-mag : (a : Float) → IsFinite a → IsFinite (mag a) × (real (mag a) ≡ abs (real a))
+real-mag a finite = let it = abs_val a finite in (it.0, ap rat it.1 ∙ simp rat_inward)
+
+pub finite_of_le : (a : Float) (m : ℕ) (n : ℤ) → le (mag a) (fin false m n) ≡ true → IsFinite a
+finite_of_le (fin _ _ _) m n h = tt
+finite_of_le (nan _ _ _) m n h = absurd (cc h)
+finite_of_le (inf _) m n h = absurd (cc h)
+
+-- What the literals stand for.
+pub real-up : (m k : ℕ) → real (up m k) ≡ rat ((m Nat.* 2 Nat.^ k) // 1)
+unfolding val
+real-up m k = refl
+
+pub real-down : (m k : ℕ) → real (down m k) ≡ rat ((m Nat.* 1) // (2 Nat.^ suc k))
+unfolding val
+real-down m k = refl
+
+pub within : (a : Float) (k : ℕ)
+    → le (mag a) (up 1 k) ≡ true
+    → IsFinite a × (real a ≤± rat ((1 Nat.* 2 Nat.^ k) // 1))
+within a k h =
+    let finite = finite_of_le a 1 (pos k) h in
+    let (mag_finite, mag≡) = real-mag a finite in
+    let order = rw (mag≡, real-up 1 k) at (le_true (mag a) (up 1 k) mag_finite tt h) in
+    (finite, unfold follows in linear (order & ≤±-abs (real a)) (reify atom))

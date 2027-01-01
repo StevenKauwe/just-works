@@ -146,6 +146,14 @@ to its order. `basis` says what the amounts are: `concentration` (mol/m³), `par
 liquid). `reverse` is written like `forward`; `"reversible": true` finds it from the equilibrium instead. `inhibition` is
 a list of such terms, which divide the rate by one plus their sum, to the `inhibition-exponent`.
 
+## What is proved
+
+Every solved flowsheet comes with a certificate: bounds on what any unit, and the whole plant, can lose of any compound,
+element and of energy, and on how far phases can be from equilibrium, rounding included. The checks behind it, and the core
+formulas of property curves, cubic equations of state, NRTL, rate laws, solvers and time steps, are formally proved, and a
+change of their code fails the tests until the proofs pass again. That the equations describe your mixture is not proved,
+and can't be. [The whole list](docs/proofs.md), with what is assumed and what is left out.
+
 ## In a browser
 
 ```js

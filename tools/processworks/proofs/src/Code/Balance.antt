@@ -1,0 +1,42 @@
+-- Written from crates/processworks/src/proved/balance.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from Proofs.Ieee use
+    Bool, Float, Guesses, List, down, eq, every, if_, infinite, le, lt, mag, neg, not, root, true, false, up, ◌&&◌, ◌||◌,
+    ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌
+use Proofs.Code.Near as Near
+from Proofs.Sum use sum
+
+pub record Carried : Type 0 where
+  pub flow : Float
+  pub share : Float
+  pub per_mole : Float
+
+pub record Made : Type 0 where
+  pub rate : Float
+  pub holds : Float
+
+pub record Heat : Type 0 where
+  pub heat : Float
+  pub t : Float
+
+unfoldable pub carried : (List Carried) → Near.Near
+carried by = (sum (λ (c : Carried). (Near.mul (Near.mul (Near.exact (c).flow) (Near.exact (c).share)) (Near.exact (c).per_mole))) by)
+
+unfoldable pub missing : (List Carried) → (List Carried) → (List Float) → Near.Near
+missing inlets outlets added = (Near.sub (Near.sub (carried outlets) (carried inlets)) (sum (λ (a : Float). (Near.exact a)) added))
+
+unfoldable pub balances : (List Carried) → (List Carried) → (List Float) → Float → Bool
+balances inlets outlets added limit = (Near.within (missing inlets outlets added) limit)
+
+unfoldable pub atoms : (List Made) → Near.Near
+atoms made = (sum (λ (m : Made). (Near.mul (Near.exact (m).rate) (Near.exact (m).holds))) made)
+
+unfoldable pub keeps_atoms : (List Made) → Float → Bool
+keeps_atoms made limit = (Near.within (atoms made) limit)
+
+unfoldable pub arisen : (List Carried) → (List Carried) → (List Heat) → Near.Near
+arisen inlets outlets heats = (Near.sub (Near.sub (carried outlets) (carried inlets)) (sum (λ (h : Heat). (Near.div (Near.exact (h).heat) (Near.exact (h).t))) heats))
+
+unfoldable pub spends : (List Carried) → (List Carried) → (List Heat) → Float → Bool
+spends inlets outlets heats limit = (Near.nonnegative (Near.add (arisen inlets outlets heats) (Near.exact limit)))

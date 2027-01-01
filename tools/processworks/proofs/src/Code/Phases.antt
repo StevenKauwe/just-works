@@ -1,0 +1,38 @@
+-- Written from crates/processworks/src/proved/phases.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from Proofs.Ieee use
+    Bool, Float, Guesses, List, down, eq, every, if_, infinite, le, lt, mag, neg, not, root, true, false, up, ◌&&◌, ◌||◌,
+    ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Code.Split as Split
+use Proofs.Code.Bracket as Bracket
+use Proofs.Code.Linear as Linear
+from Proofs.Sum use sum
+
+pub record Share : Type 0 where
+  pub phase : Float
+  pub x : Float
+
+pub record Placed : Type 0 where
+  pub z : Float
+  pub shares : (List Share)
+
+pub record Both : Type 0 where
+  pub x : Float
+  pub ln_phi : Float
+  pub x_other : Float
+  pub ln_phi_other : Float
+
+unfoldable pub places : (List Placed) → Float → Bool
+places compounds limit = (every (λ (c : Placed). (Near.within (Near.sub (sum (λ (s : Share). (Near.mul (Near.exact (s).phase) (Near.exact (s).x))) (c).shares) (Near.exact (c).z)) limit)) compounds)
+
+unfoldable pub whole : (List Float) → Float → Bool
+whole fractions limit = (Near.within (Near.sub (sum (λ (x : Float). (Near.exact x)) fractions) (Near.exact (up 1 0))) limit)
+
+unfoldable pub escape : (G : Guesses) → Float → Float → Near.Near
+escape G x ln_phi = (Near.add (Near.ln G (Near.exact x)) (Near.exact ln_phi))
+
+unfoldable pub equal : (G : Guesses) → (List Both) → Float → Bool
+equal G compounds limit = (every (λ (c : Both). (((Near.positive (Near.exact (c).x)) && (Near.positive (Near.exact (c).x_other))) && (Near.within (Near.sub (escape G (c).x (c).ln_phi) (escape G (c).x_other (c).ln_phi_other)) limit))) compounds)

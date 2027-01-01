@@ -1,0 +1,38 @@
+-- Written from crates/processworks/src/proved/activity.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from Proofs.Ieee use
+    Bool, Float, Guesses, List, down, eq, every, if_, infinite, le, lt, mag, neg, not, root, true, false, up, ◌&&◌, ◌||◌,
+    ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Code.Split as Split
+use Proofs.Code.Bracket as Bracket
+use Proofs.Code.Linear as Linear
+use Proofs.Code.Phases as Phases
+use Proofs.Code.Rates as Rates
+use Proofs.Code.Curves as Curves
+from Proofs.Sum use sum
+
+pub record About : Type 0 where
+  pub x : Float
+  pub tau : Float
+  pub alpha : Float
+
+pub record Centre : Type 0 where
+  pub x : Float
+  pub tau : Float
+  pub alpha : Float
+  pub about : (List About)
+
+unfoldable pub weight : (G : Guesses) → Float → Float → Near.Near
+weight G tau alpha = (Near.exp G (Near.minus (Near.mul (Near.exact alpha) (Near.exact tau))))
+
+unfoldable pub crowd : (G : Guesses) → (List About) → Near.Near
+crowd G about = (sum (λ (k : About). (Near.mul (Near.exact (k).x) (weight G (k).tau (k).alpha))) about)
+
+unfoldable pub pull : (G : Guesses) → (List About) → Near.Near
+pull G about = (sum (λ (k : About). (Near.mul (Near.mul (Near.exact (k).x) (weight G (k).tau (k).alpha)) (Near.exact (k).tau))) about)
+
+unfoldable pub ln_gamma : (G : Guesses) → (List About) → (List Centre) → Near.Near
+ln_gamma G own centres = (Near.add (Near.div (pull G own) (crowd G own)) (sum (λ (j : Centre). (Near.mul (Near.div (Near.mul (Near.exact (j).x) (weight G (j).tau (j).alpha)) (crowd G (j).about)) (Near.sub (Near.exact (j).tau) (Near.div (pull G (j).about) (crowd G (j).about))))) centres))

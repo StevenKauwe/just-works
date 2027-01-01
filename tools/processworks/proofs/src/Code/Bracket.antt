@@ -1,0 +1,53 @@
+-- Written from crates/processworks/src/proved/bracket.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from Proofs.Ieee use
+    Bool, Float, Guesses, List, down, eq, every, if_, infinite, le, lt, mag, neg, not, root, true, false, up, ◌&&◌, ◌||◌,
+    ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Code.Split as Split
+from Proofs.Sum use sum
+
+pub record Bracket : Type 0 where
+  pub a : Float
+  pub b : Float
+  pub c : Float
+  pub fa : Float
+  pub fb : Float
+  pub fc : Float
+  pub d : Float
+  pub e : Float
+
+unfoldable pub opposite : Float → Float → Bool
+opposite x y = (((lt x (up 0 0)) && (lt (up 0 0) y)) || ((lt y (up 0 0)) && (lt (up 0 0) x)))
+
+unfoldable pub bracket : Float → Float → Float → Float → Bracket
+bracket a b fa fb = (record { a = a; b = b; c = a; fa = fa; fb = fb; fc = fa; d = (b ⊖ a); e = (b ⊖ a) })
+
+unfoldable pub around : Bracket → Bracket
+around s = (if_ (opposite (s).fb (s).fc) s (bracket (s).a (s).b (s).fa (s).fb))
+
+unfoldable pub better : Bracket → Bracket
+better s = (if_ (lt (mag (s).fc) (mag (s).fb)) (record { a = (s).b; b = (s).c; c = (s).b; fa = (s).fb; fb = (s).fc; fc = (s).fb; d = (s).d; e = (s).e }) s)
+
+unfoldable pub ready : Bracket → Bracket
+ready s = (better (around s))
+
+unfoldable pub enough : Bracket → Float → Float
+enough s tol = ((((up 1 1) ⊗ (down 1 51)) ⊗ (mag (s).b)) ⊕ ((down 1 0) ⊗ tol))
+
+unfoldable pub closed : Bracket → Float → Bool
+closed s tol = (le (mag ((down 1 0) ⊗ ((s).c ⊖ (s).b))) (enough s tol))
+
+unfoldable pub stepped : Bracket → Float → Float → Float → Float → Bracket
+stepped s d e m least = (let by = (if_ (lt least (mag d)) d (if_ (lt m (up 0 0)) (neg least) least)) in (record { a = (s).b; b = ((s).b ⊕ by); c = (s).c; fa = (s).fb; fb = (s).fb; fc = (s).fc; d = d; e = e }))
+
+unfoldable pub interpolated : Bracket → Float → Float → Float → Float → Bracket
+interpolated s p q m least = (let q = (if_ (lt (up 0 0) p) (neg q) q) in let p = (mag p) in let inside = ((((up 3 0) ⊗ m) ⊗ q) ⊖ (mag (least ⊗ q))) in let faster = (mag ((s).e ⊗ q)) in let limit = (if_ (le inside faster) inside faster) in (if_ (lt ((up 1 1) ⊗ p) limit) (stepped s (p ⊘ q) (s).d m least) (stepped s m m m least)))
+
+unfoldable pub next : Bracket → Float → Bracket
+next s tol = (let least = (enough s tol) in let m = ((down 1 0) ⊗ ((s).c ⊖ (s).b)) in (if_ ((le least (mag (s).e)) && (lt (mag (s).fb) (mag (s).fa))) (let t = ((s).fb ⊘ (s).fa) in (if_ (eq (s).a (s).c) (interpolated s (((up 1 1) ⊗ m) ⊗ t) ((up 1 0) ⊖ t) m least) (let q = ((s).fa ⊘ (s).fc) in let r = ((s).fb ⊘ (s).fc) in let p = (t ⊗ (((((up 1 1) ⊗ m) ⊗ q) ⊗ (q ⊖ r)) ⊖ (((s).b ⊖ (s).a) ⊗ (r ⊖ (up 1 0))))) in (interpolated s p (((q ⊖ (up 1 0)) ⊗ (r ⊖ (up 1 0))) ⊗ (t ⊖ (up 1 0))) m least)))) (stepped s m m m least)))
+
+unfoldable pub told : Bracket → Float → Bracket
+told s fb = (record { a = (s).a; b = (s).b; c = (s).c; fa = (s).fa; fb = fb; fc = (s).fc; d = (s).d; e = (s).e })

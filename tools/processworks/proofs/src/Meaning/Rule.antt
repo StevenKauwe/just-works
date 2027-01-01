@@ -1,0 +1,70 @@
+-- Written from crates/processworks/src/proved/rule.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ
+from Proofs.Words use
+    real, neg, abs, abs_ok, powf_ok, suc, zero, refl, sqrt, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤±◌, ◌≤◌, exp_ok, ln_ok, Bool, Float, Guesses, List, down, every, if_, infinite, le, lt, mag, not, root, true, false, up, ◌&&◌, ◌||◌, ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌, Maths, Sound, add_ok, div_ok, exact_ok, minus_ok, mul_ok, nonnegative_ok, positive_ok, sqrt_ok, sub_ok, within_ok, both, All, every_ok, if_ok, sum, sum_ok, total, exp, both_ok
+from Proofs.Code.Rule use Node, Integral, Link, Stage, times, moment, adds_up, slopes, second, fourth
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Meaning.Balance as Balanceᵐ
+use Proofs.Code.Split as Split
+use Proofs.Meaning.Split as Splitᵐ
+use Proofs.Code.Bracket as Bracket
+use Proofs.Meaning.Bracket as Bracketᵐ
+use Proofs.Code.Linear as Linear
+use Proofs.Meaning.Linear as Linearᵐ
+use Proofs.Code.Phases as Phases
+use Proofs.Meaning.Phases as Phasesᵐ
+use Proofs.Code.Rates as Rates
+use Proofs.Meaning.Rates as Ratesᵐ
+use Proofs.Code.Curves as Curves
+use Proofs.Meaning.Curves as Curvesᵐ
+use Proofs.Code.Activity as Activity
+use Proofs.Meaning.Activity as Activityᵐ
+use Proofs.Code.Cubic as Cubic
+use Proofs.Meaning.Cubic as Cubicᵐ
+use Proofs.Code.Rule as Rule
+
+unfoldable pub times-is : (M : Maths) → ℝ → ℕ → ℝ
+times-is M xʳ zero = (real (up 1 0))
+times-is M xʳ (suc n) = ((times-is M xʳ n) * xʳ)
+
+pub times-ok : (M : Maths) (G : Guesses) → {xʳ : ℝ} {x : Near.Near} → Sound xʳ x → (n : ℕ) → Sound (times-is M xʳ n) (Rule.times x n)
+unfolding Rule.times times-is
+times-ok M G {xʳ} {x} xᵖ zero = (exact_ok (up 1 0))
+times-ok M G {xʳ} {x} xᵖ (suc n) = (mul_ok (times-ok M G xᵖ n) xᵖ)
+
+abbrev pub moment-is : (M : Maths) → (List Rule.Node) → ℕ → ℝ
+moment-is M rule n = (total (λ (p : Rule.Node). ((real (p).w) * (times-is M (real (p).x) n))) rule)
+
+pub moment-ok : (M : Maths) (G : Guesses) → (rule : (List Rule.Node)) → (n : ℕ) → Sound (moment-is M rule n) (Rule.moment rule n)
+unfolding Rule.moment
+moment-ok M G rule n = (sum_ok (λ (p : Rule.Node). (mul_ok (exact_ok (p).w) (times-ok M G (exact_ok (p).x) n))) rule)
+
+abbrev pub adds_up-says : (M : Maths) → (List Rule.Node) → (List Rule.Integral) → Float → Type 0
+adds_up-says M rule integrals limit = (All (λ (i : Rule.Integral). (((moment-is M rule (i).n) - (M.over (real (i).above) (real (i).under))) ≤± real limit)) integrals)
+
+pub adds_up-ok : (M : Maths) (G : Guesses) → (rule : (List Rule.Node)) → (integrals : (List Rule.Integral)) → (limit : Float) → Rule.adds_up rule integrals limit ≡ true → adds_up-says M rule integrals limit
+unfolding Rule.adds_up
+adds_up-ok M G rule integrals limit = (every_ok (λ (i : Rule.Integral). (within_ok (sub_ok (moment-ok M G rule (i).n) (div_ok M (exact_ok (i).above) (exact_ok (i).under))) limit)) integrals)
+
+abbrev pub slopes-is : (M : Maths) → Rule.Stage → ℕ → ℝ
+slopes-is M s n = (total (λ (l : Rule.Link). ((real (l).a) * (times-is M (real (l).c) n))) (s).links)
+
+pub slopes-ok : (M : Maths) (G : Guesses) → (s : Rule.Stage) → (n : ℕ) → Sound (slopes-is M s n) (Rule.slopes s n)
+unfolding Rule.slopes
+slopes-ok M G s n = (sum_ok (λ (l : Rule.Link). (mul_ok (exact_ok (l).a) (times-ok M G (exact_ok (l).c) n))) (s).links)
+
+abbrev pub second-says : (M : Maths) → Rule.Stage → Float → Type 0
+second-says M s limit = ((((slopes-is M s 0) - (real (s).c)) ≤± real limit) × (((slopes-is M s 1) - (((real (down 1 0)) * (real (s).c)) * (real (s).c))) ≤± real limit))
+
+pub second-ok : (M : Maths) (G : Guesses) → (s : Rule.Stage) → (limit : Float) → Rule.second s limit ≡ true → second-says M s limit
+unfolding Rule.second
+second-ok M G s limit = (both_ok (within_ok (sub_ok (slopes-ok M G s 0) (exact_ok (s).c)) limit) (within_ok (sub_ok (slopes-ok M G s 1) (mul_ok (mul_ok (exact_ok (down 1 0)) (exact_ok (s).c)) (exact_ok (s).c))) limit))
+
+abbrev pub fourth-says : (M : Maths) → (List Rule.Stage) → Float → Type 0
+fourth-says M stages limit = ((All (λ (s : Rule.Stage). (second-says M s limit)) stages) × (((total (λ (s : Rule.Stage). ((real (s).b) * (slopes-is M s 2))) stages) - (M.over (real (up 1 0)) (real (up 3 2)))) ≤± real limit))
+
+pub fourth-ok : (M : Maths) (G : Guesses) → (stages : (List Rule.Stage)) → (limit : Float) → Rule.fourth stages limit ≡ true → fourth-says M stages limit
+unfolding Rule.fourth
+fourth-ok M G stages limit = (both_ok (every_ok (λ (s : Rule.Stage). (second-ok M G s limit)) stages) (within_ok (sub_ok (sum_ok (λ (s : Rule.Stage). (mul_ok (exact_ok (s).b) (slopes-ok M G s 2))) stages) (div_ok M (exact_ok (up 1 0)) (exact_ok (up 3 2)))) limit))
