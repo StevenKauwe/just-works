@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 use super::{
     BODY, Dynamics, Painting, PhotoOptions, SMALLEST, Tool, gpu, h32, hf, noise, shifted, sweep,
+    toned_ground,
 };
 #[cfg(any(test, not(target_arch = "wasm32")))]
 const DEFAULT_CANVAS: [usize; 2] = [960, 540];
@@ -92,23 +93,9 @@ fn new_canvas(canvas: [usize; 2]) -> Painting {
     let [wi, hi] = canvas;
     static GROUNDS: [std::sync::OnceLock<Vec<[f32; 3]>>; 4] =
         [const { std::sync::OnceLock::new() }; 4];
-    let paper = false;
     let col = GROUNDS[canvas_slot(canvas).expect("validated canvas")]
-        .get_or_init(|| {
-            // Cached immutable procedural ground; not cached input or output frames.
-            let mut col = vec![[0.0; 3]; wi * hi];
-            for y in 0..hi {
-                for x in 0..wi {
-                    let n = noise(x as f32 / 140.0, y as f32 / 140.0, 7) * 0.06 - 0.03;
-                    col[y * wi + x] = if paper {
-                        [0.955 + n * 0.3, 0.93 + n * 0.3, 0.875 + n * 0.3]
-                    } else {
-                        [0.60 + n, 0.50 + n, 0.37 + n]
-                    };
-                }
-            }
-            col
-        })
+        // Cached immutable procedural ground; not cached input or output frames.
+        .get_or_init(|| toned_ground(canvas, false))
         .clone();
     Painting {
         canvas: [wi, hi],
