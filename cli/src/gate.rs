@@ -9,10 +9,11 @@ use crate::ci::tree;
 use crate::{Result, git};
 use serde_json::Value;
 use std::fs::File;
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
-const CONTEXT: &str = "ci/local";
+pub(crate) const CONTEXT: &str = "ci/local";
 const BASE: &str = "origin/main";
 
 /// Fail, naming one, when the files in `tree` are not exactly those of `commit`.
@@ -36,14 +37,41 @@ fn repo() -> Result<String> {
     }
 }
 
-/// One REST call, `path` being under `repos/<owner>/<name>/`.
-fn api(method: &str, path: &str, fields: &[(&str, &str)]) -> Result<Value> {
+/// One REST call, `path` being under `repos/<owner>/<name>/`, or empty for the repository itself.
+pub(crate) fn api(method: &str, path: &str, fields: &[(&str, &str)]) -> Result<Value> {
+    call(method, path, fields, None)
+}
+
+/// A REST call with a JSON body.
+pub(crate) fn send(method: &str, path: &str, body: &Value) -> Result<Value> {
+    call(method, path, &[], Some(body))
+}
+
+fn call(method: &str, path: &str, fields: &[(&str, &str)], body: Option<&Value>) -> Result<Value> {
+    let mut url = format!("repos/{}", repo()?);
+    if !path.is_empty() {
+        url = format!("{url}/{path}");
+    }
     let mut cmd = Command::new("gh");
-    cmd.args(["api", "-X", method, &format!("repos/{}/{path}", repo()?)]);
+    cmd.args(["api", "-X", method, &url]);
     for (key, value) in fields {
         cmd.args(["-f", &format!("{key}={value}")]);
     }
-    let out = cmd.output().map_err(|e| match e.kind() {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if body.is_some() {
+        cmd.args(["--input", "-"]).stdin(Stdio::piped());
+    }
+    let mut run = || {
+        let mut child = cmd.spawn()?;
+        if let (Some(body), Some(mut stdin)) = (body, child.stdin.take()) {
+            // A gh that failed before reading says why on stderr, which matters more.
+            let _ = stdin.write_all(body.to_string().as_bytes());
+        }
+        child.wait_with_output()
+    };
+    let out = run().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => "gh is not installed (https://cli.github.com)".into(),
         _ => format!("gh: {e}"),
     })?;

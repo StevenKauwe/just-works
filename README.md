@@ -111,6 +111,12 @@ ready pull request into `main` whose head contains `main` and has that status (o
 merge commit pinned to that head; `--check` only says whether it may. Both need [gh](https://cli.github.com), signed
 in.
 
+The repository's settings that hold `main` to this are declared in `.github/`: a
+[ruleset](.github/rulesets/main.json) (no deletion, no force push, `ci/local` required on a head that is up to date, no
+bypass) and [secret scanning with push protection](.github/repository.json). `just settings` shows where GitHub differs
+and `just settings --apply` sets them (needs admin). If Actions takes over from `ci/local`, change the ruleset's
+required check to `ci`.
+
 This is a record among collaborators, not a security boundary: anyone with write access can post a status or merge
 some other way. It also can't see files git ignores, or an edit undone before the check it was made in ends. GitHub
 can't pin what a merge goes into, so `just merge` looks afterwards and fails loudly if `main` moved in between.

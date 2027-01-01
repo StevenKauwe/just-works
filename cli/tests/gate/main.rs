@@ -3,6 +3,7 @@
 #![cfg(unix)]
 
 mod ci;
+mod settings;
 mod several;
 
 use std::path::{Path, PathBuf};
