@@ -16,6 +16,7 @@ const WORDS = {
 
 const drop = document.getElementById('drop');
 const picker = document.getElementById('picker');
+const neutral = document.getElementById('neutral');
 const status = document.getElementById('status');
 const progress = document.getElementById('progress');
 const results = document.getElementById('results');
@@ -30,7 +31,8 @@ const NO_DATE = new Date(1980, 0, 1);
 
 let queue = Promise.resolve();
 // What was chosen since the page was last empty: the files still to be cleaned, how many could not be, and the clean
-// photos, each { name, blob, crc, url }. Clear starts a new one, and whatever was still queued for the old one is dropped.
+// photos, each { own, plain, blob, crc, url, show }: the two names it can be saved under, and what puts the chosen one in
+// its row. Clear starts a new one, and whatever was still queued for the old one is dropped.
 let batch = newBatch();
 let down = false;
 
@@ -40,6 +42,9 @@ const engine = init().catch((error) => {
   batch = newBatch();
   report();
 });
+
+// The name a clean photo is saved under, everywhere it is saved or named.
+const saveName = (photo) => (neutral.checked ? photo.plain : photo.own);
 
 function newBatch() {
   return { waiting: [], failed: 0, ready: [] };
@@ -61,7 +66,7 @@ function offerAll() {
   let problem = '';
   if (batch.waiting.length === 0 && batch.ready.length > 1) {
     try {
-      all.href = URL.createObjectURL(zip(batch.ready, NO_DATE));
+      all.href = URL.createObjectURL(zip(batch.ready.map((photo) => ({ ...photo, name: saveName(photo) })), NO_DATE));
     } catch (error) {
       console.error(error);
       problem = error?.message || String(error);
@@ -118,10 +123,16 @@ function el(tag, className, text) {
   return node;
 }
 
-// The file's own name, made free among the clean photos. One without an ending gets the format's.
-function saveName(file, format) {
+// The names the next clean photo can be saved under. Its own is the file's, made free among the clean photos; one without
+// an ending gets the format's. The plain one takes nothing from the file's name, its ending included, and counts the
+// clean photos, which are cleaned in the order they were chosen.
+function names(file, format) {
+  const ending = `.${format === 'jpeg' ? 'jpg' : format}`;
   const [, stem, end] = /^(.*?)(\.[^.]+)?$/s.exec(file.name);
-  return freeName(stem || 'photo', end ?? `.${format === 'jpeg' ? 'jpg' : format}`, batch.ready);
+  return {
+    own: freeName(stem || 'photo', end ?? ending, batch.ready.map(({ own }) => ({ name: own }))),
+    plain: `photo-${batch.ready.length + 1}${ending}`,
+  };
 }
 
 // Reads everything needed out of the wasm result, then releases it.
@@ -161,7 +172,8 @@ function removedList(removed) {
 function row(file, outcome, photo) {
   const item = el('li', 'row');
   const info = el('div', 'info');
-  info.append(el('p', 'name', file.name || photo?.name || 'photo'));
+  const title = file.name || photo?.own || 'photo';
+  info.append(el('p', 'name', title));
 
   if (outcome.error) {
     const blank = el('div', 'noimg');
@@ -174,11 +186,12 @@ function row(file, outcome, photo) {
 
   const preview = el('img');
   preview.src = photo.url;
-  preview.alt = `Preview of the clean ${photo.name}`;
   preview.width = 72;
   preview.height = 72;
   item.append(preview, info);
 
+  const saved = el('p', 'sizes');
+  info.append(saved);
   info.append(el('p', 'sizes', `${size(file.size)} → ${size(photo.blob.size)}`));
   if (outcome.location) info.append(el('p', 'badge', 'Location removed'));
   if (outcome.removed.length === 0) {
@@ -190,10 +203,18 @@ function row(file, outcome, photo) {
   const actions = el('div', 'actions');
   const download = el('a', 'button', 'Download');
   download.href = photo.url;
-  download.download = photo.name;
-  download.setAttribute('aria-label', `Download clean ${photo.name}`);
   actions.append(download);
   item.append(actions);
+
+  photo.show = () => {
+    const name = saveName(photo);
+    preview.alt = `Preview of the clean ${name}`;
+    saved.textContent = `Saves as ${name}`;
+    saved.hidden = name === title;
+    download.download = name;
+    download.setAttribute('aria-label', `Download clean ${name}`);
+  };
+  photo.show();
   return item;
 }
 
@@ -215,7 +236,7 @@ async function handle(file, mine) {
     batch.failed += 1;
   } else {
     const { blob, crc, format } = outcome;
-    photo = { name: saveName(file, format), blob, crc, url: URL.createObjectURL(blob) };
+    photo = { ...names(file, format), blob, crc, url: URL.createObjectURL(blob) };
     batch.ready.push(photo);
   }
   batch.waiting.shift();
@@ -237,6 +258,12 @@ function add(files) {
 picker.addEventListener('change', () => {
   add(picker.files);
   picker.value = '';
+});
+
+// The photos already cleaned change too. Clear leaves the choice as it is.
+neutral.addEventListener('change', () => {
+  for (const photo of batch.ready) photo.show();
+  report();
 });
 
 function hasFiles(event) {
