@@ -158,6 +158,12 @@ impl Cases {
     }
 }
 
+/// Fields that are doubles.
+fn doubles(names: &[&'static str], values: &[f64]) -> Vec<(&'static str, String)> {
+    let names = names.iter().copied();
+    names.zip(values.iter().map(Shown::given)).collect()
+}
+
 /// `(record { name = value; … })`
 fn record(fields: &[(&str, String)]) -> String {
     let fields: Vec<_> = fields.iter().map(|(n, v)| format!("{n} = {v}")).collect();
@@ -168,14 +174,6 @@ type Form = (&'static str, [f64; 5], fn(&curves::Constants, f64) -> Near);
 
 /// One or two of each formula.
 fn formulas(cases: &mut Cases, draw: &mut Draw) {
-    let doubles = |names: &[&'static str], values: &[f64]| -> Vec<(&'static str, String)> {
-        names
-            .iter()
-            .copied()
-            .zip(values.iter().map(Shown::given))
-            .collect()
-    };
-
     let t = 300.0 + 100.0 * draw.part();
     let at = t.given();
     let forms: [Form; 7] = [
@@ -383,7 +381,17 @@ fn formulas(cases: &mut Cases, draw: &mut Draw) {
         record(&doubles(&["d1", "d2"], &[shape.d1, shape.d2])),
     );
     let call = format!("Cubic.pressure {given} {given_shape} {at} {}", v.given());
-    cases.case(&call, &cubic::pressure(&all, shape, t, v));
+    let found = cubic::pressure(&all, shape, t, v);
+    cases.case(&call, &found);
+    for limit in [1e-3, 1e-15] {
+        let call = format!(
+            "Cubic.fits {given} {given_shape} {at} {} {} {}",
+            v.given(),
+            found.v.given(),
+            limit.given()
+        );
+        cases.case(&call, &cubic::fits(&all, shape, t, v, found.v, limit));
+    }
     let call = format!(
         "Cubic.ln_phi machine {given} {} {given_shape} {at} {} {}",
         among(&all[0]),
@@ -410,6 +418,62 @@ fn formulas(cases: &mut Cases, draw: &mut Draw) {
         let given = record(&[("terms", terms), ("b", b.given())]);
         let call = format!("Linear.solves ({given} ∷ []) {}", limit.given());
         cases.case(&call, &linear::solves(&[equation], limit));
+
+        let c = [draw.part() * 0.1, draw.part() * 0.01, 0.2];
+        let line = linear::Line {
+            entries: [1.0, 0.0]
+                .map(|one| linear::Entry {
+                    products: c
+                        .iter()
+                        .map(|c| linear::Product {
+                            c: *c,
+                            a: one / 0.2 * (1.0 - c / 0.2).round(),
+                        })
+                        .collect(),
+                    one,
+                })
+                .into(),
+            inverse: c.to_vec(),
+        };
+        let entry = |e: &linear::Entry| {
+            let products = list(&e.products, |p| record(&doubles(&["c", "a"], &[p.c, p.a])));
+            record(&[("products", products), ("one", e.one.given())])
+        };
+        let given = record(&[
+            ("entries", list(&line.entries, entry)),
+            ("inverse", list(&line.inverse, Shown::given)),
+        ]);
+        let size = limit * 1e3;
+        let call = format!(
+            "Linear.inverts ({given} ∷ []) {} {}",
+            size.given(),
+            1.0.given()
+        );
+        cases.case(&call, &linear::inverts(&[line], size, 1.0));
+
+        // A step of a method of second order, and of one that isn't: the midpoint rule with another middle
+        for c in [0.5, 0.5 + limit] {
+            let stages = [
+                rule::Stage {
+                    b: 0.0,
+                    c: 0.0,
+                    links: vec![],
+                },
+                rule::Stage {
+                    b: 1.0,
+                    c,
+                    links: vec![rule::Link { a: c, c: 0.0 }],
+                },
+            ];
+            let given = list(&stages, |s| {
+                let links = list(&s.links, |l| record(&doubles(&["a", "c"], &[l.a, l.c])));
+                record(&[("b", s.b.given()), ("c", s.c.given()), ("links", links)])
+            });
+            for limit in [limit, 0.2] {
+                let call = format!("Rule.fourth {given} {}", limit.given());
+                cases.case(&call, &rule::fourth(&stages, limit));
+            }
+        }
 
         let simpson = [(0.0, 1.0 / 6.0), (0.5, 4.0 / 6.0), (1.0, 1.0 / 6.0)];
         let simpson = simpson.map(|(x, w)| rule::Node { x, w });
@@ -506,6 +570,22 @@ pub fn cases(steps: &[String]) -> String {
             &format!("Balance.balances {sides} {}", limit.given()),
             &balance::balances(given_in, given_out, &xs, limit),
         );
+        let heats: Vec<balance::Heat> = (0..n)
+            .map(|_| balance::Heat {
+                heat: draw.double(),
+                t: 200.0 + 300.0 * draw.part(),
+            })
+            .collect();
+        let given = list(&heats, |h| record(&doubles(&["heat", "t"], &[h.heat, h.t])));
+        let sides = format!("{} {} {given}", show(given_in), show(given_out));
+        let arisen = balance::arisen(given_in, given_out, &heats);
+        cases.case(&format!("Balance.arisen {sides}"), &arisen);
+        for limit in [0.0, arisen.size() * 2.0] {
+            cases.case(
+                &format!("Balance.spends {sides} {}", limit.given()),
+                &balance::spends(given_in, given_out, &heats, limit),
+            );
+        }
         let made: Vec<Made> = (0..n)
             .map(|_| Made {
                 rate: draw.double(),

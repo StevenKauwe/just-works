@@ -7,12 +7,12 @@ from Proofs.Base.Prelude use
     ◌*◌, ◌+◌, ◌-◌, ◌∙◌, ◌∷◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌✕◌
 use Proofs.Code.Near as N
 use Proofs.Code.Rule as C
-from Proofs.Code.Rule use Integral, Node, adds_up, fourth
+from Proofs.Code.Rule use Integral, Node, Stage, adds_up, fourth
 use Proofs.Constants as Constants
 from Proofs.Ieee use Guesses, every, down, up
 from Proofs.Lists use total-add, total-ap, total-scale, total-swap, total-zero
 from Proofs.Maths use Maths
-from Proofs.Meaning.Rule use adds_up-ok, adds_up-says, times-is
+from Proofs.Meaning.Rule use adds_up-ok, adds_up-says, fourth-ok, times-is
 from Proofs.Base.Reals use bit
 from Proofs.Rounding use real-down
 from Proofs.Sum use All, sum, total
@@ -106,6 +106,24 @@ mod _ where
                 ∙ total-ap _ _ stages (λ i. total-ap _ _ js (λ j. to_≡ (linear tt (reify atom)))
                   ∙ sym (total-scale (b i) (λ j. w j * k i j) js)
                   ∙ ap (λ s. b i * s) (in' i))))
+
+-- ---- The order of a step
+
+mod _ (M : Maths) where
+  abbrev weighed : (s : Stage) (n : ℕ) → ℝ
+  weighed s n = total (λ l. real l.a * times-is M (real l.c) n) s.links
+
+  -- If the check passes: Σⱼ aᵢⱼ = cᵢ and Σⱼ aᵢⱼ cⱼ = cᵢ²/2 for each stage i, and Σᵢ bᵢ Σⱼ aᵢⱼ cⱼ² = 1/12, but for the limit.
+  -- With Σᵢ bᵢ cᵢⁿ = 1/(n + 1) for n from 0 to 3, which `adds_up` checks, these are Butcher's eight conditions for the fourth
+  -- order: Σᵢⱼ bᵢ cᵢ aᵢⱼ cⱼ = Σᵢ bᵢ cᵢ³/2 and the others follow.
+  pub order_conditions : (G : Guesses) (stages : List Stage) (limit : Float)
+      → fourth stages limit ≡ true
+      → All
+          (λ s. (weighed s 0 - real s.c ≤± real limit)
+            × (weighed s 1 - real (down 1 0) * real s.c * real s.c ≤± real limit))
+          stages
+        × (total (λ s. real s.b * weighed s 2) stages - M.over (real (up 1 0)) (real (up 3 2)) ≤± real limit)
+  order_conditions = fourth-ok M
 
 -- ---- The plainer method is stable however stiff the equations are.
 

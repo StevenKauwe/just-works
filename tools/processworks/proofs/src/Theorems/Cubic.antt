@@ -3,17 +3,18 @@
 
 from Proofs.Base.Floats use real
 from Proofs.Base.Prelude use
-    Float, In, List, ap, ap₂, atom, follows, linear, multiple, neg, of_≡, refl, subst, sym, to_≡, true, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field,
+    Float, In, List, ap, ap₂, atom, follows, linear, multiple, neg, of_≡, refl, subst, sym, sqrt, to_≡, true, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field,
     ≤_trans, 𝟘, 𝟙, ◌&◌, ◌*◌, ◌+◌, ◌-◌, ◌∙◌, ◌<◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌✕◌, inr, <_of_<_of_≤
 from Proofs.Calculus use
     Slope, ln-over, one-over, over-is, over-mul, over-pos, slope-id, slope-one-over, slope-add, slope-const, slope-line, slope-ln, slope-mul, slope-same, slope-scale, slope-sub
-from Proofs.Code.Cubic use Among, Shape, fits, ln_phi, pressure
+from Proofs.Code.Cubic use Among, Kind, Shape, fits, ln_phi, pressure
 from Proofs.Code.Rates use R
-from Proofs.Ieee use Guesses, up
+from Proofs.Ieee use Guesses, down, up
 from Proofs.Maths use Maths
 use Proofs.Meaning.Cubic as Is
 from Proofs.Near use Sound
 from Proofs.Rounding use real-up
+from Proofs.Sum use total
 from reals.Field.FieldLaws use mul-pos
 
 mod _ (M : Maths) where
@@ -76,13 +77,34 @@ mod _ (M : Maths) where
       line-add : (c : ℝ) → Slope a b (λ V. V + c) (λ V. 𝟙)
       line-add c = slope-same a b ab _ _ (λ x i. to_≡ (linear tt (reify atom))) (λ x i. refl) (slope-line a b ab c 𝟙)
 
+  -- What the mixture brings: √aᵢ with Soave's α, each compound's attraction Dᵢ = 2 √aᵢ Σⱼ xⱼ √aⱼ (1 - kᵢⱼ), and the whole's
+  -- D = ½ Σᵢ xᵢ Dᵢ and B = Σᵢ xᵢ bᵢ. `sqrt` is the square root, and 0 of what is under 0.
+  abbrev pub root-pull : Kind → (t : Float) → ℝ
+  root-pull k t = sqrt (real k.a) * (real (up 1 0) + real k.kappa * (real (up 1 0) - sqrt (real t ÷ real k.tc)))
+
+  abbrev pub attraction : Among → (t : Float) → ℝ
+  attraction i t = real (up 1 1) * root-pull i.own t * total (λ j. real j.kind.x * root-pull j.kind t * real j.left) i.others
+
+  abbrev pub attractions : List Among → (t : Float) → ℝ
+  attractions all t = real (down 1 0) * total (λ i. real i.own.x * attraction i t) all
+
+  abbrev pub volumes : List Among → ℝ
+  volumes = total λ i. real i.own.x * real i.own.b
+
   -- The code's pressure is that one.
   pub code_pressure : (G : Guesses) (all : List Among) (shape : Shape) (t v : Float)
       → Sound
-          (pressure-at (real R * real t) (Is.attractions-is M all t) (Is.volumes-is M all) (real shape.d1) (real shape.d2)
+          (pressure-at (real R * real t) (attractions all t) (volumes all) (real shape.d1) (real shape.d2)
             (real v))
           (pressure all shape t v)
   code_pressure = Is.pressure-ok M
+
+  -- If the check passes, a volume has the pressure that it was solved for, but for the limit.
+  pub volume_fits : (G : Guesses) (all : List Among) (shape : Shape) (t v p limit : Float)
+      → fits all shape t v p limit ≡ true
+      → pressure-at (real R * real t) (attractions all t) (volumes all) (real shape.d1) (real shape.d2) (real v) - real p
+          ≤± real limit
+  volume_fits = Is.fits-ok M
 
   -- ---- Fugacities. One of the compounds comes in on top of one mole of the mixture, e moles of it: with b its own volume
   -- and Dᵢ and aᵢᵢ its attraction to the mixture and to itself, that makes B + e b and D + e Dᵢ + e² aᵢᵢ.
@@ -222,7 +244,7 @@ mod _ (M : Maths) where
   -- So the code's ln φᵢ is the slope of the energy that the pressure is a slope of, less ln(p V/(R T)), as near as it says.
   pub code_fugacity : (G : Guesses) (all : List Among) (i : Among) (shape : Shape) (t v p : Float) (aii : ℝ)
       → Sound
-          (growth (real R) (real t) (real v) (Is.attractions-is M all t) (Is.attraction-is M i t) aii (Is.volumes-is M all)
+          (growth (real R) (real t) (real v) (attractions all t) (attraction i t) aii (volumes all)
               (real i.own.b) (real shape.d1) (real shape.d2) 𝟘
             - M.ln ((real p * real v) ÷ (real R * real t)))
           (ln_phi G all i shape t v p)

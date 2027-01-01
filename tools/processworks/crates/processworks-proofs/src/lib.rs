@@ -12,6 +12,7 @@
 
 mod cases;
 pub mod checker;
+pub mod strength;
 pub mod translate;
 
 use quote::ToTokens;
@@ -31,10 +32,12 @@ pub const MODULES: &[&str] = &[
 pub const THEOREMS: &[&str] = &[
     "Classical.classical",
     "Balance.plant_balances",
+    "Balance.no_atoms_made",
     "Balance.atoms_balance",
     "Balance.plant_entropy",
     "Split.one_split",
     "Phases.nothing_lost",
+    "Phases.fractions_add_up",
     "Phases.same_fugacity",
     "Reactions.at_equilibrium",
     "Reactions.mass_action",
@@ -50,6 +53,7 @@ pub const THEOREMS: &[&str] = &[
     "Curves.offset",
     "Cubic.pressure_is_slope",
     "Cubic.code_pressure",
+    "Cubic.volume_fits",
     "Cubic.fugacity_is_slope",
     "Cubic.code_fugacity",
     "Activity.activity_is_slope",
@@ -73,6 +77,7 @@ pub const THEOREMS: &[&str] = &[
     "Rule.stages_pass",
     "Rule.error_passes",
     "Rule.plain_passes",
+    "Rule.order_conditions",
     "Rule.counts",
     "Rule.plain_is_steady",
 ];
@@ -94,13 +99,18 @@ fn read(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// What the proofs' generated files have to be for the code as it stands: their paths and their text.
-pub fn models() -> Result<Vec<(PathBuf, String)>> {
+/// The name and the text of each of [`MODULES`].
+pub fn sources() -> Result<Vec<(&'static str, String)>> {
     let source = |module: &&'static str| {
         let path = tool().join(format!("crates/processworks/src/proved/{module}.rs"));
         Ok((*module, read(&path)?))
     };
-    models_of(&MODULES.iter().map(source).collect::<Result<Vec<_>>>()?)
+    MODULES.iter().map(source).collect()
+}
+
+/// What the proofs' generated files have to be for the code as it stands: their paths and their text.
+pub fn models() -> Result<Vec<(PathBuf, String)>> {
+    models_of(&sources()?)
 }
 
 /// The same for other texts of the modules.

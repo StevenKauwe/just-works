@@ -12,7 +12,7 @@ const COMMIT: &str = "3237c1496bb7566637d2bacf51c67d8c984d4e56";
 const AXIOMS: &[&str] = &["Prim.Axiom.lem"];
 
 /// Where the checker is: `RATTLE`, or fetched and built under the target folder (once: a quarter of an hour).
-fn rattle() -> Result<PathBuf> {
+pub(crate) fn rattle() -> Result<PathBuf> {
     let at = match std::env::var_os("RATTLE") {
         Some(at) => PathBuf::from(at),
         None => {
@@ -87,7 +87,7 @@ fn run(command: &mut Command) -> Result<String> {
     Err(format!("{command:?} failed:\n{}", shown.join("\n")))
 }
 
-fn project(rattle: &Path) -> String {
+pub(crate) fn project(rattle: &Path) -> String {
     let mounts = [
         ("RattleFloats", "rattle/logic/floats"),
         ("RattleIeee", "rattle/logic/semantics/ieee"),

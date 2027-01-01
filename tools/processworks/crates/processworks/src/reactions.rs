@@ -66,7 +66,7 @@ pub fn atoms(formula: &str) -> Result<BTreeMap<String, f64>> {
     }
 }
 
-fn atoms_of(compound: &Compound) -> Result<BTreeMap<String, f64>> {
+pub(crate) fn atoms_of(compound: &Compound) -> Result<BTreeMap<String, f64>> {
     if compound.formula.is_empty() {
         return Err(Error::Missing {
             compound: compound.name.clone(),

@@ -3,11 +3,11 @@
 from Proofs.Base.Floats use real
 from Proofs.Base.Prelude use
     Float, List, [], atom, follows, linear, multiple, of_≡, true, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, ◌&◌, ◌*◌,
-    ◌+◌, ◌-◌, ◌∷◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌<◌, ◌✕◌, subst, subst₂, sym, ap, ap₂, to_≡, ◌∙◌
-from Proofs.Code.Phases use Both, Placed, equal, places
+    ◌+◌, ◌-◌, ◌∷◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌<◌, ◌✕◌, subst, subst₂, sym, ap, ap₂, to_≡, ◌∙◌, 𝟙
+from Proofs.Code.Phases use Both, Placed, equal, places, whole
 from Proofs.Ieee use Guesses
 from Proofs.Maths use Maths
-from Proofs.Meaning.Phases use equal-ok, equal-says, places-ok
+from Proofs.Meaning.Phases use equal-ok, equal-says, places-ok, whole-ok
 from Proofs.Sum use All, total
 from reals.Analysis.Exp use exp, exp-add, exp_mono, exp_nonneg
 
@@ -52,3 +52,10 @@ mod _ where
       → places compounds limit ≡ true
       → All (λ c. total (λ s. real s.phase * real s.x) c.shares - real c.z ≤± real limit) compounds
   nothing_lost = places-ok
+
+  -- If the check passes, mole fractions add up to one, but for the limit.
+  pub fractions_add_up : (M : Maths) (G : Guesses) (fractions : List Float) (limit : Float)
+      → whole fractions limit ≡ true
+      → total real fractions - 𝟙 ≤± real limit
+  unfolding RattleFloats.Value.val
+  fractions_add_up = whole-ok

@@ -19,8 +19,9 @@ check: wasm
 
 # Have every proof checked again after a change of the proofs or of the code that they are about (docs/proofs.md).
 # Fetches and builds the proof checker the first time, in the target folder; RATTLE says where there is one already.
-prove:
-    cargo run -q --locked -p processworks-proofs
+# `--strength` changes the code in hundreds of places instead, and finds which of the changes no proof would notice.
+prove *args:
+    cargo run -q --locked -p processworks-proofs -- {{args}}
 
 # The command line, run where you are: `just processworks cli run plant.json`.
 [no-cd]
