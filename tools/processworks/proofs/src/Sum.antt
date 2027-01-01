@@ -1,0 +1,46 @@
+-- Lists: sums of numbers that carry their errors, and tests of every item.
+
+from Proofs.Base.Floats use real
+from Proofs.Base.Prelude use Bool, List, [], false, refl, true, ℝ, ℝ_field, 𝟘, ◌+◌, ◌∷◌, ◌≡◌
+from Proofs.Code.Near use Near
+use Proofs.Code.Near as C
+from Proofs.Ieee use Float, every, if_, up, ◌&&◌
+from Proofs.Near use Sound, add_ok, exact_ok
+from Proofs.Rounding use both, real-up
+from RattleFloats.Value use val
+
+-- From the last item to the first.
+--
+-- Modelled by hand from proved/near.rs:
+--   pub fn sum<T>(xs: &[T], of: impl Fn(&T) -> Near) -> Near {
+--       xs.iter().rev().fold(exact(0.0), |sum, x| sum + of(x))
+--   }
+unfoldable pub sum : {A : Type 0} → (A → Near) → List A → Near
+sum of' [] = C.exact (up 0 0)
+sum of' (x ∷ rest) = C.add (sum of' rest) (of' x)
+
+unfoldable pub total {ℓ} : {A : Type ℓ} → (A → ℝ) → List A → ℝ
+total of' [] = 𝟘
+total of' (x ∷ rest) = total of' rest + of' x
+
+pub sum_ok : {A : Type 0} {r : A → ℝ} {x : A → Near}
+    → ((a : A) → Sound (r a) (x a))
+    → (list : List A) → Sound (total r list) (sum x list)
+unfolding sum total val
+sum_ok sound [] = exact_ok (up 0 0)
+sum_ok sound (a ∷ rest) = add_ok (sum_ok sound rest) (sound a)
+
+unfoldable pub All {ℓ} : {A : Type ℓ} → (A → Type 0) → List A → Type 0
+All P [] = Unit
+All P (x ∷ rest) = P x × All P rest
+
+pub every_ok : {A : Type 0} {P : A → Type 0} {test : A → Bool}
+    → ((a : A) → test a ≡ true → P a)
+    → (list : List A) → every test list ≡ true → All P list
+unfolding every All
+every_ok holds [] h = tt
+every_ok holds (a ∷ rest) h = let (now, later) = both _ _ h in (holds a now, every_ok holds rest later)
+
+pub if_ok : {r s : ℝ} {x y : Near} (b : Bool) → Sound r x → Sound s y → Sound (if_ b r s) (if_ b x y)
+if_ok true p q = p
+if_ok false p q = q

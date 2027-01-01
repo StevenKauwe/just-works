@@ -1,0 +1,283 @@
+-- The Rachford–Rice residual over the real numbers: it falls with β, continuously and strictly.
+
+use Prim.Native.Nat as Nat
+from Proofs.Base.Floats use rat_inward
+from Proofs.Base.Prelude use
+    <_of_<_of_≤, Float, In, List, [], abs, ap, atom, follows, linear, max, max-eq_left, mul-inv,
+    multiple, neg, of_≡, rat, rat-pos, refl, square, subst, sym, to_≡, whole, whole-suc, whole_nonneg, ℕ,
+    ℝ, ℝ_archimedean, ℝ_field, inr, ≤_cases, ≤±_stable, <_of_gap, ≤_of_<, ≤_stable, ≤±-abs, ≤±-mul, ≤±_cancel, ≤±_more, ℚ, 𝟘, 𝟙, ◌&◌, ◌*◌, ◌+◌,
+    ◌-◌, ◌//◌, ◌∙◌, ◌∷◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌≺◌, ◌<◌, ◌✕◌
+from Proofs.Base.Reals use bit, by_squares, max_above
+from RattleFloats.Proofs.RoundRat use bit_pos
+from reals.Field.CompleteField use inv
+from reals.Field.Size use mul_cancel, part as part-of
+from reals.Field.FieldLaws use mul-pos
+from reals.Field.Strict use sub-pos
+from reals.Analysis.Continuous use Pointwise
+from std.Logic use ∥∥₁_map
+use reals.Rational.Rat as Q
+from native.List use length
+
+-- A rational number, such as a double, as a real one.
+abbrev pub num : ℚ → ℝ
+num q = rat q
+
+-- A compound: its mole fraction z in the feed, and its K value less 1.
+abbrev pub Parts : Type 0
+Parts = List (ℚ × ℚ)
+
+-- 1 + β (K - 1), for K - 1 = c.
+abbrev pub denominator : ℝ → ℚ → ℝ
+denominator β c = 𝟙 + β * num c
+
+-- `Residual β parts r` says that r is the sum of z c / (1 + β c), without dividing.
+unfoldable pub Residual : ℝ → List (ℚ × ℚ) → ℝ → Type 1
+Residual β [] r = r ≡ 𝟘
+Residual β (part ∷ rest) r =
+    (T r' : ℝ)
+    × (T * denominator β part.1 ≡ num part.0 * num part.1)
+    × Residual β rest r'
+    × (r ≡ r' + T)
+
+unfoldable pub All : (ℚ × ℚ → Type 0) → List (ℚ × ℚ) → Type 0
+All P [] = Unit
+All P (part ∷ rest) = P part × All P rest
+
+-- What the checker finds out of each component at each end of the bracket.
+abbrev pub Sized : ℚ × ℚ → Type 0
+Sized part = (𝟘 ≤ num part.0) × (num part.0 ≤ 𝟙) × (num part.1 ≤± rat ((2 Nat.^ 60) // 1))
+
+abbrev pub Apart : ℝ → ℚ × ℚ → Type 0
+Apart β part = bit 41 ≤ denominator β part.1
+
+abbrev pub Positive : ℝ → ℚ × ℚ → Type 0
+Positive β part = 𝟘 ≺ denominator β part.1
+
+mod _ where
+  unfolding follows
+
+  -- One term, at two fractions a and b.
+  cross : (a b z c T U : ℝ)
+      → (T * (𝟙 + a * c) ≡ z * c) × (U * (𝟙 + b * c) ≡ z * c)
+      → (T - U) * ((𝟙 + a * c) * (𝟙 + b * c)) ≡ z * (c * c) * (b - a)
+  cross a b z c T U (t, u) =
+      to_≡ (linear (multiple (𝟙 + b * c) (of_≡ t) & multiple (𝟙 + a * c) (of_≡ u)) (reify atom))
+
+  term_falls : (a b z c T U : ℝ)
+      → (T * (𝟙 + a * c) ≡ z * c) × (U * (𝟙 + b * c) ≡ z * c)
+      → (a ≤ b) × (𝟘 ≤ z) × (𝟘 ≺ 𝟙 + a * c) × (𝟘 ≺ 𝟙 + b * c)
+      → U ≤ T
+  term_falls a b z c T U tu (ab, z0, da, db) =
+      let e = of_≡ (cross a b z c T U tu) in
+      let cc0 : 𝟘 ≤ c * c = linear (square c) (reify atom) in
+      let zcc : 𝟘 ≤ z * (c * c) = linear (z0 ✕ cc0) (reify atom) in
+      let right : 𝟘 ≤ z * (c * c) * (b - a) = linear (zcc ✕ ab) (reify atom) in
+      let product : 𝟘 ≺ (𝟙 + a * c) * (𝟙 + b * c) = linear (da ✕ db) (reify atom) in
+      mul_cancel _ U T product (linear (e & right) (reify atom))
+
+  -- How far a term can move, and how far it must.
+  term_moves : (a b z c T U : ℝ)
+      → (T * (𝟙 + a * c) ≡ z * c) × (U * (𝟙 + b * c) ≡ z * c)
+      → (a ≤ b) × (𝟘 ≤ z) × (z ≤ 𝟙) × (c ≤± rat ((2 Nat.^ 60) // 1))
+        × (bit 41 ≤ 𝟙 + a * c) × (bit 41 ≤ 𝟙 + b * c)
+      → T - U ≤ rat ((2 Nat.^ 202) // 1) * (b - a)
+  term_moves a b z c T U tu (ab, z0, z1, c≤, da, db) =
+      let e = of_≡ (cross a b z c T U tu) in
+      let cc≤ : c * c ≤ rat ((2 Nat.^ 120) // 1) = linear (≤±-mul _ _ _ _ c≤ c≤) (reify atom) in
+      let cc0 : 𝟘 ≤ c * c = linear (square c) (reify atom) in
+      let zcc : z * (c * c) ≤ rat ((2 Nat.^ 120) // 1) = linear (z1 ✕ cc0 & cc≤) (reify atom) in
+      let right : z * (c * c) * (b - a) ≤ rat ((2 Nat.^ 120) // 1) * (b - a) =
+        linear (zcc ✕ ab) (reify atom) in
+      let product : bit 82 ≤ (𝟙 + a * c) * (𝟙 + b * c) = linear (da ✕ db & da & db) (reify atom) in
+      let positive : 𝟘 ≺ (𝟙 + a * c) * (𝟙 + b * c) = linear product (reify atom) in
+      mul_cancel _ _ _ positive (linear (e & right & product ✕ ab) (reify atom))
+
+  term_must : (a b z c T U : ℝ)
+      → (T * (𝟙 + a * c) ≡ z * c) × (U * (𝟙 + b * c) ≡ z * c)
+      → (a ≤ b) × (𝟘 ≤ z) × (c ≤± rat ((2 Nat.^ 60) // 1))
+        × (a ≤± rat ((2 Nat.^ 10) // 1)) × (b ≤± rat ((2 Nat.^ 10) // 1))
+        × (bit 41 ≤ 𝟙 + a * c) × (bit 41 ≤ 𝟙 + b * c)
+      → bit 142 * (z * (c * c)) * (b - a) ≤ T - U
+  term_must a b z c T U tu (ab, z0, c≤, a≤, b≤, da, db) =
+      let e = of_≡ (cross a b z c T U tu) in
+      let cc0 : 𝟘 ≤ c * c = linear (square c) (reify atom) in
+      let zcc : 𝟘 ≤ z * (c * c) = linear (z0 ✕ cc0) (reify atom) in
+      let right : 𝟘 ≤ z * (c * c) * (b - a) = linear (zcc ✕ ab) (reify atom) in
+      let da≤ : 𝟙 + a * c ≤ rat ((2 Nat.^ 71) // 1) =
+        linear (≤±-mul _ _ _ _ a≤ c≤) (reify atom) in
+      let db≤ : 𝟙 + b * c ≤ rat ((2 Nat.^ 71) // 1) =
+        linear (≤±-mul _ _ _ _ b≤ c≤) (reify atom) in
+      let product : (𝟙 + a * c) * (𝟙 + b * c) ≤ rat ((2 Nat.^ 142) // 1) =
+        linear (da≤ ✕ db & db≤ & da≤) (reify atom) in
+      let positive : 𝟘 ≺ (𝟙 + a * c) * (𝟙 + b * c) = linear (da ✕ db & da & db) (reify atom) in
+      mul_cancel _ _ _ positive (linear (e & product ✕ right) (reify atom))
+
+-- ---- The whole sum.
+
+mod _ where
+  unfolding Residual All follows
+
+  pub falls : (a b : ℝ) (parts : Parts) (r q : ℝ)
+      → a ≤ b
+      → All Sized parts → All (Positive a) parts → All (Positive b) parts
+      → Residual a parts r → Residual b parts q
+      → q ≤ r
+  falls a b [] r q ab _ _ _ r≡ q≡ = linear (of_≡ r≡ & of_≡ q≡) (reify atom)
+  falls a b (part ∷ rest) r q ab (sized, more) (da, das) (db, dbs) (T, r', t, R, r≡) (U, q', u, Q, q≡) =
+      let one-term = term_falls a b _ _ T U (t, u) (ab, sized.0, da, db) in
+      let others = falls a b rest r' q' ab more das dbs R Q in
+      linear (one-term & others & of_≡ r≡ & of_≡ q≡) (reify atom)
+
+  pub moves : (a b : ℝ) (parts : Parts) (r q : ℝ)
+      → a ≤ b
+      → All Sized parts → All (Apart a) parts → All (Apart b) parts
+      → Residual a parts r → Residual b parts q
+      → r - q ≤ whole (length parts) * rat ((2 Nat.^ 202) // 1) * (b - a)
+  moves a b [] r q ab _ _ _ r≡ q≡ = linear (of_≡ r≡ & of_≡ q≡) (reify atom)
+  moves a b (part ∷ rest) r q ab (sized, more) (da, das) (db, dbs) (T, r', t, R, r≡) (U, q', u, Q, q≡) =
+      let one-term = term_moves a b _ _ T U (t, u) (ab, sized.0, sized.1, sized.2, da, db) in
+      let others = moves a b rest r' q' ab more das dbs R Q in
+      linear
+        (one-term & others & of_≡ r≡ & of_≡ q≡
+          & multiple (rat ((2 Nat.^ 202) // 1) * (b - a)) (of_≡ (whole-suc (length rest))))
+        (reify atom)
+
+  -- The sum of z c², which is what makes the residual fall.
+  unfoldable pub drive : Parts → ℚ
+  drive [] = Q.𝟘
+  drive (part ∷ rest) = part.0 Q.* (part.1 Q.* part.1) Q.+ drive rest
+
+  pub must : (a b : ℝ) (parts : Parts) (r q : ℝ)
+      → a ≤ b
+      → (a ≤± rat ((2 Nat.^ 10) // 1)) × (b ≤± rat ((2 Nat.^ 10) // 1))
+      → All Sized parts → All (Apart a) parts → All (Apart b) parts
+      → Residual a parts r → Residual b parts q
+      → bit 142 * rat (drive parts) * (b - a) ≤ r - q
+  unfolding drive
+  must a b [] r q ab _ _ _ _ r≡ q≡ = linear (of_≡ r≡ & of_≡ q≡) (reify atom)
+  must a b (part ∷ rest) r q ab ends (sized, more) (da, das) (db, dbs) (T, r', t, R, r≡) (U, q', u, Q', q≡) =
+      let one-term = term_must a b _ _ T U (t, u) (ab, sized.0, sized.2, ends.0, ends.1, da, db) in
+      let others = must a b rest r' q' ab ends more das dbs R Q' in
+      let split : rat {R = ℝ} (drive (part ∷ rest))
+          ≡ num part.0 * (num part.1 * num part.1) + rat (drive rest) = simp rat_inward in
+      linear
+        (one-term & others & of_≡ r≡ & of_≡ q≡ & multiple (bit 142 * (b - a)) (of_≡ split))
+        (reify atom)
+
+  drive_nonneg : (parts : Parts) → All Sized parts → 𝟘 ≤ rat {R = ℝ} (drive parts)
+  unfolding drive
+  drive_nonneg [] _ = linear tt (reify atom)
+  drive_nonneg (part ∷ rest) (sized, more) =
+      let split : rat {R = ℝ} (drive (part ∷ rest))
+          ≡ num part.0 * (num part.1 * num part.1) + rat (drive rest) = simp rat_inward in
+      let cc0 : 𝟘 ≤ num part.1 * num part.1 = linear (square (num part.1)) (reify atom) in
+      linear (of_≡ split & sized.0 ✕ cc0 & drive_nonneg rest more) (reify atom)
+
+  zero_term : (z c T D : ℝ)
+      → (𝟘 ≤ z) × (z * (c * c) ≤ 𝟘) × (𝟘 ≺ D) × (T * D ≡ z * c)
+      → T ≤± 𝟘
+  zero_term z c T D (z0, flat, d, t) =
+      let zc : z * c ≤± 𝟘 =
+        by_squares (linear tt (reify atom), linear (z0 ✕ flat) (reify atom)) in
+      ≤±_cancel D T 𝟘 d (linear (zc & of_≡ t) (reify atom))
+
+  -- With nothing to drive it, the residual is 0 everywhere.
+  pub flat : (β : ℝ) (parts : Parts) (r : ℝ)
+      → rat {R = ℝ} (drive parts) ≤ 𝟘
+      → All Sized parts → All (Positive β) parts → Residual β parts r
+      → r ≤± 𝟘
+  unfolding drive
+  flat β [] r _ _ _ r≡ = linear (of_≡ r≡) (reify atom)
+  flat β (part ∷ rest) r h (sized, more) (d, ds) (T, r', t, R, r≡) =
+      let split : rat {R = ℝ} (drive (part ∷ rest))
+          ≡ num part.0 * (num part.1 * num part.1) + rat (drive rest) = simp rat_inward in
+      let cc0 : 𝟘 ≤ num part.1 * num part.1 = linear (square (num part.1)) (reify atom) in
+      let mine : 𝟘 ≤ num part.0 * (num part.1 * num part.1) =
+        linear (sized.0 ✕ cc0) (reify atom) in
+      let others = drive_nonneg rest more in
+      let one-term = zero_term (num part.0) (num part.1) T _
+        (sized.0, linear (of_≡ split & h & others) (reify atom), d, t) in
+      let rest0 = flat β rest r' (linear (of_≡ split & h & mine) (reify atom)) more ds R in
+      linear (one-term & rest0 & of_≡ r≡) (reify atom)
+
+-- ---- The residual as a function, whose denominators are kept from 0.
+
+floor-pos : (D : ℝ) → 𝟘 < max D (bit 41)
+floor-pos D = <_of_<_of_≤ _ _ _ (rat-pos ℝ _ (bit_pos 41)) (max_above D (bit 41)).1
+
+pub inverse : ℝ → ℝ
+inverse D = inv (max D (bit 41)) (inr (floor-pos D))
+
+pub undo : (D : ℝ) → bit 41 ≤ D → D * inverse D ≡ 𝟙
+unfolding inverse
+undo D h = subst (λ E. E * inv (max D (bit 41)) (inr (floor-pos D)) ≡ 𝟙) (max-eq_left ℝ D (bit 41) h) (mul-inv _ _)
+
+unfoldable pub total : Parts → ℝ → ℝ
+total [] β = 𝟘
+total (part ∷ rest) β =
+    total rest β + num part.0 * num part.1 * inverse (denominator β part.1)
+
+mod _ where
+  unfolding Residual All total follows
+
+  pub total_is : (β : ℝ) (parts : Parts) → All (Apart β) parts → Residual β parts (total parts β)
+  total_is β [] _ = refl
+  total_is β (part ∷ rest) (d, ds) =
+      (_, total rest β,
+        to_≡ (linear (multiple (num part.0 * num part.1) (of_≡ (undo _ d))) (reify atom)),
+        total_is β rest ds, refl)
+
+  -- Between two safe fractions every fraction is safe.
+  pub between : (a b x : ℝ) → In a b x → (parts : Parts)
+      → All (Apart a) parts → All (Apart b) parts → All (Apart x) parts
+  between a b x h [] _ _ = tt
+  between a b x h (part ∷ rest) (da, das) (db, dbs) =
+      (≤_cases 𝟘 (num part.1) (≤_stable _ _)
+          (λ up. linear (da & up ✕ h.0) (reify atom))
+          (λ down. linear (db & down ✕ h.1) (reify atom)),
+        between a b x h rest das dbs)
+
+  pub positive : (a : ℝ) (parts : Parts) → All (Apart a) parts → All (Positive a) parts
+  positive a [] _ = tt
+  positive a (part ∷ rest) (d, ds) = (linear d (reify atom), positive a rest ds)
+
+mod _ (a b : ℝ) (parts : Parts) (sized : All Sized parts) (da : All (Apart a) parts)
+    (db : All (Apart b) parts) where
+  unfolding follows
+
+  near_total : (x y e : ℝ) → In a b x → In a b y → x ≤ y → y - x ≤ e
+      → total parts x - total parts y
+          ≤± whole (length parts) * rat ((2 Nat.^ 202) // 1) * e
+  near_total x y e hx hy xy close =
+      let dx = between a b x hx parts da db in
+      let dy = between a b y hy parts da db in
+      let rx = total_is x parts dx in
+      let ry = total_is y parts dy in
+      let far = moves x y parts _ _ xy sized dx dy rx ry in
+      let down = falls x y parts _ _ xy sized (positive x parts dx) (positive y parts dy) rx ry in
+      let n0 : 𝟘 ≤ whole {R = ℝ} (length parts) = whole_nonneg ℝ _ in
+      linear (far & down & n0 ✕ close & n0 ✕ xy) (reify atom)
+
+  pub continuous : Pointwise a b λ x. neg (total parts x)
+  continuous x hx ε ε0 =
+      ∥∥₁_map (part-of (whole {R = ℝ} (length parts) * rat ((2 Nat.^ 202) // 1)) ε ε0)
+        λ (δ, δ0, small). (δ, δ0, λ y hy close.
+          ≤_cases x y (≤±_stable _ _)
+            (λ xy. linear (near_total x y (rat δ) hx hy xy (linear close (reify atom)) & small)
+              (reify atom))
+            (λ yx. linear (near_total y x (rat δ) hy hx yx (linear close (reify atom)) & small)
+              (reify atom)))
+
+  pub rises : (𝟘 < rat {R = ℝ} (drive parts))
+      → (a ≤± rat ((2 Nat.^ 10) // 1)) × (b ≤± rat ((2 Nat.^ 10) // 1))
+      → (x y : ℝ) → In a b x → In a b y → x < y
+      → neg (total parts x) < neg (total parts y)
+  rises driven (ha, hb) x y hx hy xy =
+      let dx = between a b x hx parts da db in
+      let dy = between a b y hy parts da db in
+      let gap = must x y parts _ _ (≤_of_< _ _ xy)
+        (linear (ha & hb & hx) (reify atom), linear (ha & hb & hy) (reify atom)) sized dx dy
+        (total_is x parts dx) (total_is y parts dy) in
+      let push : 𝟘 < bit 142 * rat (drive parts) * (y - x) =
+        mul-pos _ _ (mul-pos _ _ (rat-pos ℝ _ (bit_pos 142)) driven) (sub-pos _ _ xy) in
+      <_of_gap _ _ _ push (linear gap (reify atom))

@@ -1,0 +1,493 @@
+-- Numbers that carry a bound on their error: whatever is worked out with them, the bound holds.
+
+use Prim.Native.Nat as Nat
+from Proofs.Base.Floats use
+    IsFinite, Rounds, add_rounds, div_rounds, le_false, le_true, lt_true, mul_rounds, rat-neg, real, sqrt_rounds,
+    strictly, sub_rounds
+from Proofs.Base.Prelude use
+    <_of_<_of_≤,     Bool, Float, abs, abs-≤, ap, atom, binary64, false, fin, follows, le, linear, lt, multiple, neg, of_≡,
+    rat, refl, subst, to_≡, true, whole, ℕ, ℝ, ℝ_field, ≤±-abs, ≤±-mul, ≤±_cancel, ≤_stable, 𝟘, 𝟙, ◌&◌, ◌*◌,
+    ◌+◌, ◌-◌, ◌//◌, ◌∙◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌≺◌, ◌<◌, ◌✕◌, sqrt, sqrt-mul-sqrt_of_nonneg, sqrt_nonneg
+from Proofs.Base.Reals use bit, by_margin
+from Proofs.Code.Near use FLOOR, LEAST, MORE, MOST, ULP, UNKNOWN, known, near
+use Proofs.Code.Near as C
+from Proofs.Ieee use down, if_, mag, up, ◌&&◌, ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌
+use Proofs.Ieee as I
+from Proofs.Maths use Maths
+from Proofs.Rounding use
+    Off, both, finite_of_le, from_below, real-down, real-mag, real-up, settle, size, spread, v, within, τ
+from RattleFloats.Proofs.FloatOps use neg_val
+from RattleFloats.Value use val
+use RattleIeee.Float as F
+from reals.Field.CompleteField use ◌#◌
+from reals.Field.Strict use sub-pos
+from std.Logic use inl, inr, ◌⊎◌
+
+-- What is known of a number that the check accepts: x is within x.e of r.
+pub record Within (r : ℝ) (x : C.Near) : Type 0 where
+  pub 0 : IsFinite x.v
+  pub 1 : IsFinite x.e
+  pub 2 : real x.v - r ≤± real x.e
+  pub 3 : real x.v ≤± size 200
+  pub 4 : 𝟘 ≤ real x.e
+  pub 5 : real x.e ≤ size 200
+
+-- x stands for r: when x is known at all, r is as near as it says.
+abbrev pub Sound : ℝ → C.Near → Type 0
+Sound r x = known x ≡ true → Within r x
+
+-- What a check proves when it may also give up.
+pub unknown : {r : ℝ} → Sound r UNKNOWN
+unfolding known
+unknown h = absurd (cc h)
+
+pub when : {r : ℝ} (b : Bool) (x : C.Near) → (b ≡ true → Sound r x) → Sound r (if_ b x UNKNOWN)
+when true x h = h refl
+when false x h = unknown
+
+mod _ where
+  unfolding follows near
+
+  -- The one place where errors are rounded: v stands for x, which is within m of r.
+  pub near_ok : (v₀ m : Float) (x r : ℝ)
+      → IsFinite v₀ × Off (real v₀) x × (real v₀ ≤± size 900)
+      → IsFinite m × (real m ≤± size 900)
+      → (x - r ≤± real m + bit 46 * real m + bit 700)
+      → Sound r (near v₀ m)
+  near_ok v₀ m x r (vf, vo, v≤) (mf, m≤) gap =
+      let (af, a≡) = real-mag v₀ vf in
+      let U≡ = of_≡ (real-down 1 51) in
+      let K≡ = of_≡ (real-down 35184372088833 44) in
+      let F≡ = of_≡ (real-down 1 599) in
+      let A : 𝟘 ≤ abs (real v₀) = linear (≤±-abs (real v₀)) (reify atom) in
+      let A≤ = abs-≤ _ _ v≤ in
+      let w≤ : real (mag v₀) * real ULP ≤± size 900 =
+        linear (multiple (real ULP) (of_≡ a≡) & multiple (abs (real v₀)) U≡ & A & A≤) (reify atom) in
+      let (wf, wo) = settle (mul_rounds binary64 (mag v₀) ULP af tt) (size 900) (w≤, linear tt (reify atom)) in
+      let w≤' = spread _ wo w≤ in
+      let s≤ : real m + real (mag v₀ ⊗ ULP) ≤± size 902 = linear (m≤ & w≤') (reify atom) in
+      let (sf, so) = settle (add_rounds binary64 m _ mf wf) (size 902) (s≤, linear tt (reify atom)) in
+      let s≤' = spread _ so s≤ in
+      let p≤ : real (m ⊕ mag v₀ ⊗ ULP) * real MORE ≤± size 904 =
+        linear (multiple (real (m ⊕ mag v₀ ⊗ ULP)) K≡ & s≤') (reify atom) in
+      let (pf, po) = settle (mul_rounds binary64 _ MORE sf tt) (size 904) (p≤, linear tt (reify atom)) in
+      let p≤' = spread _ po p≤ in
+      let e≤ : real ((m ⊕ mag v₀ ⊗ ULP) ⊗ MORE) + real FLOOR ≤± size 906 = linear (p≤' & F≡) (reify atom) in
+      let (ef, eo) = settle (add_rounds binary64 _ FLOOR pf tt) (size 906) (e≤, linear tt (reify atom)) in
+      let m0 : 𝟘 ≤ real m + bit 699 = linear gap (reify atom) in
+      let W : real (mag v₀) * real ULP ≡ abs (real v₀) * bit 52 =
+        to_≡ (linear (multiple (real ULP) (of_≡ a≡) & multiple (abs (real v₀)) U≡) (reify atom)) in
+      let hw = from_below 𝟘 wo (linear (of_≡ W & A) (reify atom)) in
+      let hs = from_below (bit 698) so (linear (m0 & hw & ≤±-abs (real (mag v₀ ⊗ ULP))) (reify atom)) in
+      let S≡ = multiple (real (m ⊕ mag v₀ ⊗ ULP)) K≡ in
+      let hp = from_below (bit 690) po (linear (S≡ & hs & hw & m0 & A & of_≡ W & ≤±-abs (real (m ⊕ mag v₀ ⊗ ULP))) (reify atom)) in
+      let he = from_below 𝟘 eo (linear (F≡ & hp & S≡ & hs & hw & m0 & A & of_≡ W & ≤±-abs (real ((m ⊕ mag v₀ ⊗ ULP) ⊗ MORE))) (reify atom)) in
+      when _ _ λ passed _.
+        let (top, low) = both _ _ passed in
+        let (_, V) = within v₀ 200 top in
+        let E = rw (real-up 1 200) at (le_true _ MOST ef tt low) in
+        let all = F≡ & he & hp & S≡ & hs & hw & m0 & A & of_≡ W & ≤±-abs (real ((m ⊕ mag v₀ ⊗ ULP) ⊗ MORE)) in
+        (vf, ef, linear (gap & vo & all) (reify atom), linear V (reify atom), linear all (reify atom), linear E (reify atom))
+
+-- ---- Each operation.
+
+pub three : (a b c : Bool) → a && b && c ≡ true → (a ≡ true) × (b ≡ true) × (c ≡ true)
+three a b c h = let (ab, k) = both (a && b) c h in let (i, j) = both a b ab in (i, j, k)
+
+pub four : (a b c d : Bool) → a && b && c && d ≡ true → (a ≡ true) × (b ≡ true) × (c ≡ true) × (d ≡ true)
+four a b c d h = let (abc, l) = both (a && b && c) d h in let (i, j, k) = three a b c abc in (i, j, k, l)
+
+mod _ where
+  unfolding follows
+
+  -- Comparing with a literal settles that a float is a number.
+  above_least : (a : Float) → IsFinite a → le LEAST (mag a) ≡ true → bit 200 ≤ abs (real a)
+  above_least a af h =
+      let (mf, m≡) = real-mag a af in
+      linear (le_true LEAST (mag a) tt mf h & of_≡ m≡ & of_≡ (real-down 1 199)) (reify atom)
+
+  pub sizes : {r : ℝ} {x : C.Near} → Within r x → (real x.v ≤± size 200) × (real x.e ≤± size 200)
+  sizes {r} {x} w = (w.3, linear (w.4 & w.5) (reify atom))
+
+  -- A double is known exactly.
+  pub exact_ok : (a : Float) → Sound (real a) (C.exact a)
+  unfolding C.exact
+  exact_ok a = when _ _ λ small _.
+    let (finite, a≤) = within a 200 small in
+    let z = of_≡ (real-up 0 0) in
+    (finite, tt, linear z (reify atom), linear a≤ (reify atom), linear z (reify atom), linear z (reify atom))
+
+  pub minus_ok : {r : ℝ} {x : C.Near} → Sound r x → Sound (neg r) (C.minus x)
+  unfolding C.minus known
+  minus_ok {r} {x} sx k =
+      let w = sx k in
+      let (nf, n≡) = neg_val x.v w.0 in
+      let N = of_≡ (ap rat n≡ ∙ rat-neg (val x.v)) in
+      (nf, w.1, linear (N & w.2) (reify atom), linear (N & w.3) (reify atom), w.4, w.5)
+
+  pub add_ok : {r s : ℝ} {x y : C.Near} → Sound r x → Sound s y → Sound (r + s) (C.add x y)
+  unfolding C.add
+  add_ok {r} {s} {x} {y} sx sy = when _ _ λ ks.
+    let (kx, ky) = both _ _ ks in
+    let wx = sx kx in
+    let wy = sy ky in
+    let V≤ : real x.v + real y.v ≤± size 201 = linear (wx.3 & wy.3) (reify atom) in
+    let (vf, vo) = settle (add_rounds binary64 x.v y.v wx.0 wy.0) _ (V≤, linear tt (reify atom)) in
+    let M≤ : real x.e + real y.e ≤± size 201 = linear (wx.4 & wx.5 & wy.4 & wy.5) (reify atom) in
+    let (mf, mo) = settle (add_rounds binary64 x.e y.e wx.1 wy.1) _ (M≤, linear tt (reify atom)) in
+    let m = from_below 𝟘 mo (linear (wx.4 & wy.4) (reify atom)) in
+    near_ok _ _ _ _ (vf, vo, linear (spread _ vo V≤) (reify atom)) (mf, linear (spread _ mo M≤) (reify atom))
+      (linear (wx.2 & wy.2 & m & wx.4 & wy.4) (reify atom))
+
+  pub sub_ok : {r s : ℝ} {x y : C.Near} → Sound r x → Sound s y → Sound (r - s) (C.sub x y)
+  unfolding C.sub
+  sub_ok {r} {s} {x} {y} sx sy = when _ _ λ ks.
+    let (kx, ky) = both _ _ ks in
+    let wx = sx kx in
+    let wy = sy ky in
+    let V≤ : real x.v - real y.v ≤± size 201 = linear (wx.3 & wy.3) (reify atom) in
+    let (vf, vo) = settle (sub_rounds binary64 x.v y.v wx.0 wy.0) _ (V≤, linear tt (reify atom)) in
+    let M≤ : real x.e + real y.e ≤± size 201 = linear (wx.4 & wx.5 & wy.4 & wy.5) (reify atom) in
+    let (mf, mo) = settle (add_rounds binary64 x.e y.e wx.1 wy.1) _ (M≤, linear tt (reify atom)) in
+    let m = from_below 𝟘 mo (linear (wx.4 & wy.4) (reify atom)) in
+    near_ok _ _ _ _ (vf, vo, linear (spread _ vo V≤) (reify atom)) (mf, linear (spread _ mo M≤) (reify atom))
+      (linear (wx.2 & wy.2 & m & wx.4 & wy.4) (reify atom))
+
+  -- (|a| + e) f + |b| e, for a and b within e and f.
+  mul_gap : (a b r s e f : ℝ)
+      → (a - r ≤± e) × (b - s ≤± f) × (𝟘 ≤ e) × (𝟘 ≤ f)
+      → a * b - r * s ≤± (abs a + e) * f + abs b * e
+  mul_gap a b r s e f (ha, hb, e0, f0) =
+      let p : (a - r) * b ≤± e * abs b = ≤±-mul _ _ _ _ ha (≤±-abs b) in
+      let r≤ : r ≤± abs a + e = linear (ha & ≤±-abs a) (reify atom) in
+      let q : r * (b - s) ≤± (abs a + e) * f = ≤±-mul _ _ _ _ r≤ hb in
+      linear (p & q) (reify atom)
+
+  pub mul_ok : {r s : ℝ} {x y : C.Near} → Sound r x → Sound s y → Sound (r * s) (C.mul x y)
+  unfolding C.mul
+  mul_ok {r} {s} {x} {y} sx sy = when _ _ λ ks.
+    let (kx, ky) = both _ _ ks in
+    let wx = sx kx in
+    let wy = sy ky in
+    let (x0, x1) = sizes wx in
+    let (y0, y1) = sizes wy in
+    let (af, a≡) = real-mag x.v wx.0 in
+    let (bf, b≡) = real-mag y.v wy.0 in
+    let A0 : 𝟘 ≤ abs (real x.v) = linear (≤±-abs (real x.v)) (reify atom) in
+    let B0 : 𝟘 ≤ abs (real y.v) = linear (≤±-abs (real y.v)) (reify atom) in
+    let A≤ = abs-≤ _ _ x0 in
+    let B≤ = abs-≤ _ _ y0 in
+    let V≤ : real x.v * real y.v ≤± size 400 = linear (≤±-mul _ _ _ _ x0 y0) (reify atom) in
+    let (vf, vo) = settle (mul_rounds binary64 x.v y.v wx.0 wy.0) _ (V≤, linear tt (reify atom)) in
+    -- t = |a| + e, p = t f, q = |b| e, m = p + q
+    let T≤ : real (mag x.v) + real x.e ≤± size 201 = linear (of_≡ a≡ & A0 & A≤ & wx.4 & wx.5) (reify atom) in
+    let (tf, to) = settle (add_rounds binary64 _ x.e af wx.1) _ (T≤, linear tt (reify atom)) in
+    let t≤ : real (mag x.v ⊕ x.e) ≤± size 202 = linear (spread _ to T≤) (reify atom) in
+    let P≤ : real (mag x.v ⊕ x.e) * real y.e ≤± size 402 = linear (≤±-mul _ _ _ _ t≤ y1) (reify atom) in
+    let (pf, po) = settle (mul_rounds binary64 _ y.e tf wy.1) _ (P≤, linear tt (reify atom)) in
+    let p≤ = spread _ po P≤ in
+    let mb≤ : real (mag y.v) ≤± size 200 = linear (of_≡ b≡ & B0 & B≤) (reify atom) in
+    let Q≤ : real (mag y.v) * real x.e ≤± size 400 = linear (≤±-mul _ _ _ _ mb≤ x1) (reify atom) in
+    let (qf, qo) = settle (mul_rounds binary64 _ x.e bf wx.1) _ (Q≤, linear tt (reify atom)) in
+    let q≤ = spread _ qo Q≤ in
+    let M≤ : real ((mag x.v ⊕ x.e) ⊗ y.e) + real (mag y.v ⊗ x.e) ≤± size 404 = linear (p≤ & q≤) (reify atom) in
+    let (mf, mo) = settle (add_rounds binary64 _ _ pf qf) _ (M≤, linear tt (reify atom)) in
+    -- each rounds to hardly less
+    let t = from_below 𝟘 to (linear (of_≡ a≡ & A0 & wx.4) (reify atom)) in
+    let T : abs (real x.v) + real x.e ≤ real (mag x.v ⊕ x.e) * (𝟙 + bit 50) + bit 1040 =
+      linear (t & of_≡ a≡) (reify atom) in
+    let tf0 : 𝟘 ≤ real (mag x.v ⊕ x.e) + bit 1030 = linear (t & ≤±-abs (real (mag x.v ⊕ x.e))) (reify atom) in
+    let p = from_below (bit 800) po (linear (tf0 ✕ wy.4 & wy.5) (reify atom)) in
+    let Be : 𝟘 ≤ abs (real y.v) * real x.e = linear (B0 ✕ wx.4) (reify atom) in
+    let q = from_below 𝟘 qo (linear (multiple (real x.e) (of_≡ b≡) & Be) (reify atom)) in
+    let p0 : 𝟘 ≤ real ((mag x.v ⊕ x.e) ⊗ y.e) + bit 790 = linear (p & ≤±-abs (real ((mag x.v ⊕ x.e) ⊗ y.e))) (reify atom) in
+    let q0 : 𝟘 ≤ real (mag y.v ⊗ x.e) + bit 1030 = linear (q & ≤±-abs (real (mag y.v ⊗ x.e))) (reify atom) in
+    let m = from_below (bit 780) mo (linear (p0 & q0) (reify atom)) in
+    let G = mul_gap _ _ r s _ _ (wx.2, wy.2, wx.4, wy.4) in
+    let first : (abs (real x.v) + real x.e) * real y.e
+        ≤ (real (mag x.v ⊕ x.e) * (𝟙 + bit 50) + bit 1040) * real y.e =
+      linear (T ✕ wy.4) (reify atom) in
+    near_ok _ _ _ _ (vf, vo, linear (spread _ vo V≤) (reify atom)) (mf, linear (spread _ mo M≤) (reify atom))
+      (linear (G & first & wy.4 & wy.5 & p & q & m & p0 & q0 & multiple (real x.e) (of_≡ b≡)) (reify atom))
+
+  -- The quotient q of a and b misses r / s by no more than (e + |q| f) / (|b| - f).
+  div_gap : (a b r s e f k q t : ℝ)
+      → (a - r ≤± e) × (b - s ≤± f) × (b * k ≡ 𝟙) × (t * s ≡ r)
+      → a * k * s - r ≤± e + abs (a * k) * f
+  div_gap a b r s e f k q t (ha, hb, bk, ts) =
+      let p : a * k * (b - s) ≤± abs (a * k) * f = ≤±-mul _ _ _ _ (≤±-abs (a * k)) hb in
+      linear (ha & p & multiple a (of_≡ bk)) (reify atom)
+
+  -- A number known to better than itself has a sign.
+  sign_of : (b : Float) (s f : ℝ)
+      → IsFinite b × (real b - s ≤± f) × (bit 200 ≤ abs (real b)) × (f ≤ abs (real b) * rat (3 // 4))
+      → ((𝟘 < s) × (real b ≡ abs (real b))) ⊎ ((s < 𝟘) × (neg (real b) ≡ abs (real b)))
+  sign_of b s f (bf, gap, big, small) = go (le (up 0 0) b) refl
+    where
+      go : (t : Bool) → le (up 0 0) b ≡ t
+          → ((𝟘 < s) × (real b ≡ abs (real b))) ⊎ ((s < 𝟘) × (neg (real b) ≡ abs (real b)))
+      go true h =
+          let b0 : 𝟘 ≤ real b = linear (le_true (up 0 0) b tt bf h & of_≡ (real-up 0 0)) (reify atom) in
+          let same : abs (real b) ≤ real b = abs-≤ _ _ (linear b0 (reify atom)) in
+          inl (by_margin 210 (linear (gap & big & small & same) (reify atom)),
+            to_≡ (linear (same & ≤±-abs (real b)) (reify atom)))
+      go false h =
+          let b0 : ¬ (𝟘 ≤ real b) = λ k. le_false (up 0 0) b tt bf h (linear (k & of_≡ (real-up 0 0)) (reify atom)) in
+          let same : abs (real b) ≤ neg (real b) = abs-≤ _ _ (linear b0 (reify atom)) in
+          inr (by_margin 210 (linear (gap & big & small & same) (reify atom)),
+            to_≡ (linear (same & ≤±-abs (real b)) (reify atom)))
+
+  apart : {b s : ℝ}
+      → ((𝟘 < s) × (b ≡ abs b)) ⊎ ((s < 𝟘) × (neg b ≡ abs b)) → s # 𝟘
+  apart (inl h) = inr (h.0)
+  apart (inr h) = inl (h.0)
+
+  -- What divides out of both sides.
+  quotient_near : (b s f g t : ℝ)
+      → ((𝟘 < s) × (b ≡ abs b)) ⊎ ((s < 𝟘) × (neg b ≡ abs b))
+      → (b - s ≤± f) × (𝟘 ≺ abs b - f) × (𝟘 ≤ g)
+      → t * s ≤± g * (abs b - f)
+      → t ≤± g
+  quotient_near b s f g t (inl (_, same)) (gap, room, g0) h =
+      ≤±_cancel s t g (linear (gap & room & of_≡ same) (reify atom))
+        (linear (h & g0 ✕ gap.0 & g0 ✕ gap.1 & multiple g (of_≡ same)) (reify atom))
+  quotient_near b s f g t (inr (_, same)) (gap, room, g0) h =
+      ≤±_cancel (neg s) t g (linear (gap & room & of_≡ same) (reify atom))
+        (linear (h & g0 ✕ gap.0 & g0 ✕ gap.1 & multiple g (of_≡ same)) (reify atom))
+
+  -- The roots of numbers that are near are near.
+  roots_near : (S T a r e g : ℝ)
+      → (𝟘 ≤ T) × (bit 101 ≤ S) × (𝟘 ≤ g)
+      → (S * S ≡ a) × (T * T ≡ r) × (a - r ≤± e)
+      → e ≤ g * S
+      → S - T ≤± g
+  roots_near S T a r e g (T0, S0, g0) (SS, TT, gap) fits =
+      (≤_stable _ _ λ k. linear (k ✕ T0 & k ✕ S0 & k ✕ g0 & g0 ✕ T0 & k & S0 & of_≡ SS & of_≡ TT & gap & fits & k ✕ k) (reify atom),
+        ≤_stable _ _ λ k. linear (k ✕ T0 & k ✕ S0 & k ✕ g0 & g0 ✕ T0 & k & S0 & of_≡ SS & of_≡ TT & gap & fits & k ✕ k) (reify atom))
+
+  pub sqrt_ok : {r : ℝ} {x : C.Near} → Sound r x → Sound (sqrt r) (C.sqrt x)
+  unfolding C.sqrt
+  sqrt_ok {r} {x} sx = when _ _ λ ks.
+    let (kx, big, most) = three _ _ _ ks in
+    let w = sx kx in
+    let A : bit 200 ≤ real x.v = linear (le_true LEAST x.v tt w.0 big & of_≡ (real-down 1 199)) (reify atom) in
+    let order = le_true x.e x.v w.1 w.0 most in
+    let r0 : 𝟘 ≤ r = linear (order & w.2) (reify atom) in
+    let S0 = sqrt_nonneg (real x.v) in
+    let SS = sqrt-mul-sqrt_of_nonneg (real x.v) (linear A (reify atom)) in
+    let S≥ : bit 100 ≤ sqrt (real x.v) =
+      ≤_stable _ _ λ k. linear (k ✕ k & k ✕ S0 & A & of_≡ SS & S0 & k) (reify atom) in
+    let S≤ : sqrt (real x.v) ≤± size 101 =
+      (linear S0 (reify atom), ≤_stable _ _ λ k. linear (k ✕ k & w.3 & of_≡ SS & k) (reify atom)) in
+    let (z, zo, zr) = sqrt_rounds binary64 x.v w.0 (linear A (reify atom)) in
+    let Z≤ : z ≤± size 102 = linear (zo & S≤) (reify atom) in
+    let (qf, qo) = settle zr _ (Z≤, linear tt (reify atom)) in
+    let q≤ = spread _ qo Z≤ in
+    let q = real (I.root x.v) in
+    let b = from_below 𝟘 qo (linear (zo & S≥) (reify atom)) in
+    let Q≥ : bit 101 ≤ q = linear (b & zo & S≥) (reify atom) in
+    let same : abs q ≤ q = abs-≤ _ _ (linear Q≥ (reify atom)) in
+    let q≠0 : ¬ (q ≡ 𝟘) = λ is. linear (Q≥ & of_≡ is) (reify atom) in
+    let (j, lj, mr) = div_rounds binary64 x.e _ w.1 qf q≠0 in
+    let j0 : 𝟘 ≤ j = ≤_stable _ _ λ neg'. linear (of_≡ lj & neg' ✕ Q≥ & neg') (reify atom) in
+    let j≤ : j ≤± size 101 = linear (of_≡ lj & j0 ✕ Q≥ & j0) (reify atom) in
+    let R≤ : real x.e * j ≤± size 301 = linear (≤±-mul _ _ _ _ ((sizes w).1) j≤) (reify atom) in
+    let (mf, mo) = settle mr _ (R≤, linear tt (reify atom)) in
+    let m = from_below 𝟘 mo (linear (w.4 ✕ j0) (reify atom)) in
+    let it = real (x.e ⊘ I.root x.v) in
+    let g = it + bit 46 * it + bit 800 in
+    let m0 : 𝟘 ≤ it + bit 1030 = linear (m & ≤±-abs it) (reify atom) in
+    let q0 : 𝟘 ≤ q = linear Q≥ (reify atom) in
+    -- e = e j q ≤ m q, and q is hardly above the root
+    let top : real x.e ≤ (it + bit 50 * it + bit 1040) * q =
+      linear (q0 ✕ m.0 & multiple (real x.e) (of_≡ lj)) (reify atom) in
+    let U0 : 𝟘 ≤ it + bit 50 * it + bit 1029 = linear m0 (reify atom) in
+    let Qup : q ≤ sqrt (real x.v) * (𝟙 + bit 50) = linear (qo & zo & same & S≥) (reify atom) in
+    let fits : real x.e ≤ g * sqrt (real x.v) =
+      linear (top & U0 ✕ Qup & q0 & m0 ✕ S0 & S≥ & q≤ & S≤) (reify atom) in
+    let G = roots_near _ _ _ _ _ g (sqrt_nonneg r, linear S≥ (reify atom), linear m0 (reify atom))
+      (SS, sqrt-mul-sqrt_of_nonneg r r0, w.2) fits in
+    near_ok _ _ _ _ (qf, qo, linear q≤ (reify atom)) (mf, linear (spread _ mo R≤) (reify atom))
+      (linear (G & zo & m0) (reify atom))
+
+  pub wider_ok : {r s : ℝ} {x : C.Near} (by : Float)
+      → Sound r x
+      → IsFinite by × (real by ≤± size 200)
+      → r - s ≤± real by
+      → Sound s (C.wider x by)
+  unfolding C.wider
+  wider_ok {r} {s} {x} by sx (bf, b≤) gap = when _ _ λ kx.
+    let w = sx kx in
+    let M≤ : real x.e + real by ≤± size 201 = linear ((sizes w).1 & b≤) (reify atom) in
+    let (mf, mo) = settle (add_rounds binary64 x.e by w.1 bf) _ (M≤, linear tt (reify atom)) in
+    let b0 : 𝟘 ≤ real by = linear gap (reify atom) in
+    let m = from_below 𝟘 mo (linear (w.4 & b0) (reify atom)) in
+    near_ok _ _ (real x.v) _ (w.0, linear (≤±-abs (real x.v)) (reify atom), linear w.3 (reify atom))
+      (mf, linear (spread _ mo M≤) (reify atom))
+      (linear (w.2 & gap & m & w.4 & b0) (reify atom))
+
+mod _ (M : Maths) where
+  unfolding follows
+
+  pub div_ok : {r s : ℝ} {x y : C.Near} → Sound r x → Sound s y → Sound (M.over r s) (C.div x y)
+  unfolding C.div
+  div_ok {r} {s} {x} {y} sx sy = when _ _ λ ks.
+    let (kx, ky, big, twice) = four _ _ _ _ ks in
+    let wx = sx kx in
+    let wy = sy ky in
+    let (x0, x1) = sizes wx in
+    let (y0, y1) = sizes wy in
+    let (bf, b≡) = real-mag y.v wy.0 in
+    let B = above_least y.v wy.0 big in
+    let B≤ = abs-≤ _ _ y0 in
+    -- f + f ≤ |b|
+    let D≤ : real y.e + real y.e ≤± size 201 = linear y1 (reify atom) in
+    let (df, do') = settle (add_rounds binary64 y.e y.e wy.1 wy.1) _ (D≤, linear tt (reify atom)) in
+    let d = from_below 𝟘 do' (linear (wy.4) (reify atom)) in
+    let half : real y.e ≤ abs (real y.v) * rat (513 // 1024) =
+      linear (le_true _ _ df bf twice & of_≡ b≡ & d & B) (reify atom) in
+    let sign = sign_of y.v s _ (wy.0, wy.2, B, linear (half & B) (reify atom)) in
+    let s#0 = apart sign in
+    let b≠0 : ¬ (real y.v ≡ 𝟘) = λ is.
+      let none : abs (real y.v) ≤ 𝟘 = abs-≤ _ _ (linear (of_≡ is) (reify atom)) in
+      linear (none & B) (reify atom) in
+    -- q = a / b
+    let (k, bk, qr) = div_rounds binary64 x.v y.v wx.0 wy.0 b≠0 in
+    let k≤ : k ≤± size 200 = ≤±_cancel (abs (real y.v)) k (size 200) (linear B (reify atom))
+      (let kb : k * real y.v ≤± 𝟙 = linear (of_≡ bk) (reify atom) in
+        elim sign [
+          | inl h ↦ linear (kb & multiple k (of_≡ h.1) & B) (reify atom)
+          | inr h ↦ linear (kb & multiple k (of_≡ h.1) & B) (reify atom)
+        ]) in
+    let Q≤ : real x.v * k ≤± size 400 = linear (≤±-mul _ _ _ _ x0 k≤) (reify atom) in
+    let (qf, qo) = settle qr _ (Q≤, linear tt (reify atom)) in
+    let q≤ = spread _ qo Q≤ in
+    let q = real (x.v ⊘ y.v) in
+    let (mf, m≡) = real-mag _ qf in
+    let Aq0 : 𝟘 ≤ abs q = linear (≤±-abs q) (reify atom) in
+    let Aq≤ = abs-≤ _ _ q≤ in
+    let mq≤ : real (mag (x.v ⊘ y.v)) ≤± size 401 = linear (of_≡ m≡ & Aq0 & Aq≤) (reify atom) in
+    -- p = |q| f, n = e + p
+    let P≤ : real (mag (x.v ⊘ y.v)) * real y.e ≤± size 601 = linear (≤±-mul _ _ _ _ mq≤ y1) (reify atom) in
+    let (pf, po) = settle (mul_rounds binary64 _ y.e mf wy.1) _ (P≤, linear tt (reify atom)) in
+    let N≤ : real x.e + real (mag (x.v ⊘ y.v) ⊗ y.e) ≤± size 603 = linear (x1 & spread _ po P≤) (reify atom) in
+    let (nf, no') = settle (add_rounds binary64 x.e _ wx.1 pf) _ (N≤, linear tt (reify atom)) in
+    let n≤ = spread _ no' N≤ in
+    let qf0 : 𝟘 ≤ abs q * real y.e = linear (Aq0 ✕ wy.4) (reify atom) in
+    let M≡ = multiple (real y.e) (of_≡ m≡) in
+    let p = from_below 𝟘 po (linear (M≡ & qf0) (reify atom)) in
+    let p0 : 𝟘 ≤ real (mag (x.v ⊘ y.v) ⊗ y.e) + bit 1030 =
+      linear (p & ≤±-abs (real (mag (x.v ⊘ y.v) ⊗ y.e))) (reify atom) in
+    let n = from_below (bit 1030) no' (linear (p0 & wx.4) (reify atom)) in
+    let n0 : 𝟘 ≤ real (x.e ⊕ mag (x.v ⊘ y.v) ⊗ y.e) + bit 1020 =
+      linear (n & ≤±-abs (real (x.e ⊕ mag (x.v ⊘ y.v) ⊗ y.e))) (reify atom) in
+    let N : real x.e + abs q * real y.e ≤ real (x.e ⊕ mag (x.v ⊘ y.v) ⊗ y.e) * (𝟙 + bit 48) + bit 1015 =
+      linear (n & p & M≡ & n0 & p0 & wx.4) (reify atom) in
+    -- l = |b| - f
+    let L≤ : real (mag y.v) - real y.e ≤± size 201 = linear (of_≡ b≡ & B & B≤ & y1) (reify atom) in
+    let (lf, lo) = settle (sub_rounds binary64 _ y.e bf wy.1) _ (L≤, linear tt (reify atom)) in
+    let l = from_below 𝟘 lo (linear (of_≡ b≡ & half & B) (reify atom)) in
+    let Llow : bit 202 ≤ real (mag y.v ⊖ y.e) = linear (l & of_≡ b≡ & half & B) (reify atom) in
+    let same : abs (real (mag y.v ⊖ y.e)) ≤ real (mag y.v ⊖ y.e) = abs-≤ _ _ (linear Llow (reify atom)) in
+    let Lup : real (mag y.v ⊖ y.e) ≤ (abs (real y.v) - real y.e) * (𝟙 + bit 50) =
+      linear (lo & of_≡ b≡ & same & Llow) (reify atom) in
+    let l≠0 : ¬ (real (mag y.v ⊖ y.e) ≡ 𝟘) = λ is. linear (Llow & of_≡ is) (reify atom) in
+    -- m = n / l
+    let (j, lj, mr) = div_rounds binary64 _ _ nf lf l≠0 in
+    let j0 : 𝟘 ≤ j = ≤_stable _ _ λ neg'. linear (of_≡ lj & neg' ✕ Llow & neg') (reify atom) in
+    let j≤ : j ≤± size 202 = linear (of_≡ lj & j0 ✕ Llow & j0) (reify atom) in
+    let R≤ : real (x.e ⊕ mag (x.v ⊘ y.v) ⊗ y.e) * j ≤± size 807 = linear (≤±-mul _ _ _ _ n≤ j≤) (reify atom) in
+    let (rf, ro) = settle mr _ (R≤, linear tt (reify atom)) in
+    let m = from_below (bit 810) ro (linear (n0 ✕ j0 & j≤) (reify atom)) in
+    let it = real ((x.e ⊕ mag (x.v ⊘ y.v) ⊗ y.e) ⊘ (mag y.v ⊖ y.e)) in
+    let g = it + bit 46 * it + bit 800 in
+    let m0 : 𝟘 ≤ it + bit 805 = linear (m & ≤±-abs it) (reify atom) in
+    let g0 : 𝟘 ≤ g = linear m0 (reify atom) in
+    let room : 𝟘 ≺ abs (real y.v) - real y.e = linear (half & B) (reify atom) in
+    -- N ≤ g (|b| - f)
+    let fits : real x.e + abs (real x.v * k) * real y.e ≤ g * (abs (real y.v) - real y.e) =
+      let q0≤ : abs (real x.v * k) ≤ abs q + v * (abs q + τ) =
+        abs-≤ _ _ (linear (qo & ≤±-abs q) (reify atom)) in
+      let all : real x.e + abs (real x.v * k) * real y.e
+          ≤ real (x.e ⊕ mag (x.v ⊘ y.v) ⊗ y.e) * (𝟙 + bit 47) + bit 1010
+            + bit 1040 * (abs (real y.v) - real y.e) =
+        linear (q0≤ ✕ wy.4 & N & qf0 & wx.4 & wy.4 & half & n0) (reify atom) in
+      let U0 : 𝟘 ≤ it + bit 50 * it + bit 804 = linear m0 (reify atom) in
+      let up' : real (x.e ⊕ mag (x.v ⊘ y.v) ⊗ y.e) * j ≤ it + bit 50 * it + bit 804 =
+        linear (m & m0) (reify atom) in
+      let l0 : 𝟘 ≤ real (mag y.v ⊖ y.e) = linear Llow (reify atom) in
+      let n≤' : real (x.e ⊕ mag (x.v ⊘ y.v) ⊗ y.e) ≤ (it + bit 50 * it + bit 804) * real (mag y.v ⊖ y.e) =
+        linear (l0 ✕ up' & multiple (real (x.e ⊕ mag (x.v ⊘ y.v) ⊗ y.e)) (of_≡ lj)) (reify atom) in
+      let all' : (it + bit 50 * it + bit 804) * real (mag y.v ⊖ y.e)
+          ≤ (it + bit 50 * it + bit 804) * ((abs (real y.v) - real y.e) * (𝟙 + bit 50)) =
+        linear (U0 ✕ Lup) (reify atom) in
+      let D1 : 𝟘 ≤ abs (real y.v) - real y.e = linear (half & B) (reify atom) in
+      let D0 : bit 202 ≤ abs (real y.v) - real y.e = linear (half & B) (reify atom) in
+      linear (all & n≤' & all' & m0 ✕ D0 & m0 ✕ D1 & D0 & m0) (reify atom) in
+    let G = div_gap (real x.v) (real y.v) r s (real x.e) (real y.e) k q (M.over r s) (wx.2, wy.2, bk, M.over_law r s s#0) in
+    let T : (real x.v * k - M.over r s) * s ≤± g * (abs (real y.v) - real y.e) =
+      linear (G & fits & of_≡ (M.over_law r s s#0)) (reify atom) in
+    let near' = quotient_near _ s _ g _ sign (wy.2, room, g0) T in
+    near_ok _ _ _ _ (qf, qo, linear q≤ (reify atom)) (rf, linear (spread _ ro R≤) (reify atom))
+      (linear (near' & m0) (reify atom))
+
+-- ---- What the tests of a number tell.
+
+mod _ where
+  unfolding follows C.size known
+
+  -- The size that the code works out is no less than how far the true number can be from zero.
+  pub size_ok : {r : ℝ} {x : C.Near} → Within r x
+      → IsFinite (C.size x) × (r ≤± real (C.size x)) × (bit 610 ≤ real (C.size x))
+  size_ok {r} {x} w =
+      let (x0, x1) = sizes w in
+      let (af, a≡) = real-mag x.v w.0 in
+      let K≡ = of_≡ (real-down 35184372088833 44) in
+      let F≡ = of_≡ (real-down 1 599) in
+      let A0 : 𝟘 ≤ abs (real x.v) = linear (≤±-abs (real x.v)) (reify atom) in
+      let S≤ : real (mag x.v) + real x.e ≤± size 201 = linear (of_≡ a≡ & A0 & abs-≤ _ _ x0 & x1) (reify atom) in
+      let (sf, so) = settle (add_rounds binary64 _ x.e af w.1) _ (S≤, linear tt (reify atom)) in
+      let s≤ = spread _ so S≤ in
+      let P≤ : real (mag x.v ⊕ x.e) * real MORE ≤± size 203 =
+        linear (multiple (real (mag x.v ⊕ x.e)) K≡ & s≤) (reify atom) in
+      let (pf, po) = settle (mul_rounds binary64 _ MORE sf tt) _ (P≤, linear tt (reify atom)) in
+      let T≤ : real ((mag x.v ⊕ x.e) ⊗ MORE) + real FLOOR ≤± size 205 = linear (spread _ po P≤ & F≡) (reify atom) in
+      let (tf, to) = settle (add_rounds binary64 _ FLOOR pf tt) _ (T≤, linear tt (reify atom)) in
+      let hs = from_below 𝟘 so (linear (of_≡ a≡ & A0 & w.4) (reify atom)) in
+      let K = multiple (real (mag x.v ⊕ x.e)) K≡ in
+      let hp = from_below (bit 690) po (linear (K & hs & of_≡ a≡ & A0 & w.4) (reify atom)) in
+      let ht = from_below 𝟘 to (linear (F≡ & hp & K & hs & of_≡ a≡ & A0 & w.4) (reify atom)) in
+      let all = w.2 & ≤±-abs (real x.v) & ht & hp & K & hs & F≡ & of_≡ a≡ & A0 & w.4 in
+      (tf, linear all (reify atom), linear all (reify atom))
+
+  pub finite_below : (a : Float) → IsFinite a → (b : Float) → le a b ≡ true → le b MOST ≡ true → IsFinite b
+  finite_below a af (F.fin s m n) h k = tt
+  finite_below a af (F.nan _ _ _) h k = absurd (cc k)
+  finite_below a af (F.inf false) h k = absurd (cc k)
+  finite_below (F.fin s m n) af (F.inf true) h k = absurd (cc h)
+  finite_below (F.nan _ _ _) af (F.inf true) h k = elim af [ ]
+  finite_below (F.inf _) af (F.inf true) h k = elim af [ ]
+
+  pub within_ok : {r : ℝ} {x : C.Near} → Sound r x → (limit : Float) → C.within x limit ≡ true → r ≤± real limit
+  unfolding C.within
+  within_ok {r} {x} sx limit h =
+      let (kx, small, fits) = three _ _ _ h in
+      let (sf, far, _) = size_ok (sx kx) in
+      let order = le_true (C.size x) limit sf (finite_below _ sf limit fits small) fits in
+      linear (far & order) (reify atom)
+
+  pub positive_ok : {r : ℝ} {x : C.Near} → Sound r x → C.positive x ≡ true → 𝟘 < r
+  unfolding C.positive
+  positive_ok {r} {x} sx h =
+      let (kx, less) = both _ _ h in
+      let w = sx kx in
+      -- between two doubles there is room, since they are rationals
+      let apart' : 𝟘 < real x.v - real x.e = sub-pos _ _ (strictly (lt_true x.e x.v w.1 w.0 less)) in
+      <_of_<_of_≤ _ _ _ apart' (linear (w.2) (reify atom))
+
+  pub nonnegative_ok : {r : ℝ} {x : C.Near} → Sound r x → C.nonnegative x ≡ true → 𝟘 ≤ r
+  unfolding C.nonnegative
+  nonnegative_ok {r} {x} sx h =
+      let (kx, less) = both _ _ h in
+      let w = sx kx in
+      linear (w.2 & le_true x.e x.v w.1 w.0 less) (reify atom)

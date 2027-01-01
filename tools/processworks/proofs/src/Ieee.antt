@@ -1,0 +1,55 @@
+-- The operations of Rust's f64, as Rattle's model of IEEE 754 defines them.
+
+use Prim.Native.Nat as Nat
+from Prim.Native.Nat use ℕ
+pub from Proofs.Base.Prelude use Bool, Float, Option, eq, false, le, lt, none, some, true
+from RattleIeee.Float use binary64, fin, inf, with_sign
+pub from RattleIeee.Float use neg
+use RattleIeee.Arithmetic as Ieee
+from RattleIntegers.Integer use negsuc, pos
+pub from std.Bool use not, ◌&&◌, ◌||◌
+pub from std.List use List, [], ◌∷◌
+
+infixl 65 ◌⊕◌ ◌⊖◌
+infixl 70 ◌⊗◌ ◌⊘◌
+abbrev pub ◌⊕◌ : Float → Float → Float
+a ⊕ b = Ieee.add binary64 a b
+
+abbrev pub ◌⊖◌ : Float → Float → Float
+a ⊖ b = Ieee.sub binary64 a b
+
+abbrev pub ◌⊗◌ : Float → Float → Float
+a ⊗ b = Ieee.mul binary64 a b
+
+abbrev pub ◌⊘◌ : Float → Float → Float
+a ⊘ b = Ieee.div binary64 a b
+
+abbrev pub root : Float → Float
+root = Ieee.sqrt binary64
+
+abbrev pub mag : Float → Float
+mag = with_sign false
+
+-- m 2 ^ k and m 2 ^ -(k + 1): every literal is one of these.
+abbrev pub up : ℕ → ℕ → Float
+up m k = fin false m (pos k)
+
+abbrev pub down : ℕ → ℕ → Float
+down m k = fin false m (negsuc k)
+
+abbrev pub infinite : Float
+infinite = inf false
+
+mod _ {ℓ} {A : Type ℓ} where
+  abbrev pub if_ : Bool → A → A → A
+  if_ true a b = a
+  if_ false a b = b
+
+-- What the code takes from elsewhere and checks: the proofs hold whatever these give.
+pub record Guesses : Type 0 where
+  pub ln : Float → Float
+  pub times : Float → ℕ
+
+unfoldable pub every : {A : Type 0} → (A → Bool) → List A → Bool
+every test [] = true
+every test (x ∷ rest) = test x && every test rest

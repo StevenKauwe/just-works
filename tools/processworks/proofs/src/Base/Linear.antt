@@ -1,0 +1,94 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- Nearly every step of these proofs is `linear facts (reify atom)`: the goal follows from the facts
+-- by linear arithmetic. `h & k` lists two facts, and `h ✕ k` multiplies them.
+--
+-- This is the library's solver, set up so that a block says `unfolding follows` once for all its
+-- calls.
+
+from Prim.Native.Nat use suc, ℕ
+from Proofs.Base.Space use rat, ℝ, ℝ_field, ◌*◌, ◌+◌, ◌≤◌
+from RattleFloats.Solve.Real use lin
+pub from RattleFloats.Solve.Real use multiple, of_≡, square, to_≡, ℝ_algebra, ◌&◌, ◌✕◌
+unfoldable pub from RattleFloats.Solve.Real use follows
+from RattleFloats.Solve.Reflect use BothWays, Meaning, both_ways, value
+use RattleFloats.Solve.Stated as Their
+from RattleFloats.Solve.Stated use Times, fact, goal, read_as
+pub from reals.Field.CompleteField use min, neg, ◌≤±◌
+pub from reals.Field.Size use ◌≺◌
+from reals.Rational.Rat use ◌//◌
+from reals.Solver.Poly use Passes
+from reals.Solver.Ring use at
+from std.List use List
+from std.Path use ap, ap₂, refl, ◌∙◌, ◌≡◌
+
+pub data Term : Type 0 where
+  atom : ℕ → Term
+  ratio : ℕ → ℕ → Term
+  plus times : Term → Term → Term
+  minus : Term → Term
+
+pub data Claim : Type 0 where
+  below equal : Term → Term → Claim
+  implies product and : Claim → Claim → Claim
+  and₃ : Claim → Claim → Claim → Claim
+  never always : Claim
+
+abbrev number : List ℝ → Term → ℝ
+number ρ (atom i) = at ℝ_algebra ρ i
+number ρ (ratio n d) = rat (n // suc d)
+number ρ (plus s t) = number ρ s + number ρ t
+number ρ (times s t) = number ρ s * number ρ t
+number ρ (minus t) = neg (number ρ t)
+
+abbrev Says : List ℝ → Claim → Type 0
+Says ρ (below s t) = number ρ s ≤ number ρ t
+Says ρ (equal s t) = BothWays ℝ_algebra (number ρ s) (number ρ t)
+Says ρ (implies p q) = Says ρ p → Says ρ q
+Says ρ (product p q) = Times (Says ρ p) (Says ρ q)
+Says ρ (and p q) = Says ρ p × Says ρ q
+Says ρ (and₃ p q r) = Says ρ p × Says ρ q × Says ρ r
+Says ρ never = ⊥
+Says ρ always = Unit
+
+abbrev term : Term → Their.Term
+term (atom i) = Their.atom i
+term (ratio n d) = Their.literal n (suc d)
+term (plus s t) = Their.add (term s) (term t)
+term (times s t) = Their.mul (term s) (term t)
+term (minus t) = Their.minus (term t)
+
+abbrev statement : Claim → Their.Statement
+statement (below s t) = Their.le (term s) (term t)
+statement (equal s t) = Their.same (term s) (term t)
+statement (implies p q) = Their.implies (statement p) (statement q)
+statement (product p q) = Their.times (statement p) (statement q)
+statement (and p q) = Their.and (statement p) (statement q)
+statement (and₃ p q r) = Their.and₃ (statement p) (statement q) (statement r)
+statement never = Their.absurdity
+statement always = Their.trivial
+
+mod _ (ρ : List ℝ) where
+  same_number : (t : Term) → value ℝ_algebra ρ (term t) ≡ number ρ t
+  same_number (plus s t) = ap₂ ◌+◌ (same_number s) (same_number t)
+  same_number (times s t) = ap₂ ◌*◌ (same_number s) (same_number t)
+  same_number (minus t) = ap neg (same_number t)
+  same_number _ = refl
+
+  same : (p : Claim) → Meaning ℝ_algebra (both_ways ℝ_algebra) ρ (statement p) ≡ Says ρ p
+  same (below s t) = ap₂ ◌≤◌ (same_number s) (same_number t)
+  same (equal s t) = ap₂ (BothWays ℝ_algebra) (same_number s) (same_number t)
+  same (implies p q) = λ i. same p i → same q i
+  same (product p q) = ap₂ Times (same p) (same q)
+  same (and p q) = λ i. same p i × same q i
+  same (and₃ p q r) = λ i. same p i × same q i × same r i
+  same _ = refl
+
+pub linear : {Facts Goal : Type 0}
+    → Facts
+    → (read : (ρ : List ℝ) × (p q : Claim) × (Says ρ p ≡ Facts) × (Says ρ q ≡ Goal))
+      ⦃test : Passes (follows (read_as (statement read.1) fact) (read_as (statement read.2) goal))⦄
+    → Goal
+linear facts (ρ, p, q, given, wanted) ⦃test⦄ =
+    lin facts (ρ, statement p, statement q, same ρ p ∙ given, same ρ q ∙ wanted) test

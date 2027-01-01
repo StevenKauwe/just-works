@@ -1,0 +1,103 @@
+-- Nothing is lost: what passed checks of single units say about a whole plant.
+
+from Proofs.Base.Prelude use
+    List, [], abs, abs-≤, atom, follows, linear, multiple, of_≡, to_≡, true, ℝ, ℝ_field, ≤±-abs, 𝟘, ◌&◌, ◌*◌, ◌+◌,
+    ◌++◌, ◌-◌, ◌∷◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌✕◌, refl, sym, ◌∙◌, Float
+from Proofs.Base.Floats use real
+from Proofs.Code.Balance use Carried, balances
+from Proofs.Ieee use Guesses
+from Proofs.Maths use Maths
+from Proofs.Meaning.Balance use balances-ok, carried-is
+from Proofs.Sum use All, total
+
+-- The same items in another order.
+pub data Same {A : Type 0} : List A → List A → Type 0 where
+  none : Same [] []
+  keep : (x : A) {l k : List A} → Same l k → Same (x ∷ l) (x ∷ k)
+  swap : (x y : A) (l : List A) → Same (x ∷ y ∷ l) (y ∷ x ∷ l)
+  join : {l k j : List A} → Same l k → Same k j → Same l j
+
+-- One unit of a plant as the code sees it, with the limit that its balance was checked against.
+pub record Unit' : Type 0 where
+  pub inlets : List Carried
+  pub outlets : List Carried
+  pub added : List Float
+  pub limit : Float
+
+-- What goes into, comes out of and is added in all of the units.
+unfoldable pub inlets : List Unit' → List Carried
+inlets [] = []
+inlets (u ∷ rest) = u.inlets ++ inlets rest
+
+unfoldable pub outlets : List Unit' → List Carried
+outlets [] = []
+outlets (u ∷ rest) = u.outlets ++ outlets rest
+
+mod _ where
+  unfolding follows total
+
+  total-++ : {A : Type 0} (f : A → ℝ) (l k : List A) → total f (l ++ k) ≡ total f l + total f k
+  total-++ f [] k = to_≡ (linear tt (reify atom))
+  total-++ f (x ∷ l) k = to_≡ (linear (of_≡ (total-++ f l k)) (reify atom))
+
+  total-same : {A : Type 0} (f : A → ℝ) {l k : List A} → Same l k → total f l ≡ total f k
+  total-same f none = refl
+  total-same f (keep x s) = to_≡ (linear (of_≡ (total-same f s)) (reify atom))
+  total-same f (swap x y l) = to_≡ (linear tt (reify atom))
+  total-same f (join s t) = total-same f s ∙ total-same f t
+
+  -- What every unit adds.
+  abbrev pub gained : List Unit' → ℝ
+  gained = total λ u. total real u.added
+
+  abbrev pub limits : List Unit' → ℝ
+  limits = total λ u. real u.limit
+
+  units_add_up : (M : Maths) (G : Guesses) (units : List Unit')
+      → All (λ u. balances u.inlets u.outlets u.added u.limit ≡ true) units
+      → carried-is M (outlets units) - carried-is M (inlets units) - gained units ≤± limits units
+  unfolding inlets outlets All
+  units_add_up M G [] _ = linear tt (reify atom)
+  units_add_up M G (u ∷ rest) (this, others) =
+      let one = balances-ok M G u.inlets u.outlets u.added u.limit this in
+      let more = units_add_up M G rest others in
+      let out = total-++ (λ (c : Carried). real c.flow * real c.share * real c.per_mole) u.outlets (outlets rest) in
+      let in' = total-++ (λ (c : Carried). real c.flow * real c.share * real c.per_mole) u.inlets (inlets rest) in
+      linear (one & more & of_≡ out & of_≡ in') (reify atom)
+
+  -- If every unit's check passed, and every stream that leaves a unit goes into one or is a product, and every stream
+  -- that goes into one left one or is a feed, then the plant as a whole loses no more than all of its units may.
+  pub plant_balances : (M : Maths) (G : Guesses) (units : List Unit') (feeds products : List Carried)
+      → All (λ u. balances u.inlets u.outlets u.added u.limit ≡ true) units
+      → Same (feeds ++ outlets units) (products ++ inlets units)
+      → carried-is M products - carried-is M feeds - gained units ≤± limits units
+  plant_balances M G units feeds products passed joined =
+      let f = λ (c : Carried). real c.flow * real c.share * real c.per_mole in
+      linear
+        (units_add_up M G units passed & of_≡ (total-same f joined)
+          & of_≡ (total-++ f feeds (outlets units)) & of_≡ (total-++ f products (inlets units)))
+        (reify atom)
+
+  -- One compound of a unit over the real numbers: how many atoms of an element it holds, how much leaves, comes in and
+  -- is made, and the limit of its balance.
+  pub record Compound : Type 1 where
+    pub holds : ℝ
+    pub out : ℝ
+    pub into : ℝ
+    pub made : ℝ
+    pub limit : ℝ
+    pub counts : 𝟘 ≤ holds
+    pub kept : out - into - made ≤± limit
+
+  -- If every compound balances and the reactions make no atoms, no atoms are lost.
+  pub atoms_balance : (compounds : List Compound) (limit : ℝ)
+      → total (λ c. c.holds * c.made) compounds ≤± limit
+      → total (λ c. c.holds * (c.out - c.into)) compounds
+          ≤± total (λ c. c.holds * c.limit) compounds + limit
+  atoms_balance compounds limit none-made = linear (none-made & weigh compounds) (reify atom)
+    where
+      weigh : (list : List Compound)
+          → total (λ c. c.holds * (c.out - c.into)) list - total (λ c. c.holds * c.made) list
+              ≤± total (λ c. c.holds * c.limit) list
+      weigh [] = linear tt (reify atom)
+      weigh (c ∷ rest) = linear (weigh rest & c.counts ✕ c.kept.0 & c.counts ✕ c.kept.1) (reify atom)

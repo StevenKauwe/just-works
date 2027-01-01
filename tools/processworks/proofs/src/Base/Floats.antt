@@ -1,0 +1,156 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- What one operation on finite floats gives, in the reals.
+
+use Prim.Native.Nat as Nat
+from Proofs.Base.Prelude use
+    Float, Format, abs-≤, ap, atom, binary64, eq, false, follows, inl, le, linear, lt,
+    max, neg, negsuc, of_int, of_≡, pos, prec, rat, rat-lt, refl, rounded, sqrt,
+    sqrt-mul-sqrt_of_nonneg, sqrt_nonneg, suc, sym, true, whole, ℚ, ℝ, ℝ_field, ℤ, ≤_of_≡, ≤_stable,
+    𝟘, 𝟙, ◌&◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌∙◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌≺◌, ◌✕◌
+from Proofs.Base.Reals use bit, by_squares
+from RattleFloats.Proofs.Bounds use T_of_true, true_of_T
+from RattleFloats.Proofs.FloatOps use
+    InRange, add_val, div_val, eq_iff, le_iff, lt_iff, mul_add_val, mul_val, root_nonneg,
+    root_squares, root_to_round_near, round_gives, rounded_made, sqrt_val, sub_val
+from RattleFloats.Proofs.Real use rat-add, rat-mul, rat_mono, rat_reflects
+from RattleFloats.Proofs.Rounding use fl_error
+from RattleFloats.Proofs.Whole use int
+pub from RattleFloats.Rounds use real
+from RattleFloats.Value use HasVal, fl, largest, root, underflow_error, val
+pub from RattleFloats.Value use IsFinite
+use RattleIeee.Arithmetic as Ieee
+from reals.Field.CompleteField use operations
+use reals.Field.RatField
+from reals.Field.RatField use ℚ_field
+use reals.Rational.Rat as Q
+from reals.Rational.RatLaws use mul-inv, ℚ_algebra
+
+pub rat-neg : (q : ℚ) → rat {R = ℝ} (Q.neg q) ≡ neg (rat q)
+rat-neg = unfold operations ℚ_field in RatField.rat-neg ℝ
+
+pub rat-max : (p q : ℚ) → rat {R = ℝ} (Q.max p q) ≡ max (rat p) (rat q)
+rat-max = unfold operations ℚ_field in RatField.rat-max ℝ
+
+pub ruleset rat_inward = (rat-add, rat-mul, rat-neg, rat-max)
+
+-- ---- Comparisons are exact.
+
+mod _ (a b : Float) (a_finite : IsFinite a) (b_finite : IsFinite b) where
+  pub eq_true : eq a b ≡ true → real a ≡ real b
+  eq_true test = ap rat ((eq_iff a b a_finite b_finite).0 (T_of_true _ test))
+
+  pub eq_false : eq a b ≡ false → ¬ (real a ≡ real b)
+  eq_false test h = cc (
+      true_of_T (eq a b) (
+        (eq_iff a b a_finite b_finite).1 (
+          ℚ_algebra.≤_antisymm _ _ (rat_reflects _ _ (≤_of_≡ _ _ h))
+            (rat_reflects _ _ (≤_of_≡ _ _ (sym h))))))
+
+  pub le_true : le a b ≡ true → real a ≤ real b
+  le_true test = rat_mono _ _ ((le_iff a b a_finite b_finite).0 (T_of_true _ test))
+
+  pub le_false : le a b ≡ false → real b ≺ real a
+  le_false test h = cc (true_of_T (le a b) ((le_iff a b a_finite b_finite).1 (rat_reflects _ _ h)))
+
+  pub lt_true : lt a b ≡ true → real a ≺ real b
+  lt_true test h = (lt_iff a b a_finite b_finite).0 (T_of_true _ test) (rat_reflects _ _ h)
+
+  pub lt_false : lt a b ≡ false → real b ≤ real a
+  lt_false test =
+      ≤_stable _ _
+        λ h. cc (true_of_T (lt a b) ((lt_iff a b a_finite b_finite).1 λ k. h (rat_mono _ _ k)))
+
+-- Floats are rationals, whose order can be decided.
+pub strictly : {p q : ℚ} → rat {R = ℝ} p ≺ rat q → rat {R = ℝ} p < rat q
+strictly h = (rat-lt ℝ _ _).0 λ k. h (rat_mono _ _ k)
+
+-- ---- Arithmetic rounds once.
+
+-- a is the float nearest to x, unless that overflows.
+pub record Rounds (f : Format) (a : Float) (x : ℝ) : Type 1 where
+  pub 0 as q : ℚ
+  pub 1 : InRange f q → HasVal a (fl f q)
+  pub 2 : rat q ≡ x
+
+pub int_rounds : (f : Format) (n : ℤ) → Rounds f (of_int f n) (rat (int n))
+int_rounds f (pos n) = (_, λ fits. round_gives f false n 1 omega (inl fits), refl)
+int_rounds f (negsuc n) = (_, λ fits. round_gives f true (suc n) 1 omega (inl fits), refl)
+
+pub cast_rounds : (f : Format) (a : Float) → IsFinite a → Rounds f (rounded f a) (real a)
+cast_rounds f a finite =
+    let (sign, n, d, positive, float, value) = rounded_made f a finite in
+    (_, λ fits. rw float (round_gives f sign n d positive (inl fits)), ap rat (sym value))
+
+mod _ (f : Format) (a b : Float) (a_finite : IsFinite a) (b_finite : IsFinite b) where
+  pub add_rounds : Rounds f (Ieee.add f a b) (real a + real b)
+  add_rounds = (_, add_val f a b a_finite b_finite, simp rat_inward)
+
+  pub sub_rounds : Rounds f (Ieee.sub f a b) (real a - real b)
+  sub_rounds = (_, sub_val f a b a_finite b_finite, simp rat_inward)
+
+  pub mul_rounds : Rounds f (Ieee.mul f a b) (real a * real b)
+  mul_rounds = (_, mul_val f a b a_finite b_finite, simp rat_inward)
+
+  pub mul_add_rounds :
+      (c : Float) → IsFinite c → Rounds f (Ieee.mul_add f a b c) (real a * real b + real c)
+  mul_add_rounds c finite = (_, mul_add_val f a b c a_finite b_finite finite, simp rat_inward)
+
+  pub div_rounds :
+      ¬ (real b ≡ 𝟘) → (k : ℝ) × (real b * k ≡ 𝟙) × Rounds f (Ieee.div f a b) (real a * k)
+  div_rounds nonzero =
+      let divisor : ¬ (val b ≡ Q.𝟘) = λ is_zero. nonzero (ap rat is_zero) in
+      (_, sym (rat-mul _ _) ∙ ap rat (mul-inv _ divisor), (_,
+        div_val f a b a_finite b_finite divisor, rat-mul _ _))
+
+-- Sizes that a double holds with ease.
+abbrev pub tiny : ℝ
+tiny = bit 1000
+
+abbrev pub huge : ℝ
+huge = whole (2 Nat.^ 1000)
+
+pub limits : (𝟘 ≤ bit (prec binary64))
+    × (whole 2 * huge ≤ rat (largest binary64))
+    × (rat (underflow_error binary64) ≤ bit (prec binary64) * tiny / 8)
+unfolding follows
+limits = linear tt (reify atom)
+
+-- The standard model of rounding: the error is relative, unless the number is tiny.
+pub rounding_error : {a : Float} {x : ℝ}
+    → Rounds binary64 a x
+    → (size : ℝ) → (x ≤± size) × (size ≤ whole 2 * huge)
+    → IsFinite a × (real a - x ≤± bit (prec binary64) * (size + tiny / 8))
+rounding_error step size small =
+    let fits : rat {R = ℝ} step.0 ≤± rat (largest binary64) =
+      unfold follows in linear (small & of_≡ step.2 & limits) (reify atom) in
+    let (finite, value) = step.1 (rat_reflects _ _ (rw rat-neg fits.0), rat_reflects _ _ fits.1) in
+    let (above, below) = fl_error binary64 step.0 in
+    let error = simp (rat_inward, ← value, step.2) at (rat_mono _ _ above & rat_mono _ _ below) in
+    (finite,
+      unfold follows in linear (error & limits & (limits).0 ✕ abs-≤ _ _ small.0) (reify atom))
+
+-- A root is first worked out to 2271 binary places.
+pub sqrt_rounds : (f : Format) (a : Float)
+    → IsFinite a
+    → 𝟘 ≤ real a
+    → (x : ℝ) × (x - sqrt (real a) ≤± tiny) × Rounds f (Ieee.sqrt f a) x
+sqrt_rounds f a finite sign =
+    let digits : ℝ = rat (root (val a)) in
+    let (low, high) = root_squares (val a) (rat_reflects _ _ sign) in
+    let (cut, more) = root_to_round_near (val a) in
+    let facts = simp rat_inward at (
+      rat_mono _ _ low
+      & rat_mono _ _ high
+      & rat_mono _ _ cut
+      & rat_mono _ _ more
+      & rat_mono _ _ (root_nonneg (val a))) in
+    let exact = sqrt_nonneg (real a) & of_≡ (sqrt-mul-sqrt_of_nonneg _ sign) in
+    let rounds : Rounds f (Ieee.sqrt f a) _ =
+      (_, sqrt_val f a finite (rat_reflects _ _ sign), refl) in
+    unfold follows in
+    let below : digits ≤± sqrt (real a) = by_squares (linear (facts & exact) (reify atom)) in
+    let above : sqrt (real a) ≤± digits + bit 2271 =
+      by_squares (linear (facts & exact) (reify atom)) in
+    (_, linear (facts & below & above) (reify atom), rounds)

@@ -1,0 +1,44 @@
+{
+  "checker": "https://github.com/anthropics/rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56",
+  "theorems": {
+    "Balance.atoms_balance": [],
+    "Balance.plant_balances": [],
+    "Bracket.root_found": [],
+    "Bracket.root_near": [
+      "Prim.Axiom.lem"
+    ],
+    "Split.one_split": []
+  },
+  "files": {
+    "src/Base.antt": "09eb0ed9a596585b298ff609058588d210b85b5f61e8110a5910ad169221ecb5",
+    "src/Base/Floats.antt": "9b40f5add3fb4015657838008736382629a68d8b23c46f23947006a47d606983",
+    "src/Base/Linear.antt": "10a5f19d84f952aca44f9edb5a900fa6fc3553be9ae07851ebd0238db59548e5",
+    "src/Base/Prelude.antt": "330497d6a510e452098bd1c8cfcde42858b3acba348b85b8ef6e2a104c654aea",
+    "src/Base/Reals.antt": "767c85c1da87db1f23162f6822a27e0e2f5bee81c51c9b674ed4fc7058a7db76",
+    "src/Base/Space.antt": "1354fe40d941817ff162e5fe59a6f45652347309668ea4b9711eab5b59f79954",
+    "src/Bits.antt": "574fa896173f53234c2d25959b700329f63747167fe8429686adab175754424b",
+    "src/Cases.antt": "b849ce576a7ced17f891e16d2d65bdd41a937e0937fdf4f2adeb77a57a423f2e",
+    "src/Code.antt": "9fe6a9f0cdf2e9efe30208aecc4378ce19af2686ef70d6286db311c74c42ec37",
+    "src/Code/Balance.antt": "2d128aa3c9b87fae2893f0d1f19ccc716d77f76449c30dbc1bc8a8b2a36bbefd",
+    "src/Code/Bracket.antt": "7f95becc77d11b56d746404502d3191d027a7d809b5ee61ceefadfebbf7efb03",
+    "src/Code/Near.antt": "b5d53015dcfa8d42909dc94c18c0677c6533599d3f81b0222d107a2cb029ce94",
+    "src/Code/Split.antt": "6b1021f23787546545088570f982da175ef9948a106410840cd97c91c4610f54",
+    "src/Exponential.antt": "6793196ea0bf8dc0db0625b71af0fd6c92732eeb1bcacd926bf7edcff492d9f4",
+    "src/Ieee.antt": "93b5897ba9149a34847f775985d597e6f11a2c7c3fa855aaee89cf6b70f0b281",
+    "src/Lib.antt": "cbc2c4f36b0b2adb37b4f4c52c25386762ab4b4fd66fa3d80646acb6f3bbd364",
+    "src/Maths.antt": "fba6ef344c276477e4483f911d28d508f2c50a397dc281c5da691bb34aff25fb",
+    "src/Meaning.antt": "19d8e23373701443b0f6a4e227ed61ce4df7a266739cb2c07fb9e36653d7bbbc",
+    "src/Meaning/Balance.antt": "16e8aa4cf21e839f926e2df11f0ec9c2d2dc68100e59ddd267ba4b878a0c168d",
+    "src/Meaning/Bracket.antt": "f31feb53b9f5f3fa0827c84b3263a591f2cab628e1f0cdb9324e7922cabaacf7",
+    "src/Meaning/Split.antt": "747bd7cae25b9ebc1f0028a4473697472910906b98e7fa69effc11aa05b150c8",
+    "src/Near.antt": "0148435a0028000f46977530383a4c43cec29df2b282084241f0f46cfc38575d",
+    "src/Residual.antt": "adc94442df4e4b63c4e1ddbc804abf5275553aa2a7a811cbb07a7701f1b4ad67",
+    "src/Rounding.antt": "c21a8867b3362f2accdab365238605277cd13cc606f98cb6e5c4416d2d4dbf83",
+    "src/Sum.antt": "07e0e5bad1dea916394dcdb5b143a3f23371823f24c2733855b26456bcc563d4",
+    "src/Theorems.antt": "19d8e23373701443b0f6a4e227ed61ce4df7a266739cb2c07fb9e36653d7bbbc",
+    "src/Theorems/Balance.antt": "74c4a9c7bc1f4a93f7e8b06020141c69347aca640179e9d09ffbe28a2021de33",
+    "src/Theorems/Bracket.antt": "e06f18f5b96cf72037d2b0c4a8a5098f0e13b311945241e8cea314ce7cb8ee90",
+    "src/Theorems/Split.antt": "f58651aff514d4bf675b169e22fcded44f54f332b7615d54f1887dcf949901c5",
+    "src/Words.antt": "cddd5578f23dcb573bb9814b09a9187e70a417e5dd44e78f1307c3678dc35da0"
+  }
+}

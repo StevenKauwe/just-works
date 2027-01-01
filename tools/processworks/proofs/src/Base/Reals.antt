@@ -1,0 +1,77 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- A few facts about the order of the reals.
+
+use Prim.Native.Nat as Nat
+from Proofs.Base.Prelude use
+    <_of_gap, In, atom, follows, le-min, linear, max, max-eq_left, max-eq_right, max-le, min,
+    min-eq_left, min-eq_right, of_≡, rat, rat-pos, sqrt, sqrt-mul-sqrt_of_nonneg, sqrt_nonneg,
+    square, whole, whole_mono, whole_nonneg, ℕ, ℝ, ℝ_field, ≤_cases, ≤_of_not-≤, ≤_refl, ≤_stable,
+    ≤±-mul, ≤±_of_≤-add, 𝟘, ◌&◌, ◌*◌, ◌+◌, ◌-◌, ◌//◌, ◌<◌, ◌∙◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌≺◌, ◌✕◌
+from RattleFloats.Proofs.RoundRat use bit_pos
+from reals.Field.Stable use ¬_stable
+
+-- 2 to the power -k.
+abbrev pub bit : ℕ → ℝ
+bit k = rat (1 // (2 Nat.^ k))
+
+-- That order can't be decided, so `x < y` says more than `x ≺ y`, which only denies `y ≤ x`.
+pub by_margin : (k : ℕ) {x y : ℝ} → x + bit k ≤ y → x < y
+by_margin k = <_of_gap _ _ _ (rat-pos ℝ _ (bit_pos k))
+
+pub up_to : (most n : ℕ) → n Nat.≤ most → In 𝟘 (whole most) (whole {R = ℝ} n)
+up_to most n h = (whole_nonneg ℝ n, whole_mono ℝ n most h)
+
+pub min_below : (x y : ℝ) → (min x y ≤ x) × (min x y ≤ y)
+min_below x y = (le-min x y _).0 (≤_refl _)
+
+pub max_above : (x y : ℝ) → (x ≤ max x y) × (y ≤ max x y)
+max_above x y = (max-le x y _).0 (≤_refl _)
+
+pub max_other : {x y z : ℝ} → z ≡ max x y → ¬ (z ≡ x) → z ≡ y
+max_other {x} {y} is differs =
+    is ∙ max-eq_right ℝ x y (≤_of_not-≤ _ _ λ order. differs (is ∙ max-eq_left ℝ x y order))
+
+pub max-≺ : {x y z : ℝ} → x ≺ z → y ≺ z → max x y ≺ z
+max-≺ {x} {y} h k =
+    ≤_cases x y ¬_stable (λ order. rw (max-eq_right ℝ x y order) k)
+      λ order. rw (max-eq_left ℝ x y order) h
+
+pub ≺-min : {x y z : ℝ} → z ≺ x → z ≺ y → z ≺ min x y
+≺-min {x} {y} h k =
+    ≤_cases x y ¬_stable (λ order. rw (min-eq_left ℝ x y order) h)
+      λ order. rw (min-eq_right ℝ x y order) k
+
+infixl 70 ◌✕±◌
+pub ◌✕±◌ : {x y s t : ℝ} → x ≤± s → y ≤± t → x * y ≤± s * t
+◌✕±◌ = ≤±-mul _ _ _ _
+
+mod _ where
+  unfolding follows
+
+  pub by_squares : {x y : ℝ} → (𝟘 ≤ y) × (x * x ≤ y * y) → x ≤± y
+  by_squares h = (≤_stable _ _ λ k. linear (h & k ✕ k & k ✕ h.0) (reify atom),
+      ≤_stable _ _ λ k. linear (h & k ✕ k & k ✕ h.0) (reify atom))
+
+  pub root_between : (low high x : ℝ)
+      → (𝟘 ≤ high) × In (low * low) (high * high) x
+      → In low high (sqrt x) × In x x (sqrt x * sqrt x)
+  root_between low high x h =
+      let facts =
+        h
+        & sqrt_nonneg x
+        & of_≡ (sqrt-mul-sqrt_of_nonneg x (linear (h & square low) (reify atom))) in
+      (((by_squares (linear facts (reify atom))).1, (by_squares (linear facts (reify atom))).1),
+        linear facts (reify atom))
+
+  -- The gap between two numbers, times their sum, is the gap between their squares.
+  pub gap_of_squares :
+      {x y d : ℝ} → (𝟘 ≤ x) × (𝟘 ≤ y) × (𝟘 ≤ d) → x * x - y * y ≤± d * (x + y) → x - y ≤± d
+  gap_of_squares signs h = (≤_stable _ _ λ k. linear (h & k ✕ k & k ✕ signs) (reify atom),
+      ≤_stable _ _ λ k. linear (h & k ✕ k & k ✕ signs) (reify atom))
+
+  pub max_moves : {a b x y d : ℝ} → (a - x ≤± d) × (b - y ≤± d) → max a b - max x y ≤± d
+  max_moves {a} {b} {x} {y} {d} h =
+      ≤±_of_≤-add _ _ _ ((max-le a b _).1 (linear (h & max_above x y) (reify atom)))
+        ((max-le x y _).1 (linear (h & max_above a b) (reify atom)))

@@ -1,0 +1,45 @@
+-- Written from crates/processworks/src/proved/split.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ
+from Proofs.Words use
+    real, neg, refl, sqrt, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤±◌, ◌≤◌, exp_ok, ln_ok, Bool, Float, Guesses, List, down, every, if_, infinite, le, lt, mag, not, root, true, false, up, ◌&&◌, ◌||◌, ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌, Maths, Sound, add_ok, div_ok, exact_ok, minus_ok, mul_ok, nonnegative_ok, positive_ok, sqrt_ok, sub_ok, within_ok, both, All, every_ok, if_ok, sum, sum_ok, total, exp, both_ok
+from Proofs.Code.Split use Part, LARGEST_K, LARGEST_SHARE, NEAREST, excess, denominator, residual, sound, traps
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Meaning.Balance as Balanceᵐ
+use Proofs.Code.Split as Split
+
+abbrev pub excess-is : (M : Maths) → Split.Part → ℝ
+excess-is M p = ((real (p).k) - (real (up 1 0)))
+
+pub excess-ok : (M : Maths) (G : Guesses) → (p : Split.Part) → Sound (excess-is M p) (Split.excess p)
+unfolding Split.excess
+excess-ok M G p = (sub_ok (exact_ok (p).k) (exact_ok (up 1 0)))
+
+abbrev pub denominator-is : (M : Maths) → Float → Split.Part → ℝ
+denominator-is M beta p = ((real (up 1 0)) + ((real beta) * (excess-is M p)))
+
+pub denominator-ok : (M : Maths) (G : Guesses) → (beta : Float) → (p : Split.Part) → Sound (denominator-is M beta p) (Split.denominator beta p)
+unfolding Split.denominator
+denominator-ok M G beta p = (add_ok (exact_ok (up 1 0)) (mul_ok (exact_ok beta) (excess-ok M G p)))
+
+abbrev pub residual-is : (M : Maths) → Float → (List Split.Part) → ℝ
+residual-is M beta parts = (total (λ (p : Split.Part). (M.over ((real (p).z) * (excess-is M p)) (denominator-is M beta p))) parts)
+
+pub residual-ok : (M : Maths) (G : Guesses) → (beta : Float) → (parts : (List Split.Part)) → Sound (residual-is M beta parts) (Split.residual beta parts)
+unfolding Split.residual
+residual-ok M G beta parts = (sum_ok (λ (p : Split.Part). (div_ok M (mul_ok (exact_ok (p).z) (excess-ok M G p)) (denominator-ok M G beta p))) parts)
+
+abbrev pub sound-says : (M : Maths) → Split.Part → Float → Float → Type 0
+sound-says M p lo hi = (((((𝟘 ≤ (real (p).z)) × (𝟘 ≤ ((real (up 1 0)) - (real (p).z)))) × ((excess-is M p) ≤± real LARGEST_K)) × (𝟘 ≤ ((denominator-is M lo p) - (real NEAREST)))) × (𝟘 ≤ ((denominator-is M hi p) - (real NEAREST))))
+
+pub sound-ok : (M : Maths) (G : Guesses) → (p : Split.Part) → (lo : Float) → (hi : Float) → Split.sound p lo hi ≡ true → sound-says M p lo hi
+unfolding Split.sound
+sound-ok M G p lo hi = (both_ok (both_ok (both_ok (both_ok (nonnegative_ok (exact_ok (p).z)) (nonnegative_ok (sub_ok (exact_ok (up 1 0)) (exact_ok (p).z)))) (within_ok (excess-ok M G p) LARGEST_K)) (nonnegative_ok (sub_ok (denominator-ok M G lo p) (exact_ok NEAREST)))) (nonnegative_ok (sub_ok (denominator-ok M G hi p) (exact_ok NEAREST))))
+
+abbrev pub traps-says : (M : Maths) → (List Split.Part) → Float → Float → Type 0
+traps-says M parts lo hi = (((((((real lo) ≤± real LARGEST_SHARE) × ((real hi) ≤± real LARGEST_SHARE)) × (𝟘 ≤ ((real hi) - (real lo)))) × (All (λ (p : Split.Part). (sound-says M p lo hi)) parts)) × (𝟘 < (residual-is M lo parts))) × (𝟘 < (neg (residual-is M hi parts))))
+
+pub traps-ok : (M : Maths) (G : Guesses) → (parts : (List Split.Part)) → (lo : Float) → (hi : Float) → Split.traps parts lo hi ≡ true → traps-says M parts lo hi
+unfolding Split.traps
+traps-ok M G parts lo hi = (both_ok (both_ok (both_ok (both_ok (both_ok (within_ok (exact_ok lo) LARGEST_SHARE) (within_ok (exact_ok hi) LARGEST_SHARE)) (nonnegative_ok (sub_ok (exact_ok hi) (exact_ok lo)))) (every_ok (λ (p : Split.Part). (sound-ok M G p lo hi)) parts)) (positive_ok (residual-ok M G lo parts))) (positive_ok (minus_ok (residual-ok M G hi parts))))

@@ -1,0 +1,43 @@
+-- Written from crates/processworks/src/proved/balance.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ
+from Proofs.Words use
+    real, neg, refl, sqrt, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤±◌, ◌≤◌, exp_ok, ln_ok, Bool, Float, Guesses, List, down, every, if_, infinite, le, lt, mag, not, root, true, false, up, ◌&&◌, ◌||◌, ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌, Maths, Sound, add_ok, div_ok, exact_ok, minus_ok, mul_ok, nonnegative_ok, positive_ok, sqrt_ok, sub_ok, within_ok, both, All, every_ok, if_ok, sum, sum_ok, total, exp, both_ok
+from Proofs.Code.Balance use Carried, Made, carried, missing, balances, atoms, keeps_atoms
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+
+abbrev pub carried-is : (M : Maths) → (List Balance.Carried) → ℝ
+carried-is M by = (total (λ (c : Balance.Carried). (((real (c).flow) * (real (c).share)) * (real (c).per_mole))) by)
+
+pub carried-ok : (M : Maths) (G : Guesses) → (by : (List Balance.Carried)) → Sound (carried-is M by) (Balance.carried by)
+unfolding Balance.carried
+carried-ok M G by = (sum_ok (λ (c : Balance.Carried). (mul_ok (mul_ok (exact_ok (c).flow) (exact_ok (c).share)) (exact_ok (c).per_mole))) by)
+
+abbrev pub missing-is : (M : Maths) → (List Balance.Carried) → (List Balance.Carried) → (List Float) → ℝ
+missing-is M inlets outlets added = (((carried-is M outlets) - (carried-is M inlets)) - (total (λ (a : Float). (real a)) added))
+
+pub missing-ok : (M : Maths) (G : Guesses) → (inlets : (List Balance.Carried)) → (outlets : (List Balance.Carried)) → (added : (List Float)) → Sound (missing-is M inlets outlets added) (Balance.missing inlets outlets added)
+unfolding Balance.missing
+missing-ok M G inlets outlets added = (sub_ok (sub_ok (carried-ok M G outlets) (carried-ok M G inlets)) (sum_ok (λ (a : Float). (exact_ok a)) added))
+
+abbrev pub balances-says : (M : Maths) → (List Balance.Carried) → (List Balance.Carried) → (List Float) → Float → Type 0
+balances-says M inlets outlets added limit = ((missing-is M inlets outlets added) ≤± real limit)
+
+pub balances-ok : (M : Maths) (G : Guesses) → (inlets : (List Balance.Carried)) → (outlets : (List Balance.Carried)) → (added : (List Float)) → (limit : Float) → Balance.balances inlets outlets added limit ≡ true → balances-says M inlets outlets added limit
+unfolding Balance.balances
+balances-ok M G inlets outlets added limit = (within_ok (missing-ok M G inlets outlets added) limit)
+
+abbrev pub atoms-is : (M : Maths) → (List Balance.Made) → ℝ
+atoms-is M made = (total (λ (m : Balance.Made). ((real (m).rate) * (real (m).holds))) made)
+
+pub atoms-ok : (M : Maths) (G : Guesses) → (made : (List Balance.Made)) → Sound (atoms-is M made) (Balance.atoms made)
+unfolding Balance.atoms
+atoms-ok M G made = (sum_ok (λ (m : Balance.Made). (mul_ok (exact_ok (m).rate) (exact_ok (m).holds))) made)
+
+abbrev pub keeps_atoms-says : (M : Maths) → (List Balance.Made) → Float → Type 0
+keeps_atoms-says M made limit = ((atoms-is M made) ≤± real limit)
+
+pub keeps_atoms-ok : (M : Maths) (G : Guesses) → (made : (List Balance.Made)) → (limit : Float) → Balance.keeps_atoms made limit ≡ true → keeps_atoms-says M made limit
+unfolding Balance.keeps_atoms
+keeps_atoms-ok M G made limit = (within_ok (atoms-ok M G made) limit)

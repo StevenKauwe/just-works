@@ -2999,6 +2999,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "processworks-proofs"
+version = "0.1.0"
+dependencies = [
+ "processworks",
+ "quote",
+ "serde",
+ "serde_json",
+ "sha2",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "processworks-wasm"
 version = "0.1.0"
 dependencies = [

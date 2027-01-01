@@ -1,0 +1,30 @@
+-- Copyright 2026 Anthropic PBC
+-- SPDX-License-Identifier: Apache-2.0
+
+-- The names that most proofs use, in one place.
+
+pub from Prim.Native.Nat use suc, zero, ℕ
+pub from Proofs.Base.Linear use
+    atom, linear, min, multiple, neg, of_≡, square, to_≡, ℝ_algebra, ◌&◌, ◌≤±◌, ◌≺◌, ◌✕◌
+unfoldable pub from Proofs.Base.Linear use follows
+pub from Proofs.Base.Space use
+    In, abs, max, rat, sqrt, whole, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+pub from RattleIeee.Compare use eq, le, lt
+pub from RattleIeee.Convert use of_int, rounded
+pub from RattleIeee.Float use
+    Float, Format, binary32, binary64, canonicalize, down, fin, is_nan, nan, prec, up, with_sign
+pub from RattleIntegers.Integer use negsuc, pos, ℤ
+pub from reals.Analysis.Sqrt use sqrt-mul-sqrt_of_nonneg, sqrt_nonneg, sqrt_unique
+pub from reals.Field.FieldLaws use
+    <_of_<_of_≤, <_of_gap, add-zero, le-min, max-eq_left, max-eq_right, max-le, min-eq_left,
+    min-eq_right, mul-inv, mul-zero, rat-lt, rat-pos, ≤_antisymm, ≤_of_<, ≤_of_not-≤, ≤_refl,
+    ≤_stable, ≤_trans
+pub from reals.Field.Size use
+    abs-≤, whole-add, whole-mul, whole-suc, whole_mono, whole_nonneg, ≤_cases, ≤_of_≡, ≤±-abs,
+    ≤±-mul, ≤±_cancel, ≤±_more, ≤±_of_≤-add, ≤±_stable
+pub from reals.Rational.Rat use ℚ, ◌//◌
+pub from std.Bool use Bool, cond, false, true, ◌||◌
+pub from std.List use List, Mem, [], ◌++◌, ◌∷◌
+pub from std.Logic use inl, inr, ∥∥₁_elim, ◌⊎◌
+pub from std.Option use Option, none, some
+pub from std.Path use ap, ap₂, fun_ext, refl, subst, subst⁻¹, subst₂, sym, ◌∙◌, ◌≡◌

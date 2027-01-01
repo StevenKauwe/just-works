@@ -1,0 +1,89 @@
+-- Written from crates/processworks/src/proved/near.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from Proofs.Ieee use
+    Bool, Float, Guesses, List, down, eq, every, if_, infinite, le, lt, mag, neg, not, root, true, false, up, ◌&&◌, ◌||◌,
+    ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌
+
+pub record Near : Type 0 where
+  pub v : Float
+  pub e : Float
+
+abbrev pub MOST : Float
+MOST = (up 1 200)
+
+abbrev pub LEAST : Float
+LEAST = (down 1 199)
+
+abbrev pub ULP : Float
+ULP = (down 1 51)
+
+abbrev pub MORE : Float
+MORE = (down 35184372088833 44)
+
+abbrev pub FLOOR : Float
+FLOOR = (down 1 599)
+
+abbrev pub UNKNOWN : Near
+UNKNOWN = (record { v = (up 0 0); e = infinite })
+
+unfoldable pub exact : Float → Near
+exact x = (if_ (le (mag x) MOST) (record { v = x; e = (up 0 0) }) UNKNOWN)
+
+unfoldable pub near : Float → Float → Near
+near v m = (let e = (((m ⊕ ((mag v) ⊗ ULP)) ⊗ MORE) ⊕ FLOOR) in (if_ ((le (mag v) MOST) && (le e MOST)) (record { v = v; e = e }) UNKNOWN))
+
+unfoldable pub known : Near → Bool
+known self = (le (self).e MOST)
+
+unfoldable pub wider : Near → Float → Near
+wider x by = (if_ (known x) (near (x).v ((x).e ⊕ by)) UNKNOWN)
+
+unfoldable pub add : Near → Near → Near
+add self o = (if_ ((known self) && (known o)) (near ((self).v ⊕ (o).v) ((self).e ⊕ (o).e)) UNKNOWN)
+
+unfoldable pub sub : Near → Near → Near
+sub self o = (if_ ((known self) && (known o)) (near ((self).v ⊖ (o).v) ((self).e ⊕ (o).e)) UNKNOWN)
+
+unfoldable pub minus : Near → Near
+minus self = (record { v = (neg (self).v); e = (self).e })
+
+unfoldable pub mul : Near → Near → Near
+mul self o = (if_ ((known self) && (known o)) (near ((self).v ⊗ (o).v) ((((mag (self).v) ⊕ (self).e) ⊗ (o).e) ⊕ ((mag (o).v) ⊗ (self).e))) UNKNOWN)
+
+unfoldable pub div : Near → Near → Near
+div self o = (if_ ((((known self) && (known o)) && (le LEAST (mag (o).v))) && (le ((o).e ⊕ (o).e) (mag (o).v))) (let q = ((self).v ⊘ (o).v) in (near q (((self).e ⊕ ((mag q) ⊗ (o).e)) ⊘ ((mag (o).v) ⊖ (o).e)))) UNKNOWN)
+
+unfoldable pub size : Near → Float
+size self = ((((mag (self).v) ⊕ (self).e) ⊗ MORE) ⊕ FLOOR)
+
+unfoldable pub within : Near → Float → Bool
+within self limit = (((known self) && (le limit MOST)) && (le (size self) limit))
+
+unfoldable pub positive : Near → Bool
+positive self = ((known self) && (lt (self).e (self).v))
+
+unfoldable pub nonnegative : Near → Bool
+nonnegative self = ((known self) && (le (self).e (self).v))
+
+unfoldable pub sqrt : Near → Near
+sqrt self = (if_ (((known self) && (le LEAST (self).v)) && (le (self).e (self).v)) (let r = (root (self).v) in (near r ((self).e ⊘ r))) UNKNOWN)
+
+abbrev pub REST : Float
+REST = (down 1 59)
+
+unfoldable pub polynomial : Near → Near
+polynomial x = (if_ (within x (down 1 1)) (let p = (add x (exact (up 13 0))) in let p = (add (mul p x) (exact (up 39 2))) in let p = (add (mul p x) (exact (up 429 2))) in let p = (add (mul p x) (exact (up 2145 3))) in let p = (add (mul p x) (exact (up 19305 3))) in let p = (add (mul p x) (exact (up 19305 6))) in let p = (add (mul p x) (exact (up 135135 6))) in let p = (add (mul p x) (exact (up 405405 7))) in let p = (add (mul p x) (exact (up 2027025 7))) in let p = (add (mul p x) (exact (up 2027025 9))) in let p = (add (mul p x) (exact (up 6081075 9))) in let p = (add (mul p x) (exact (up 6081075 10))) in let p = (add (mul p x) (exact (up 6081075 10))) in (wider (div p (exact (up 6081075 10))) REST)) UNKNOWN)
+
+unfoldable pub halved : Near → ℕ → Near
+halved x zero = (polynomial x)
+halved x (suc times) = (let half = (halved (mul x (exact (down 1 0))) times) in (mul half half))
+
+unfoldable pub exp : (G : Guesses) → Near → Near
+exp G self = (halved self (G.times (self).v))
+
+unfoldable pub ln_near : (G : Guesses) → Near → Float → Near
+ln_near G self guess = (let off = (sub (div self (exp G (exact guess))) (exact (up 1 0))) in (if_ (within off (down 1 1)) (wider (exact guess) ((size off) ⊗ (up 1 1))) UNKNOWN))
+
+unfoldable pub ln : (G : Guesses) → Near → Near
+ln G self = (ln_near G self (G.ln (self).v))
