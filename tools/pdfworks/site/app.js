@@ -1,4 +1,4 @@
-// PDFWorks demo page: reads, shrinks and redacts a PDF in the browser. The wasm engine runs in worker.js. Nothing is uploaded.
+// PDFWorks demo page: reads, shrinks, redacts and compares PDFs in the browser. The wasm engine runs in worker.js. Nothing is uploaded.
 
 const DOWN = 'The PDF reader could not start in this browser. Reload the page to try again.';
 
@@ -24,6 +24,15 @@ const pictures = document.getElementById('pictures');
 const pack = document.getElementById('pack');
 const smaller = document.getElementById('smaller');
 const saving = document.getElementById('saving');
+
+const compareForm = document.getElementById('compare');
+const newer = document.getElementById('newer');
+const hold = document.getElementById('hold');
+const marked = document.getElementById('marked');
+const verdict = document.getElementById('verdict');
+const changes = document.getElementById('changes');
+
+const MOST_CHANGES = 200;
 
 const urls = new Set();
 let boxes = []; // { page, x, y, width, height } in points from the page's top left corner.
@@ -114,6 +123,89 @@ shrinkForm.addEventListener('submit', (event) => {
   worker.postMessage({ id: run, shrink: dpi ? { dpi } : { lossless: true } });
 });
 pictures.addEventListener('change', resized);
+
+const uncompared = () => {
+  withdraw(marked, hold, verdict);
+  changes.replaceChildren();
+};
+
+compareForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  uncompared();
+  const file = newer.files[0];
+  if (!file) {
+    told(verdict, 'Choose the newer PDF first.', true);
+    return;
+  }
+  hold.disabled = true;
+  told(verdict, 'Comparing…');
+  const mine = run;
+  try {
+    const bytes = await file.arrayBuffer();
+    if (mine === run) worker.postMessage({ id: run, newer: bytes }, [bytes]);
+  } catch (error) {
+    if (mine !== run) return;
+    hold.disabled = false;
+    told(verdict, `Could not read this file: ${error?.message || String(error)}`, true);
+  }
+});
+newer.addEventListener('change', uncompared);
+
+// The pages something is on, as "page 3" or "pages 3 to 5".
+function pagesOf(side) {
+  const pages = side.boxes.map((box) => box.page + 1);
+  const [first, last] = [Math.min(...pages), Math.max(...pages)];
+  return first === last ? `page ${first}` : `pages ${first} to ${last}`;
+}
+
+const KINDS = { added: 'Added', removed: 'Removed', replaced: 'Replaced', moved: 'Moved', restyled: 'Looks different' };
+const PARTS = { running: 'header or footer', figure: 'a picture or drawing', page: 'blank pages', paper: 'colour of the paper' };
+const LOOKS = { size: 'size', turned: 'turned another way', shape: 'letters or font', colour: 'colour, or something over it', shows: 'seen in only one of the two' };
+
+// One difference, in a line: what happened, where, and the words.
+function changeLine(change) {
+  const item = el('li');
+  const looks = (change.looks ?? []).map((look) => LOOKS[look]).join(', ');
+  const part = PARTS[change.part];
+  const notes = [part, looks].filter(Boolean).join('; ');
+  const where = change.old && change.new
+    ? `${pagesOf(change.old)}, now ${pagesOf(change.new)}`
+    : pagesOf(change.new ?? change.old);
+  item.append(el('strong', '', KINDS[change.kind]), ` ${notes ? `(${notes}) ` : ''}on ${where}`);
+  const short = (text) => (text.length > 300 ? `${text.slice(0, 300)}…` : text);
+  const same = change.old?.text === change.new?.text;
+  if (change.old?.text && !same) item.append(el('del', '', short(change.old.text)));
+  if (change.new?.text) item.append(el(same ? 'span' : 'ins', '', short(change.new.text)));
+  return item;
+}
+
+const SEEN = { pictures: 'pictures', drawings: 'drawings', patterns: 'patterns', glyphs: 'letters whose font does not say what they are' };
+
+// What the verdict doesn't cover, by reason, with the pages of both PDFs.
+function limits(notes, names = {}) {
+  const pages = new Map();
+  for (const note of notes) {
+    for (const what of note.what) pages.set(what, (pages.get(what) ?? 0) + 1);
+  }
+  return [...pages].map(([what, n]) => `${names[what] ?? what} (${count(n)})`).join('; ');
+}
+
+function compared({ compared: report, marked: bytes }) {
+  hold.disabled = false;
+  if (bytes) offer(marked, bytes, `${name}-compared.pdf`);
+  const found = report.changes.length;
+  const parts = [{
+    identical: 'The two files are the same, byte for byte.',
+    same: 'No difference: every word and everything that shows is the same.',
+    none_found: 'No difference found, but not everything could be read.',
+    different: `${found} ${found === 1 ? 'difference' : 'differences'}.`,
+  }[report.verdict]];
+  if (report.only_seen.length) parts.push(`Compared only by how it looks, in both PDFs: ${limits(report.only_seen, SEEN)}.`);
+  if (report.not_compared.length) parts.push(`Not compared: ${limits(report.not_compared)}.`);
+  if (found > MOST_CHANGES) parts.push(`The first ${MOST_CHANGES} are below; the marked PDF has them all.`);
+  told(verdict, parts.join(' '));
+  changes.replaceChildren(...report.changes.slice(0, MOST_CHANGES).map(changeLine));
+}
 
 function bytesLine(bytes) {
   return bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : `${(bytes / 1e6).toFixed(1)} MB`;
@@ -264,6 +356,7 @@ function finish() {
   downloadAll.hidden = !texts.some((text) => text.trim() !== '');
   form.hidden = false;
   shrinkForm.hidden = false;
+  compareForm.hidden = false;
   progress.hidden = true;
   const parts = [total > shown ? `Showing the first ${shown} of ${count(total)}.` : `Done: ${count(total)}.`];
   if (failed) parts.push(`${count(failed)} had a problem: see the page.`);
@@ -305,6 +398,15 @@ worker.addEventListener('message', ({ data }) => {
     told(saving, `No PDF was made: ${data.shrinkError}.`, true);
     return;
   }
+  if (data.compared) {
+    compared(data);
+    return;
+  }
+  if (data.compareError !== undefined) {
+    hold.disabled = false;
+    told(verdict, `Could not compare these: ${data.compareError}.`, true);
+    return;
+  }
   if (!job) return;
   if (data.error !== undefined) {
     job = null;
@@ -340,6 +442,9 @@ async function load(file) {
   changed();
   shrinkForm.hidden = true;
   resized();
+  compareForm.hidden = true;
+  compareForm.reset();
+  uncompared();
   results.replaceChildren();
   summary.textContent = '';
   downloadAll.hidden = true;

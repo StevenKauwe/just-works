@@ -554,6 +554,8 @@ checksum = "aa"
             "docs/adding-a-tool.md",
             ".github/workflows/ci.yml",
             ".github/dependabot.yml",
+            ".github/repository.json",
+            ".github/rulesets/main.json",
         ] {
             assert_eq!(check(&[f], &[]), (true, vec![]), "{f}");
         }

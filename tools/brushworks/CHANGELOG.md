@@ -4,6 +4,9 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- The film canvas's toned ground is worked out once, not for every frame, with the same pixels: CueWorks' `pulse`
+  at 1080p on the GPU with one frame at a time goes from 37 to 29 ms a frame on an M2 Max, for about 24 MB kept.
+
 - `brushworks studio start | apply | branch` keeps a painting as revisions in the just-works store
   (`brushworks.studio`), one pass at a time, each with its whole program ([docs/studio.md](docs/studio.md)).
   `brushworks render` paints a revision like any program and takes `--thumbnail` (fit in 320 px) or

@@ -1,10 +1,11 @@
 # PDFWorks
 
-PDFs read, shrunk and redacted on the device. PDFWorks opens a PDF and gives you the text of each page, in lines with
+PDFs read, shrunk, redacted and compared on the device. PDFWorks opens a PDF and gives you the text of each page, in lines with
 spaces between words, and a picture of any page as a PNG that fits a box: a thumbnail for a list, or a large preview.
 Give it boxes or phrases to black out and it makes a new PDF that doesn't hold what was there
 ([Redaction](#redaction)). Ask it for a smaller file and you get the same PDF in fewer bytes
-([Shrinking](#shrinking)). It runs in Rust natively and in a browser as WebAssembly, so a PDF someone picks never has
+([Shrinking](#shrinking)). Give it a newer version and it says what is different and shows you where
+([Comparing](#comparing)). It runs in Rust natively and in a browser as WebAssembly, so a PDF someone picks never has
 to leave their machine: no server, no service, no upload.
 
 Parsing, fonts and drawing are [hayro](https://github.com/LaurenzV/hayro) (MIT OR Apache-2.0), pure Rust with
@@ -62,13 +63,34 @@ small.free();
 pdf.free();
 ```
 
-`just pdfworks wasm` builds `pkg/web/` (6.8 MB of WebAssembly, 2.6 MB gzipped; most of it is
+What is different in a newer version:
+
+```js
+import init, { Pdf } from './pkg/pdfworks_wasm.js';
+await init();
+
+const pdf = new Pdf(new Uint8Array(await file.arrayBuffer()));
+const newer = new Pdf(new Uint8Array(await newerFile.arrayBuffer()));
+const found = pdf.compare(newer);
+console.log(found.report.verdict); // 'identical', 'same', 'none_found' or 'different'
+for (const { kind, part, old, new: now } of found.report.changes) {
+  console.log(kind, part, old?.text, now?.text, now?.boxes); // boxes: page, and points from its top left
+}
+for (const { new: inNewer, page, what } of found.report.not_compared) console.warn(inNewer, page, what);
+if (found.pdf) link.href = URL.createObjectURL(new Blob([found.pdf], { type: 'application/pdf' }));
+link.download = 'compared.pdf';
+found.free();
+newer.free();
+pdf.free();
+```
+
+`just pdfworks wasm` builds `pkg/web/` (7.3 MB of WebAssembly, 2.8 MB gzipped; most of it is
 hayro's decoders and the built-in fonts). Load it only on the page that works with PDFs, in a Web Worker so the page
-stays responsive. `just pdfworks threads` builds `pkg-threaded/`, which redacts several pages, and shrinks several
+stays responsive. `just pdfworks threads` builds `pkg-threaded/`, which redacts or compares several pages, and shrinks several
 pictures, at once on a cross-origin-isolated page: call `await initThreadPool(4)` once after `init()`. Use four
 threads, not every core ([Speed](#speed)). `just pdfworks web` builds a demo page into `dist/`: drop a PDF on it, see
-every page with its text, copy or download the text, make it smaller, type phrases or drag boxes, and download the new
-PDF.
+every page with its text, copy or download the text, make it smaller, type phrases or drag boxes, compare it with a
+newer version, and download the new PDF.
 
 ## On the command line
 
@@ -78,11 +100,12 @@ just pdfworks cli text leaflet.pdf --page 2 --json
 just pdfworks cli thumbnail leaflet.pdf --page 1 --width 256 --height 256 --out page-1.png --json
 just pdfworks cli redact leaflet.pdf --find "magenta kite" --box 1:72,90,200,24 --out redacted.pdf
 just pdfworks cli shrink leaflet.pdf --out smaller.pdf                   # --dpi 150 --target high, or --lossless
+just pdfworks cli compare leaflet.pdf leaflet-2.pdf --out compared       # a folder: report.json and marked.pdf
 ```
 
 The input can be a path, store id or `@name`. `--box` is PAGE:X,Y,WIDTH,HEIGHT in points from the top left, pages
 counted from 1; both options can be given many times. `thumbnail` saves the PNG as `pdfworks.thumbnail`, and `redact`
-the PDF as `pdfworks.redacted`, and `shrink` as `pdfworks.shrunk`, in the [just-works store](../../docs/store.md),
+the PDF as `pdfworks.redacted`, `shrink` as `pdfworks.shrunk`, and `compare` a folder as `pdfworks.comparison`, in the [just-works store](../../docs/store.md),
 which records how many phrases were given and never what they were; `--no-store --out FILE` only writes the file.
 
 ## In Rust
@@ -97,6 +120,12 @@ let what = pdfworks::Redaction { find: vec!["magenta kite".into()], ..Default::d
 std::fs::write("redacted.pdf", &doc.redact(&what)?.pdf)?;
 
 std::fs::write("smaller.pdf", &doc.shrink(&pdfworks::Shrinking::default())?.pdf)?;
+
+let newer = pdfworks::open(std::fs::read("leaflet-2.pdf")?)?;
+let found = doc.compare(&newer)?;
+if let Some(pdf) = doc.marked(&newer, &found)? {
+    std::fs::write("compared.pdf", pdf)?;
+}
 ```
 
 ## Redaction
@@ -306,6 +335,87 @@ CPU, and no step stood out enough to move by itself.
 `crates/pdfworks/tests/shrink.rs` holds files made to go wrong for each of these, among them pictures in eighteen kinds
 of place, bombs, circles and lying lengths. pdf.js, PDFium and Apple's PDFKit read the same text, links, form fields,
 bookmarks, attached files and tags from the files above before and after; Acrobat is untested.
+
+## Comparing
+
+`compare` says what is different in a newer version of a PDF. It compares whole documents, not page 3 with page 3, so a
+paragraph pushed to the next page, a line broken elsewhere or another page size is no difference.
+
+1. **Words** are compared over the whole document in the order they are drawn. Ligatures are taken apart, and a word
+   broken by a hyphen at the end of a line is put together. Text that was taken out, put in or replaced is given with
+   its page and boxes on both sides, and eight words or more that turn up elsewhere are `moved`.
+2. **Headers, footers and page numbers** are found by their repeating near the edge of the pages and compared on their
+   own, page by page: the text on the pages says which page is which now, and each line has to be there as often as it
+   was, in the same place. One that lands on other pages because the text got longer is no difference; one that says
+   something else is a single difference for all its pages. A number is a page number only if it goes up with the pages,
+   on three of them or more.
+3. **How each letter looks** is compared too: its outline, size, direction and colour, what is around it, and whether it
+   can be seen at all. So a word that was struck through, covered, turned white, or drawn as another letter than the file
+   claims is `restyled`.
+4. **Everything else that shows** (pictures, stamps, signatures, drawings, rules) is found in the drawn pages as what is
+   left beside the words. Each is matched with its like, and drawn again at twice the resolution if they aren't the
+   same pixels. If it stands among other words or elsewhere on the page than before, it is `moved`.
+5. **The marked PDF** puts each page that differs beside its counterpart, in grey, with the differences boxed in colour
+   and their words still searchable.
+
+**A false "no difference" is the worst this can do,** so it is never said alone:
+
+| `verdict` | |
+|---|---|
+| `identical` | The two files are the same, byte for byte |
+| `same` | Every word was read, everything that shows was compared, and nothing differs |
+| `none_found` | Nothing differs, but `only_seen` or `not_compared` isn't empty |
+| `different` | See `changes` |
+
+`only_seen` lists pages with something that can hold words PDFWorks doesn't read (scans and other pictures, drawings,
+letters whose font doesn't say what they are). Those were compared by how they look. `not_compared` lists what wasn't
+compared at all, and why.
+
+How much two drawings of the same thing differ was measured, and the limits stand above that. Letters of five fonts from
+5 to 30 points, moved by parts of a pixel, came to at most 41 of 255 in the mean colour of a quarter of a letter at 5
+points and 24 at 12, against limits of 48 and about 25. In a photo, a drawing and scans moved the same way, at most one
+pixel in any 16 × 16 was off by more than 16 of 255; three that are off by more than 24 are a difference, or a change of
+2.5 in the mean colour. A dot of one point on a scan is found, and so is a shift in colour of 2%.
+
+### What it doesn't do
+
+- **It doesn't read scans.** It sees that two are different and where, not which word.
+- **A picture saved again is a difference** when it was compressed strongly (JPEG quality 75 and below in our tests),
+  resized or redrawn. It can't tell that from a change somebody made.
+- **Text is compared in the order it is drawn.** Two programs that lay out the same page in another order give
+  differences that aren't there. Right-to-left text is compared well but shown with its letters reversed.
+- **Where words stand** is only checked against the lines around them. A whole column or page that shifts isn't
+  reported. When the text around a picture is laid out anew, where the picture stands is listed in `not_compared`.
+- **Headers and footers of text laid out anew** can't always be held against one page. If a header is now on pages where
+  either answer is possible, `not_compared` says so. A line that is there only once is compared as text, so in a document
+  of two or three pages that is laid out anew it can count as moved.
+- **The font of a page number** is only compared if the other document has the same number.
+- **Another font for most of the words is one difference**, and can hide a single letter that was redrawn among them.
+- **A hyphen at the end of a line is taken for a broken word,** so "re-sign" broken there equals "resign". A word broken
+  without a hyphen is a difference.
+- **Page numbers in Roman numerals** aren't known as numbers.
+- **Very faint marks,** within 3 of 255 of the paper's colour, and ones of a few pixels that are nearly so, aren't seen.
+- **What doesn't show isn't compared,** apart from hidden text: links, form values without a drawn appearance, bookmarks,
+  attached files, metadata, layers that are off.
+- **A page that is too large, or a picture that asks for too much memory,** is drawn coarsely or not at all, and
+  `not_compared` says so. Text is still compared.
+- It takes no password.
+
+`crates/pdfworks/tests/compare.rs` makes random edits to made-up documents and checks that each is reported and nothing
+else is, and has cases for each of the above. 19 PDFs that come with macOS or are test files here, in ten languages,
+were compared with their own `shrink --lossless` copy, which has other bytes and the same looks: no differences in any.
+
+| Comparing | Native, 1 thread | Native, 12 | WebAssembly, 1 thread | WebAssembly, 4 |
+|---|---|---|---|---|
+| 150 pages of dense text, 60 words changed and a paragraph put in early on | 18 s | 3.0 s | 29 s | 25 s |
+| The same with 150 pages that have no word in common | 20 s | 3.2 s | | |
+| 5 scanned pages, one with a box drawn on it | 0.9 s | 0.34 s | 1.5 s | 0.7 s |
+
+An Apple M2 Max, load average 5 to 7, one run each, making the marked PDF included. Nearly all of it is drawing pages and
+looking at letters, some 60 ms for a page of 3,900; comparing 400,000 words that have nothing in common takes 0.4 s. Text
+gains little from threads in WebAssembly, as in [Speed](#speed). Two documents of 1,000 pages with nothing in common took
+35 s natively, 2.4 GB of memory, and made a marked PDF of 426 MB. There is no GPU path, as hayro has none
+(`--device gpu` says so).
 
 ## What it does
 
