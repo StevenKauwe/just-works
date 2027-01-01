@@ -67,8 +67,9 @@ Three things stay on purpose, and you should know them:
   (a phone's is usually a generic "Display P3").
 - **The picture itself.** PhotoWorks removes what is hidden in a file, not what is in the photo: a street sign or a
   face is still there.
-- **The file's name.** The page saves a clean photo under the name you gave it, and a camera or phone often puts the
-  date and time in it (`20260304_050608.jpg`). Rename the file if that matters.
+- **The file's name.** A camera or phone often puts the date and time in it (`20260304_050608.jpg`). The page saves a
+  clean photo under its own name unless you tick "Save with neutral names": then they are `photo-1.jpg`, `photo-2.png`
+  and so on, in the order you chose them, also in the `.zip`.
 
 ## Tests
 
@@ -78,5 +79,5 @@ planted survives, the decoded pixels and orientation are the original's, a secon
 truncation and many corruptions are refused or scrubbed without a panic, and the WebAssembly build gives the native
 command line's output byte for byte.
 
-`just photoworks browser` tests the page in Chromium: what it says while photos are cleaned and how it went, and that
-the `.zip` holds the clean photos and nothing else.
+`just photoworks browser` tests the page in Chromium: what it says while photos are cleaned and how it went, which
+names photos are saved under, and that the `.zip` holds the clean photos and nothing else.
