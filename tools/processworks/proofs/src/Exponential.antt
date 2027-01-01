@@ -206,7 +206,7 @@ mod _ (M : Maths) where
       linear (y≤ & y≥ & gap) (reify atom)
 
   pub ln_ok : (G : Guesses) {r : ℝ} {x : C.Near} → Sound r x → Sound (M.ln r) (C.ln G x)
-  unfolding C.ln C.ln_near C.within val
+  unfolding C.ln C.within val
   ln_ok G {r} {x} sx = when _ _ λ tested.
     let guess = G.ln x.v in
     let l = real guess in
@@ -227,3 +227,9 @@ mod _ (M : Maths) where
     let b = from_below 𝟘 bo (linear (multiple s (of_≡ (real-up 1 1)) & least) (reify atom)) in
     wider_ok _ (exact_ok guess) (bf, linear (spread _ bo B≤) (reify atom))
       (linear (near' & b & multiple s (of_≡ (real-up 1 1)) & least) (reify atom))
+
+  -- A power is the exponential of its exponent times the logarithm.
+  pub powf_ok : (G : Guesses) {r s : ℝ} {x y : C.Near}
+      → Sound r x → Sound s y → Sound (exp (s * M.ln r)) (C.powf G x y)
+  unfolding C.powf
+  powf_ok G sx sy = exp_ok G (mul_ok sy (ln_ok G sx))

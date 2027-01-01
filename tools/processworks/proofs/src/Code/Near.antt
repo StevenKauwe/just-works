@@ -27,6 +27,9 @@ FLOOR = (down 1 599)
 abbrev pub UNKNOWN : Near
 UNKNOWN = (record { v = (up 0 0); e = infinite })
 
+unfoldable pub abs' : Near → Near
+abs' self = (record { v = (mag (self).v); e = (self).e })
+
 unfoldable pub exact : Float → Near
 exact x = (if_ (le (mag x) MOST) (record { v = x; e = (up 0 0) }) UNKNOWN)
 
@@ -82,8 +85,8 @@ halved x (suc times) = (let half = (halved (mul x (exact (down 1 0))) times) in 
 unfoldable pub exp : (G : Guesses) → Near → Near
 exp G self = (halved self (G.times (self).v))
 
-unfoldable pub ln_near : (G : Guesses) → Near → Float → Near
-ln_near G self guess = (let off = (sub (div self (exp G (exact guess))) (exact (up 1 0))) in (if_ (within off (down 1 1)) (wider (exact guess) ((size off) ⊗ (up 1 1))) UNKNOWN))
-
 unfoldable pub ln : (G : Guesses) → Near → Near
-ln G self = (ln_near G self (G.ln (self).v))
+ln G self = (let guess = (G.ln (self).v) in let off = (sub (div self (exp G (exact guess))) (exact (up 1 0))) in (if_ (within off (down 1 1)) (wider (exact guess) ((size off) ⊗ (up 1 1))) UNKNOWN))
+
+unfoldable pub powf : (G : Guesses) → Near → Near → Near
+powf G self y = (exp G (mul y (ln G self)))

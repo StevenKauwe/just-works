@@ -144,6 +144,14 @@ impl Near {
         self.known() && self.e <= self.v
     }
 
+    /// Its size, whatever its sign.
+    pub fn abs(self) -> Near {
+        Near {
+            v: self.v.abs(),
+            e: self.e,
+        }
+    }
+
     pub fn sqrt(self) -> Near {
         if self.known() && LEAST <= self.v && self.e <= self.v {
             let r = self.v.sqrt();
@@ -159,13 +167,9 @@ impl Near {
         halved(self, halvings(self.v))
     }
 
-    /// The natural logarithm.
+    /// The natural logarithm: a guess, whose exponential says how good it is.
     pub fn ln(self) -> Near {
-        self.ln_near(self.v.ln())
-    }
-
-    /// The natural logarithm, which is somewhere near `guess`: the exponential of that says how near.
-    pub fn ln_near(self, guess: f64) -> Near {
+        let guess = logarithm(self.v);
         let off = self / exact(guess).exp() - exact(1.0);
         if off.within(0.25) {
             wider(exact(guess), off.size() * 2.0)
@@ -175,8 +179,28 @@ impl Near {
     }
 }
 
+impl Near {
+    /// This, which is more than zero, to the power `y`.
+    pub fn powf(self, y: Near) -> Near {
+        (y * self.ln()).exp()
+    }
+}
+
+/// About the natural logarithm of a normal number over 0, the same on every machine.
+fn logarithm(x: f64) -> f64 {
+    let bits = x.to_bits();
+    let power = (bits / (1 << 52)) as f64 - 1023.0;
+    let rest = f64::from_bits(bits % (1 << 52) + (1023 << 52));
+    // ln(√2 (1 + s)/(1 - s)) = ln(2)/2 + 2 (s + s³/3 + s⁵/5 + …), with s² under 0.03
+    let s = (rest - std::f64::consts::SQRT_2) / (rest + std::f64::consts::SQRT_2);
+    let series = [21.0, 19.0, 17.0, 15.0, 13.0, 11.0, 9.0, 7.0, 5.0, 3.0, 1.0]
+        .iter()
+        .fold(0.0, |sum, n| sum * (s * s) + 1.0 / n);
+    (power + 0.5) * std::f64::consts::LN_2 + 2.0 * s * series
+}
+
 /// How often to halve an exponent so that it is at most 1/8.
-pub fn halvings(x: f64) -> u32 {
+fn halvings(x: f64) -> u32 {
     (0..20)
         .find(|k| x.abs() <= 0.125 * f64::from(1_u32 << k))
         .unwrap_or(20)

@@ -42,3 +42,20 @@ pub fn atoms(made: &[Made]) -> Near {
 pub fn keeps_atoms(made: &[Made], limit: f64) -> bool {
     atoms(made).within(limit)
 }
+
+/// Heat that is added, and the temperature that it is added at.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Heat {
+    pub heat: f64,
+    pub t: f64,
+}
+
+/// The entropy that comes out of nowhere between inlets and outlets: what the heat doesn't bring.
+pub fn arisen(inlets: &[Carried], outlets: &[Carried], heats: &[Heat]) -> Near {
+    carried(outlets) - carried(inlets) - sum(heats, |h| exact(h.heat) / exact(h.t))
+}
+
+/// Entropy doesn't fall, but for `limit`.
+pub fn spends(inlets: &[Carried], outlets: &[Carried], heats: &[Heat], limit: f64) -> bool {
+    (arisen(inlets, outlets, heats) + exact(limit)).nonnegative()
+}

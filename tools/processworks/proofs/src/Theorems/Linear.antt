@@ -1,0 +1,251 @@
+-- How far the solution of a system of linear equations is from the true one.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from Proofs.Base.Floats use real
+from Proofs.Base.Prelude use
+    Bool, Float, List, [], abs, abs-≤, ap, atom, false, follows, linear, max, max-le, multiple, of_≡, refl, subst, sym, to_≡, true,
+    ℝ, ℝ_field, ≤_refl, ≤_trans, ≤±-abs, ≤±-mul, 𝟘, 𝟙, ◌&◌, ◌*◌, ◌+◌, ◌-◌, ◌∙◌, ◌∷◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌✕◌
+from Proofs.Code.Linear use Entry, Equation, Line, Product, Term, inverts, solves
+from Proofs.Ieee use Guesses, if_, up
+from Proofs.Lists use all-map, all-with, largest, largest_is, largest_least, map, sized, total-add, total-ap, total-map, total-scale, total-sub, total-swap, total-zero
+from Proofs.Maths use Maths
+from Proofs.Meaning.Linear use inverts-ok, solves-ok
+from Proofs.Rounding use real-up
+from Proofs.Sum use All, total
+
+-- ---- The code that makes the lists. A matrix is a function of the row and the column.
+
+-- `k..k + n`
+unfoldable pub range : (k n : ℕ) → List ℕ
+range k zero = []
+range k (suc n) = k ∷ range (suc k) n
+
+unfoldable pub same : ℕ → ℕ → Bool
+same zero zero = true
+same zero (suc j) = false
+same (suc i) zero = false
+same (suc i) (suc j) = same i j
+
+-- Modelled by hand from proved/linear.rs:
+--   pub fn equations(a: &[f64], x: &[f64], b: &[f64]) -> Vec<Equation> {
+--       let n = x.len();
+--       let terms = |i: usize| {
+--           (0..n)
+--               .map(move |j| Term {
+--                   a: a[i * n + j],
+--                   x: x[j],
+--               })
+--               .collect()
+--       };
+--       (0..n)
+--           .map(|i| Equation {
+--               terms: terms(i),
+--               b: b[i],
+--           })
+--           .collect()
+--   }
+abbrev pub equations : (a : ℕ → ℕ → Float) (x b : ℕ → Float) (n : ℕ) → List Equation
+equations a x b n =
+    map (λ i. record { terms = map (λ j. record { a = a i j; x = x j }) (range 0 n); b = b i }) (range 0 n)
+
+unfoldable pub one : (i j : ℕ) → Float
+one i j = if_ (same i j) (up 1 0) (up 0 0)
+
+-- Modelled by hand from proved/linear.rs:
+--   pub fn lines(c: &[f64], a: &[f64], n: usize) -> Vec<Line> {
+--       let entry = |i: usize, j: usize| Entry {
+--           products: (0..n)
+--               .map(|k| Product {
+--                   c: c[i * n + k],
+--                   a: a[k * n + j],
+--               })
+--               .collect(),
+--           one: if i == j { 1.0 } else { 0.0 },
+--       };
+--       (0..n)
+--           .map(|i| Line {
+--               entries: (0..n).map(|j| entry(i, j)).collect(),
+--               inverse: (0..n).map(|k| c[i * n + k]).collect(),
+--           })
+--           .collect()
+--   }
+abbrev pub lines : (c a : ℕ → ℕ → Float) (n : ℕ) → List Line
+lines c a n =
+    map
+      (λ i. record {
+          entries = map (λ j. record { products = map (λ k. record { c = c i k; a = a k j }) (range 0 n); one = one i j })
+              (range 0 n);
+          inverse = map (c i) (range 0 n);
+        })
+      (range 0 n)
+
+mod _ where
+  unfolding follows total map All
+
+  -- ---- The theorem for matrices of real numbers.
+
+  mod _ (A C δ : ℕ → ℕ → ℝ) (e : ℕ → ℝ) (L q s : ℝ) (js : List ℕ)
+      (rows : All (λ i. total (λ j. A i j * e j) js ≤± L) js)
+      (near : All (λ i. total (λ j. abs (total (λ k. C i k * A k j) js - δ i j)) js ≤ q) js)
+      (size : All (λ i. total (λ k. abs (C i k)) js ≤ s) js)
+      (pick : All (λ i. total (λ j. δ i j * e j) js - e i ≤± 𝟘) js)
+      (L0 : 𝟘 ≤ L) (q0 : 𝟘 ≤ q) (q1 : q ≤ 𝟙) (s0 : 𝟘 ≤ s) where
+    E : ℝ
+    E = largest e js
+
+    -- What row i of C makes of the residuals, in two ways.
+    both_ways : (i : ℕ)
+        → total (λ k. C i k * total (λ j. A k j * e j) js) js
+            ≡ total (λ j. (total (λ k. C i k * A k j) js - δ i j) * e j) js + total (λ j. δ i j * e j) js
+    both_ways i =
+        total-ap _ _ js (λ k. total-scale (C i k) _ js)
+          ∙ total-swap (λ k j. C i k * (A k j * e j)) js js
+          ∙ total-ap _ _ js column
+          ∙ total-add (λ j. (total (λ k. C i k * A k j) js - δ i j) * e j) (λ j. δ i j * e j) js
+      where
+        column : (j : ℕ)
+            → total (λ k. C i k * (A k j * e j)) js
+                ≡ (total (λ k. C i k * A k j) js - δ i j) * e j + δ i j * e j
+        column j =
+            let turned : total (λ k. C i k * (A k j * e j)) js ≡ total (λ k. e j * (C i k * A k j)) js =
+              total-ap _ _ js (λ k. to_≡ (linear tt (reify atom))) in
+            to_≡ (linear (of_≡ turned & of_≡ (total-scale (e j) (λ k. C i k * A k j) js)) (reify atom))
+
+    each : (i : ℕ)
+        → (total (λ j. abs (total (λ k. C i k * A k j) js - δ i j)) js ≤ q) × (total (λ k. abs (C i k)) js ≤ s)
+        → total (λ j. δ i j * e j) js - e i ≤± 𝟘
+        → abs (e i) ≤ s * L + q * E
+    unfolding E
+    each i (n, c) p =
+        let (E0, biggest) = largest_is e js in
+        let R : All (λ k. abs (total (λ j. A k j * e j) js) ≤ L) js = all-with (λ k h _. abs-≤ _ _ h) js rows rows in
+        let left = sized (C i) (λ k. total (λ j. A k j * e j) js) L js R in
+        let right = sized (λ j. total (λ k. C i k * A k j) js - δ i j) e E js biggest in
+        abs-≤ _ _ (linear (left & right & of_≡ (both_ways i) & p & n ✕ E0 & c ✕ L0) (reify atom))
+
+    pub errors : All (λ i. abs (e i) * (𝟙 - q) ≤ s * L) js
+    unfolding E
+    errors =
+        let (E0, biggest) = largest_is e js in
+        let all = all-with (λ i h p. each i h p) js (all-with (λ i n c. (n, c)) js near size) pick in
+        let top : E ≤ s * L + q * E = largest_least e _ (linear (s0 ✕ L0 & q0 ✕ E0) (reify atom)) js all in
+        all-with (λ i h _. linear (h ✕ q1 & top) (reify atom)) js biggest biggest
+
+-- ---- Rows are picked by their number.
+
+-- The m-th of n places
+unfoldable Place : (m n : ℕ) → Type 0
+Place m zero = ⊥
+Place zero (suc n) = Unit
+Place (suc m) (suc n) = Place m n
+
+unfoldable shift : (m k : ℕ) → ℕ
+shift zero k = k
+shift (suc m) k = suc (shift m k)
+
+mod _ where
+  unfolding follows total All range same shift Place one
+
+  shift-suc : (m k : ℕ) → shift m (suc k) ≡ suc (shift m k)
+  shift-suc zero k = refl
+  shift-suc (suc m) k = ap suc (shift-suc m k)
+
+  same-refl : (k : ℕ) → same k k ≡ true
+  same-refl zero = refl
+  same-refl (suc k) = same-refl k
+
+  above : (m k : ℕ) → same (suc (shift m k)) k ≡ false
+  above m zero = refl
+  above m (suc k) = ap (λ x. same x k) (shift-suc m k) ∙ above m k
+
+  below : (m k : ℕ) → same k (suc (shift m k)) ≡ false
+  below m zero = refl
+  below m (suc k) = ap (same k) (shift-suc m k) ∙ below m k
+
+  nothing : real (up 0 0) ≡ 𝟘
+  nothing = to_≡ (linear (of_≡ (real-up 0 0)) (reify atom))
+
+  -- k is none of the numbers after it.
+  none_after : (e : ℕ → ℝ) (k m n : ℕ) → total (λ j. real (one k j) * e j) (range (suc (shift m k)) n) ≡ 𝟘
+  none_after e k m zero = refl
+  none_after e k m (suc n) =
+      let here : real (one k (suc (shift m k))) ≡ 𝟘 = ap (λ b. real (if_ b (up 1 0) (up 0 0))) (below m k) ∙ nothing in
+      to_≡ (linear (of_≡ (none_after e k (suc m) n) & multiple (e (suc (shift m k))) (of_≡ here)) (reify atom))
+
+  picked : (e : ℕ → ℝ) (m k n : ℕ) → Place m n
+      → total (λ j. real (one (shift m k) j) * e j) (range k n) ≡ e (shift m k)
+  picked e m k zero p = absurd p
+  picked e zero k (suc n) _ =
+      let here : real (one k k) ≡ real (up 1 0) = ap (λ b. real (if_ b (up 1 0) (up 0 0))) (same-refl k) in
+      to_≡ (linear (of_≡ (none_after e k zero n) & multiple (e k) (of_≡ here) & multiple (e k) (of_≡ (real-up 1 0))) (reify atom))
+  picked e (suc m) k (suc n) p =
+      let here : real (one (suc (shift m k)) k) ≡ 𝟘 =
+        ap (λ b. real (if_ b (up 1 0) (up 0 0))) (above m k) ∙ nothing in
+      let rest : total (λ j. real (one (suc (shift m k)) j) * e j) (range (suc k) n) ≡ e (suc (shift m k)) =
+        subst (λ i. total (λ j. real (one i j) * e j) (range (suc k) n) ≡ e i) (shift-suc m k) (picked e m (suc k) n p) in
+      to_≡ (linear (of_≡ rest & multiple (e k) (of_≡ here)) (reify atom))
+
+  -- What holds at every place holds of the whole list, and the other way round.
+  everywhere : (P : ℕ → Type 0) (k n : ℕ) → ((m : ℕ) → Place m n → P (shift m k)) → All P (range k n)
+  everywhere P k zero h = tt
+  everywhere P k (suc n) h =
+      (h zero tt, everywhere P (suc k) n (λ m p. subst P (sym (shift-suc m k)) (h (suc m) p)))
+
+-- ---- The code's checks.
+
+mod _ (M : Maths) (G : Guesses) (A C : ℕ → ℕ → Float) (x b : ℕ → Float) (n : ℕ) (limit part size : Float)
+    (L0 : 𝟘 ≤ real limit) (q0 : 𝟘 ≤ real part) (q1 : real part ≤ 𝟙) (s0 : 𝟘 ≤ real size) where
+  unfolding follows
+
+  js : List ℕ
+  js = range 0 n
+
+  mod _ (i : ℕ) where
+    unfolding js
+    row : (y : ℕ → ℝ)
+        → total (λ (t : Term). real t.a * real t.x) (map (λ j. record { a = A i j; x = x j }) js) - real (b i) ≤± real limit
+        → total (λ j. real (A i j) * y j) js - real (b i) ≤± 𝟘
+        → total (λ j. real (A i j) * (real (x j) - y j)) js ≤± real limit
+    row y found true' =
+        let m = total-map (λ (t : Term). real t.a * real t.x) (λ j. record { a = A i j; x = x j }) js in
+        let split : total (λ j. real (A i j) * (real (x j) - y j)) js
+              ≡ total (λ j. real (A i j) * real (x j)) js - total (λ j. real (A i j) * y j) js =
+          total-ap _ _ js (λ j. to_≡ (linear tt (reify atom)))
+            ∙ total-sub (λ j. real (A i j) * real (x j)) (λ j. real (A i j) * y j) js in
+        linear (found & true' & of_≡ m & of_≡ split) (reify atom)
+
+    products : ℕ → List Product
+    products j = map (λ k. record { c = C i k; a = A k j }) js
+
+    near_row : total (λ (en : Entry). abs (total (λ (p : Product). real p.c * real p.a) en.products - real en.one))
+            (map (λ j. record { products = map (λ k. record { c = C i k; a = A k j }) js; one = one i j }) js)
+          ≤± real part
+        → total (λ j. abs (total (λ k. real (C i k) * real (A k j)) js - real (one i j))) js ≤ real part
+    near_row h =
+        let outer = total-map (λ (en : Entry). abs (total (λ (p : Product). real p.c * real p.a) en.products - real en.one))
+              (λ j. record { products = map (λ k. record { c = C i k; a = A k j }) js; one = one i j }) js in
+        let inner = total-ap _ _ js (λ j. ap (λ t. abs (t - real (one i j)))
+              (total-map (λ (p : Product). real p.c * real p.a) (λ k. record { c = C i k; a = A k j }) js)) in
+        linear (h & of_≡ outer & of_≡ inner) (reify atom)
+
+    small_row : total (λ c. abs (real c)) (map (C i) js) ≤± real size → total (λ k. abs (real (C i k))) js ≤ real size
+    small_row h = linear (h & of_≡ (total-map (λ c. abs (real c)) (C i) js)) (reify atom)
+
+  -- If both checks pass, any true solution y is this near to the computed x:
+  -- |xᵢ - yᵢ| (1 - part) ≤ size · limit, for every i.
+  pub true_solution : solves (equations A x b n) limit ≡ true
+      → inverts (lines C A n) part size ≡ true
+      → (y : ℕ → ℝ)
+      → All (λ i. total (λ j. real (A i j) * y j) (range 0 n) - real (b i) ≤± 𝟘) (range 0 n)
+      → All (λ i. abs (real (x i) - y i) * (𝟙 - real part) ≤ real size * real limit) (range 0 n)
+  unfolding js
+  true_solution passed inverse y true' =
+      let e : ℕ → ℝ = λ i. real (x i) - y i in
+      let found = all-map _ _ js (solves-ok M G (equations A x b n) limit passed) in
+      let lined = all-map _ _ js (inverts-ok M G (lines C A n) part size inverse) in
+      let rows = all-with (λ i f t. row i y f t) js found true' in
+      let near = all-with (λ i h _. near_row i h.0) js lined lined in
+      let small = all-with (λ i h _. small_row i h.1) js lined lined in
+      let pick = everywhere _ 0 n (λ m p. linear (of_≡ (picked e m 0 n p)) (reify atom)) in
+      errors (λ i j. real (A i j)) (λ i j. real (C i j)) (λ i j. real (one i j)) e (real limit) (real part) (real size) js
+        rows near small pick L0 q0 q1 s0

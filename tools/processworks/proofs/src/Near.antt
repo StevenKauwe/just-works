@@ -125,6 +125,19 @@ mod _ where
       let N = of_≡ (ap rat n≡ ∙ rat-neg (val x.v)) in
       (nf, w.1, linear (N & w.2) (reify atom), linear (N & w.3) (reify atom), w.4, w.5)
 
+  pub abs_ok : {r : ℝ} {x : C.Near} → Sound r x → Sound (abs r) (C.abs' x)
+  unfolding C.abs' known
+  abs_ok {r} {x} sx k =
+      let w = sx k in
+      let (mf, m≡) = real-mag x.v w.0 in
+      let M = of_≡ m≡ in
+      let R = ≤±-abs r in
+      let V = ≤±-abs (real x.v) in
+      let r≤ : abs r ≤ abs (real x.v) + real x.e = abs-≤ _ _ (linear (V & w.2) (reify atom)) in
+      let v≤ : abs (real x.v) ≤ abs r + real x.e = abs-≤ _ _ (linear (R & w.2) (reify atom)) in
+      let top : abs (real x.v) ≤ size 200 = abs-≤ _ _ w.3 in
+      (mf, w.1, linear (M & r≤ & v≤) (reify atom), linear (M & V & top) (reify atom), w.4, w.5)
+
   pub add_ok : {r s : ℝ} {x y : C.Near} → Sound r x → Sound s y → Sound (r + s) (C.add x y)
   unfolding C.add
   add_ok {r} {s} {x} {y} sx sy = when _ _ λ ks.

@@ -1,6 +1,6 @@
 -- Division and the logarithm as functions of any real numbers. Constructively neither is one: 1 / x needs to know that x
 -- isn't 0. So the proofs are about every pair of functions that obey the laws below where the laws say anything. Nothing
--- is said of 1 / 0. That there are such functions takes excluded middle; `Classical` shows that it is enough.
+-- is said of 1 / 0. That there are such functions takes excluded middle; `Theorems.Classical` shows that it is enough.
 
 from Proofs.Base.Prelude use ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, ◌*◌, ◌<◌, ◌≡◌
 from reals.Analysis.Exp use exp

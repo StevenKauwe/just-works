@@ -22,15 +22,59 @@ use std::path::{Path, PathBuf};
 use translate::{Code, Result};
 
 /// The files of `processworks/src/proved`, each after those that it uses.
-pub const MODULES: &[&str] = &["near", "balance", "split", "bracket"];
+pub const MODULES: &[&str] = &[
+    "near", "balance", "split", "bracket", "linear", "phases", "rates", "curves", "activity",
+    "cubic", "rule",
+];
 
 /// What is proved in the end: the theorems that docs/proofs.md explains.
 pub const THEOREMS: &[&str] = &[
+    "Classical.classical",
     "Balance.plant_balances",
     "Balance.atoms_balance",
+    "Balance.plant_entropy",
     "Split.one_split",
+    "Phases.nothing_lost",
+    "Phases.same_fugacity",
+    "Reactions.at_equilibrium",
+    "Reactions.mass_action",
+    "Curves.polynomial",
+    "Curves.aly_lee",
+    "Curves.exponential",
+    "Curves.antoine",
+    "Curves.wagner",
+    "Curves.rackett",
+    "Curves.density",
+    "Curves.watson",
+    "Curves.power",
+    "Curves.offset",
+    "Cubic.pressure_is_slope",
+    "Cubic.code_pressure",
+    "Cubic.fugacity_is_slope",
+    "Cubic.code_fugacity",
+    "Activity.activity_is_slope",
+    "Activity.code_activity",
+    "Dual.add_right",
+    "Dual.sub_right",
+    "Dual.mul_right",
+    "Dual.plus_right",
+    "Dual.scaled_right",
+    "Dual.polynomial_right",
+    "Dual.recip_right",
+    "Dual.ln_right",
+    "Dual.constant_right",
+    "Dual.variable_right",
     "Bracket.root_found",
     "Bracket.root_near",
+    "Linear.true_solution",
+    "Rule.integrates",
+    "Rule.gauss_passes",
+    "Rule.step_passes",
+    "Rule.stages_pass",
+    "Rule.error_passes",
+    "Rule.plain_passes",
+    "Rule.counts",
+    "Rule.plain_is_steady",
 ];
 
 pub fn tool() -> PathBuf {
@@ -77,6 +121,7 @@ pub fn models_of(source: &[(&str, String)]) -> Result<Vec<(PathBuf, String)>> {
         }
     }
     files.push(("src/Cases.antt".into(), cases::cases(&code.names())));
+    files.push(("src/Constants.antt".into(), cases::constants()));
     Ok(files)
 }
 
@@ -138,6 +183,33 @@ pub fn digests(files: &BTreeMap<String, String>) -> BTreeMap<String, String> {
 
 const QUOTE: &str = "-- Modelled by hand from ";
 
+/// The code of a function, without its comments and attributes
+fn plain(signature: syn::Signature, block: syn::Block) -> String {
+    format!(
+        "{} {}",
+        signature.to_token_stream(),
+        block.to_token_stream()
+    )
+}
+
+/// The functions and methods of a file that have this name
+fn functions(file: syn::File, name: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for item in file.items {
+        match item {
+            syn::Item::Fn(f) if f.sig.ident == name => found.push(plain(f.sig, *f.block)),
+            syn::Item::Impl(block) => {
+                found.extend(block.items.into_iter().filter_map(|i| match i {
+                    syn::ImplItem::Fn(f) if f.sig.ident == name => Some(plain(f.sig, f.block)),
+                    _ => None,
+                }))
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
 /// Hold the Rust that the proofs quote against the Rust that there is: how many functions are quoted.
 ///
 /// A quote is a line `-- Modelled by hand from <file>:` and then the function, each line behind `--   `.
@@ -161,16 +233,11 @@ pub fn quotes(files: &BTreeMap<String, String>) -> Result<usize> {
                 syn::parse_file(&read(&tool().join("crates/processworks/src").join(path))?)
                     .map_err(|e| wrong(e.to_string()))?;
             let function = quoted.sig.ident.to_string();
-            let there = source.items.into_iter().find_map(|item| match item {
-                syn::Item::Fn(f) if f.sig.ident == function => Some(f),
-                _ => None,
-            });
-            let plain = |mut f: syn::ItemFn| {
-                f.attrs.clear();
-                f.to_token_stream().to_string()
-            };
-            let there = there.ok_or_else(|| wrong(format!("there is no {function} any more")))?;
-            if plain(there) != plain(quoted) {
+            let there = functions(source, &function);
+            if there.is_empty() {
+                return Err(wrong(format!("there is no {function} any more")));
+            }
+            if !there.contains(&plain(quoted.sig, *quoted.block)) {
                 return Err(wrong(format!(
                     "{function} has changed. Change the model below the quote, and the proofs that use it, to what the \
                      Rust does now, then the quote, then run `just processworks prove`"

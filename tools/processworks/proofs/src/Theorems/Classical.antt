@@ -1,0 +1,43 @@
+-- There are functions as `Maths` wants them: by excluded middle every real number is 0 or isn't, so 1 / x can be 0 at 0 and
+-- ln x can be 0 where x isn't over 0. So what is proved for all such functions is proved of something.
+
+from Proofs.Base.Prelude use
+    In, abs, atom, follows, inl, inr, linear, mul-inv, multiple, of_≡, to_≡, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘,
+    𝟙, ◌*◌, ◌<◌, ◌≡◌
+from Proofs.Maths use Maths
+from Prim.Axiom use lem
+from reals.Analysis.Exp use exp
+from reals.Analysis.Log use exp-log, log
+from reals.Field.CompleteField use inv, ◌#◌
+from reals.Field.FieldLaws use <_prop
+from reals.Field.Strict use #_prop
+from std.Logic use ◌⊎◌
+
+over-by : (x y : ℝ) → Dec (y # 𝟘) → ℝ
+over-by x y (yes h) = x * inv y h
+over-by x y (no _) = 𝟘
+
+over-by_law : (x y : ℝ) (d : Dec (y # 𝟘)) → y # 𝟘 → over-by x y d * y ≡ x
+unfolding over-by follows
+over-by_law x y (yes h) _ = to_≡ (linear (multiple x (of_≡ (mul-inv y h))) (reify atom))
+over-by_law x y (no n) apart = absurd (n apart)
+
+ln-by : (x : ℝ) → Dec (𝟘 < x) → ℝ
+ln-by x (yes h) = log x h
+ln-by x (no _) = 𝟘
+
+ln-by_law : (x : ℝ) (d : Dec (𝟘 < x)) → 𝟘 < x → exp (ln-by x d) ≡ x
+unfolding ln-by
+ln-by_law x (yes h) _ = exp-log x h
+ln-by_law x (no n) positive = absurd (n positive)
+
+pub classical : Maths
+classical =
+    let apart = λ (y : ℝ). lem (y # 𝟘) (#_prop y 𝟘) in
+    let positive = λ (x : ℝ). lem (𝟘 < x) (<_prop 𝟘 x) in
+    record {
+      over = λ x y. over-by x y (apart y);
+      over_law = λ x y. over-by_law x y (apart y);
+      ln = λ x. ln-by x (positive x);
+      ln_law = λ x. ln-by_law x (positive x)
+    }

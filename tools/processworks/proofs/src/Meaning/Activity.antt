@@ -1,0 +1,50 @@
+-- Written from crates/processworks/src/proved/activity.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ
+from Proofs.Words use
+    real, neg, abs, abs_ok, powf_ok, suc, zero, refl, sqrt, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤±◌, ◌≤◌, exp_ok, ln_ok, Bool, Float, Guesses, List, down, every, if_, infinite, le, lt, mag, not, root, true, false, up, ◌&&◌, ◌||◌, ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌, Maths, Sound, add_ok, div_ok, exact_ok, minus_ok, mul_ok, nonnegative_ok, positive_ok, sqrt_ok, sub_ok, within_ok, both, All, every_ok, if_ok, sum, sum_ok, total, exp, both_ok
+from Proofs.Code.Activity use About, Centre, weight, crowd, pull, ln_gamma
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Meaning.Balance as Balanceᵐ
+use Proofs.Code.Split as Split
+use Proofs.Meaning.Split as Splitᵐ
+use Proofs.Code.Bracket as Bracket
+use Proofs.Meaning.Bracket as Bracketᵐ
+use Proofs.Code.Linear as Linear
+use Proofs.Meaning.Linear as Linearᵐ
+use Proofs.Code.Phases as Phases
+use Proofs.Meaning.Phases as Phasesᵐ
+use Proofs.Code.Rates as Rates
+use Proofs.Meaning.Rates as Ratesᵐ
+use Proofs.Code.Curves as Curves
+use Proofs.Meaning.Curves as Curvesᵐ
+use Proofs.Code.Activity as Activity
+
+abbrev pub weight-is : (M : Maths) → Float → Float → ℝ
+weight-is M tau alpha = (exp (neg ((real alpha) * (real tau))))
+
+pub weight-ok : (M : Maths) (G : Guesses) → (tau : Float) → (alpha : Float) → Sound (weight-is M tau alpha) (Activity.weight G tau alpha)
+unfolding Activity.weight
+weight-ok M G tau alpha = (exp_ok M G (minus_ok (mul_ok (exact_ok alpha) (exact_ok tau))))
+
+abbrev pub crowd-is : (M : Maths) → (List Activity.About) → ℝ
+crowd-is M about = (total (λ (k : Activity.About). ((real (k).x) * (weight-is M (k).tau (k).alpha))) about)
+
+pub crowd-ok : (M : Maths) (G : Guesses) → (about : (List Activity.About)) → Sound (crowd-is M about) (Activity.crowd G about)
+unfolding Activity.crowd
+crowd-ok M G about = (sum_ok (λ (k : Activity.About). (mul_ok (exact_ok (k).x) (weight-ok M G (k).tau (k).alpha))) about)
+
+abbrev pub pull-is : (M : Maths) → (List Activity.About) → ℝ
+pull-is M about = (total (λ (k : Activity.About). (((real (k).x) * (weight-is M (k).tau (k).alpha)) * (real (k).tau))) about)
+
+pub pull-ok : (M : Maths) (G : Guesses) → (about : (List Activity.About)) → Sound (pull-is M about) (Activity.pull G about)
+unfolding Activity.pull
+pull-ok M G about = (sum_ok (λ (k : Activity.About). (mul_ok (mul_ok (exact_ok (k).x) (weight-ok M G (k).tau (k).alpha)) (exact_ok (k).tau))) about)
+
+abbrev pub ln_gamma-is : (M : Maths) → (List Activity.About) → (List Activity.Centre) → ℝ
+ln_gamma-is M own centres = ((M.over (pull-is M own) (crowd-is M own)) + (total (λ (j : Activity.Centre). ((M.over ((real (j).x) * (weight-is M (j).tau (j).alpha)) (crowd-is M (j).about)) * ((real (j).tau) - (M.over (pull-is M (j).about) (crowd-is M (j).about))))) centres))
+
+pub ln_gamma-ok : (M : Maths) (G : Guesses) → (own : (List Activity.About)) → (centres : (List Activity.Centre)) → Sound (ln_gamma-is M own centres) (Activity.ln_gamma G own centres)
+unfolding Activity.ln_gamma
+ln_gamma-ok M G own centres = (add_ok (div_ok M (pull-ok M G own) (crowd-ok M G own)) (sum_ok (λ (j : Activity.Centre). (mul_ok (div_ok M (mul_ok (exact_ok (j).x) (weight-ok M G (j).tau (j).alpha)) (crowd-ok M G (j).about)) (sub_ok (exact_ok (j).tau) (div_ok M (pull-ok M G (j).about) (crowd-ok M G (j).about))))) centres))

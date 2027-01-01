@@ -1,0 +1,232 @@
+-- Cubic equations of state: that the pressure and the fugacities are slopes of one and the same energy, so that they
+-- agree with each other, and that the code works both out as near as it says.
+
+from Proofs.Base.Floats use real
+from Proofs.Base.Prelude use
+    Float, In, List, ap, ap₂, atom, follows, linear, multiple, neg, of_≡, refl, subst, sym, to_≡, true, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field,
+    ≤_trans, 𝟘, 𝟙, ◌&◌, ◌*◌, ◌+◌, ◌-◌, ◌∙◌, ◌<◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌✕◌, inr, <_of_<_of_≤
+from Proofs.Calculus use
+    Slope, ln-over, one-over, over-is, over-mul, over-pos, slope-id, slope-one-over, slope-add, slope-const, slope-line, slope-ln, slope-mul, slope-same, slope-scale, slope-sub
+from Proofs.Code.Cubic use Among, Shape, fits, ln_phi, pressure
+from Proofs.Code.Rates use R
+from Proofs.Ieee use Guesses, up
+from Proofs.Maths use Maths
+use Proofs.Meaning.Cubic as Is
+from Proofs.Near use Sound
+from Proofs.Rounding use real-up
+from reals.Field.FieldLaws use mul-pos
+
+mod _ (M : Maths) where
+  unfolding follows
+
+  infixl 70 ◌÷◌
+  abbrev ◌÷◌ : ℝ → ℝ → ℝ
+  x ÷ y = M.over x y
+
+  -- p = R T/(V - B) - D/((V + δ₁ B)(V + δ₂ B)), where `RT` is R T
+  abbrev pub pressure-at : (RT D B d1 d2 V : ℝ) → ℝ
+  pressure-at RT D B d1 d2 V = RT ÷ (V - B) - D ÷ ((V + d1 * B) * (V + d2 * B))
+
+  -- How the energy depends on the volume at one temperature: minus the Helmholtz energy, but for what doesn't change.
+  abbrev pub work : (R' RT D B d1 d2 V : ℝ) → ℝ
+  work R' RT D B d1 d2 V =
+      RT * M.ln (V - B) + D * R' * (M.ln ((V + d1 * B) ÷ (V + d2 * B)) ÷ (R' * B * (d1 - d2)))
+
+  -- The pressure is the slope of that energy: between any two volumes where neither V - B nor V + δ B is 0.
+  pub pressure_is_slope : (R' RT D B d1 d2 a b low high : ℝ) → a ≤ b
+      → 𝟘 < R' → 𝟘 < B → 𝟘 < d1 - d2 → 𝟘 < low
+      → ((V : ℝ) → In a b V → In low high (V - B) × In low high (V + d1 * B) × In low high (V + d2 * B))
+      → Slope a b (work R' RT D B d1 d2) (pressure-at RT D B d1 d2)
+  pressure_is_slope R' RT D B d1 d2 a b low high ab R+ B+ d+ low+ into =
+      let k = one-over M (R' * B * (d1 - d2)) in
+      let K+ = mul-pos _ _ (mul-pos _ _ R+ B+) d+ in
+      let kis = of_≡ (M.over_law 𝟙 (R' * B * (d1 - d2)) (inr K+)) in
+      let free = slope-ln a b ab M low high low+ (λ V i. (into V i).0) (line-sub B) in
+      let one = slope-ln a b ab M low high low+ (λ V i. (into V i).1) (line-add (d1 * B)) in
+      let two = slope-ln a b ab M low high low+ (λ V i. (into V i).2) (line-add (d2 * B)) in
+      slope-same a b ab _ _
+        (λ V i.
+          let (_, u1, u2) = into V i in
+          let p1 = <_of_<_of_≤ _ _ _ low+ u1.0 in
+          let p2 = <_of_<_of_≤ _ _ _ low+ u2.0 in
+          let L = M.ln ((V + d1 * B) ÷ (V + d2 * B)) in
+          to_≡ (linear
+            (multiple (D * R' * k) (of_≡ (ln-over M _ _ p1 p2))
+              & multiple (D * R') (of_≡ (over-is M L (R' * B * (d1 - d2)) K+)))
+            (reify atom)))
+        (λ V i.
+          let (u0, u1, u2) = into V i in
+          let p0 = <_of_<_of_≤ _ _ _ low+ u0.0 in
+          let p1 = <_of_<_of_≤ _ _ _ low+ u1.0 in
+          let p2 = <_of_<_of_≤ _ _ _ low+ u2.0 in
+          let i1 = one-over M (V + d1 * B) in
+          let i2 = one-over M (V + d2 * B) in
+          let e1 = of_≡ (M.over_law 𝟙 _ (inr p1)) in
+          let e2 = of_≡ (M.over_law 𝟙 _ (inr p2)) in
+          -- 1/u₁ - 1/u₂ = -(δ₁ - δ₂) B/(u₁ u₂), times D R'/(R' B (δ₁ - δ₂))
+          to_≡ (linear
+            (of_≡ (over-is M RT (V - B) p0) & of_≡ (over-mul M D _ _ p1 p2)
+              & multiple (D * R' * k * i1) e2 & multiple (D * R' * k * i2) e1 & multiple (D * i1 * i2) kis)
+            (reify atom)))
+        (slope-add a b ab (slope-scale a b ab RT free) (slope-scale a b ab (D * R' * k) (slope-sub a b ab one two)))
+    where
+      line-sub : (c : ℝ) → Slope a b (λ V. V - c) (λ V. 𝟙)
+      line-sub c =
+          slope-same a b ab _ _ (λ x i. to_≡ (linear tt (reify atom))) (λ x i. refl) (slope-line a b ab (𝟘 - c) 𝟙)
+      line-add : (c : ℝ) → Slope a b (λ V. V + c) (λ V. 𝟙)
+      line-add c = slope-same a b ab _ _ (λ x i. to_≡ (linear tt (reify atom))) (λ x i. refl) (slope-line a b ab c 𝟙)
+
+  -- The code's pressure is that one.
+  pub code_pressure : (G : Guesses) (all : List Among) (shape : Shape) (t v : Float)
+      → Sound
+          (pressure-at (real R * real t) (Is.attractions-is M all t) (Is.volumes-is M all) (real shape.d1) (real shape.d2)
+            (real v))
+          (pressure all shape t v)
+  code_pressure = Is.pressure-ok M
+
+  -- ---- Fugacities. One of the compounds comes in on top of one mole of the mixture, e moles of it: with b its own volume
+  -- and Dᵢ and aᵢᵢ its attraction to the mixture and to itself, that makes B + e b and D + e Dᵢ + e² aᵢᵢ.
+
+  -- f = ln((V + δ₁ B)/(V + δ₂ B))/(R B (δ₁ - δ₂)) and its slope by B
+  abbrev pub stretch : (R' B d1 d2 V : ℝ) → ℝ
+  stretch R' B d1 d2 V = M.ln ((V + d1 * B) ÷ (V + d2 * B)) ÷ (R' * B * (d1 - d2))
+
+  abbrev pub stretch-by-B : (R' B d1 d2 V : ℝ) → ℝ
+  stretch-by-B R' B d1 d2 V = (V ÷ (R' * (V + d1 * B) * (V + d2 * B)) - stretch R' B d1 d2 V) ÷ B
+
+  -- The residual Helmholtz energy over R T of 1 + e moles: -n ln(1 - B/V) - D f/T
+  abbrev pub energy : (R' T V D Di aii B b d1 d2 : ℝ) → ℝ → ℝ
+  energy R' T V D Di aii B b d1 d2 e =
+      𝟘 - (𝟙 + e) * M.ln (𝟙 - (B + b * e) ÷ V)
+        - ((D + e * Di + e * e * aii) * stretch R' (B + b * e) d1 d2 V) ÷ T
+
+  -- What it grows by for each mole
+  abbrev pub growth : (R' T V D Di aii B b d1 d2 : ℝ) → ℝ → ℝ
+  growth R' T V D Di aii B b d1 d2 e =
+      let B' = B + b * e in
+      let D' = D + e * Di + e * e * aii in
+      neg (M.ln (𝟙 - B' ÷ V)) + b * ((𝟙 + e) * (𝟙 ÷ (V - B')) - (D' * stretch-by-B R' B' d1 d2 V) ÷ T)
+        - (stretch R' B' d1 d2 V * (Di + (e + e) * aii)) ÷ T
+
+  pub fugacity_is_slope : (R' T V D Di aii B b d1 d2 h low high : ℝ) → 𝟘 ≤ h
+      → 𝟘 < R' → 𝟘 < T → 𝟘 < V → 𝟘 < d1 - d2 → 𝟘 < low
+      → ((e : ℝ) → In (𝟘 - h) h e
+          → In low high (V - (B + b * e)) × In low high (V + d1 * (B + b * e)) × In low high (V + d2 * (B + b * e))
+            × In low high (B + b * e))
+      → Slope (𝟘 - h) h (energy R' T V D Di aii B b d1 d2) (growth R' T V D Di aii B b d1 d2)
+  fugacity_is_slope R' T V D Di aii B b d1 d2 h low high h0 R+ T+ V+ d+ low+ into =
+      let free = slope-ln l h lh M low high low+ (λ e i. (into e i).0) (line (V - B) (𝟘 - b) (λ e. to_≡ (linear tt (reify atom)))) in
+      let one = slope-ln l h lh M low high low+ (λ e i. (into e i).1)
+        (line (V + d1 * B) (d1 * b) (λ e. to_≡ (linear tt (reify atom)))) in
+      let two = slope-ln l h lh M low high low+ (λ e i. (into e i).2)
+        (line (V + d2 * B) (d2 * b) (λ e. to_≡ (linear tt (reify atom)))) in
+      let less = slope-one-over l h lh M low high low+ (λ e i. (into e i).3) (slope-line l h lh B b) in
+      let moles = slope-line l h lh 𝟙 𝟙 in
+      let pulls = slope-add l h lh (slope-line l h lh D Di) (slope-scale l h lh aii (slope-mul l h lh (slope-id l h lh) (slope-id l h lh))) in
+      slope-same l h lh _ _
+        (λ e i.
+          let (u0, u1, u2, u3) = into e i in
+          let B' = B + b * e in
+          let p0 = <_of_<_of_≤ _ _ _ low+ u0.0 in
+          let p1 = <_of_<_of_≤ _ _ _ low+ u1.0 in
+          let p2 = <_of_<_of_≤ _ _ _ low+ u2.0 in
+          let p3 = <_of_<_of_≤ _ _ _ low+ u3.0 in
+          let D' = D + e * Di + e * e * aii in
+          to_≡ (linear
+            (multiple (𝟙 + e) (of_≡ (room e p0)) & of_≡ (over-is M (D' * stretch R' B' d1 d2 V) T T+)
+              & multiple (D' * iT) (of_≡ (stretched B' p1 p2 p3)))
+            (reify atom)))
+        (λ e i.
+          let (u0, u1, u2, u3) = into e i in
+          let B' = B + b * e in
+          let p0 = <_of_<_of_≤ _ _ _ low+ u0.0 in
+          let p1 = <_of_<_of_≤ _ _ _ low+ u1.0 in
+          let p2 = <_of_<_of_≤ _ _ _ low+ u2.0 in
+          let p3 = <_of_<_of_≤ _ _ _ low+ u3.0 in
+          let D' = D + e * Di + e * e * aii in
+          let f = stretch R' B' d1 d2 V in
+          let iB = one-over M B' in
+          let i1 = one-over M (V + d1 * B') in
+          let i2 = one-over M (V + d2 * B') in
+          let P = M.ln (V + d1 * B') - M.ln (V + d2 * B') in
+          let e1 = of_≡ (M.over_law 𝟙 _ (inr p1)) in
+          let e2 = of_≡ (M.over_law 𝟙 _ (inr p2)) in
+          let c = b * D' * iT * iB in
+          -- δ₁/u₁ - δ₂/u₂ = (δ₁ - δ₂) V/(u₁ u₂)
+          let ratio : d1 * i1 - d2 * i2 ≡ (d1 - d2) * V * (i1 * i2) =
+            to_≡ (linear (multiple (d1 * i1) e2 & multiple (d2 * i2) e1) (reify atom)) in
+          let k≡ : k * (d1 - d2) ≡ iR =
+            to_≡ (linear (multiple (d1 - d2) (of_≡ (over-mul M 𝟙 R' (d1 - d2) R+ d+))
+              & multiple iR (of_≡ (M.over_law 𝟙 (d1 - d2) (inr d+)))) (reify atom)) in
+          let f≡ = of_≡ (stretched B' p1 p2 p3) in
+          let by≡ : stretch-by-B R' B' d1 d2 V ≡ (V * (iR * i1 * i2) - f) * iB =
+            to_≡ (linear
+              (of_≡ (over-is M (V ÷ (R' * (V + d1 * B') * (V + d2 * B')) - f) B' p3)
+                & multiple iB (of_≡ (over-mul M V (R' * (V + d1 * B')) _ (mul-pos _ _ R+ p1) p2))
+                & multiple (iB * V * i2) (of_≡ (over-mul M 𝟙 R' _ R+ p1)))
+              (reify atom)) in
+          to_≡ (linear
+            (of_≡ (room e p0)
+              & multiple b (of_≡ (over-is M (D' * stretch-by-B R' B' d1 d2 V) T T+))
+              & of_≡ (over-is M (f * (Di + (e + e) * aii)) T T+)
+              & multiple (b * D' * iT) (of_≡ by≡)
+              & multiple ((Di + (e + e) * aii) * iT) f≡ & multiple c f≡
+              & multiple (c * k) (of_≡ ratio) & multiple (c * V * (i1 * i2)) (of_≡ k≡))
+            (reify atom)))
+        (slope-sub l h lh (slope-scale l h lh (𝟘 - 𝟙) (slope-mul l h lh moles (slope-sub l h lh free (slope-const l h lh (M.ln V)))))
+          (slope-scale l h lh (iT * k) (slope-mul l h lh pulls (slope-mul l h lh less (slope-sub l h lh one two)))))
+    where
+      l : ℝ
+      l = 𝟘 - h
+      lh : 𝟘 - h ≤ h
+      lh = linear h0 (reify atom)
+      iT : ℝ
+      iT = one-over M T
+      iR : ℝ
+      iR = one-over M R'
+      k : ℝ
+      k = one-over M (R' * (d1 - d2))
+      line : {g : ℝ → ℝ} (c s : ℝ) → ((e : ℝ) → c + s * e ≡ g e) → Slope (𝟘 - h) h g (λ e. s)
+      line c s same = slope-same (𝟘 - h) h lh _ _ (λ e i. same e) (λ e i. refl) (slope-line (𝟘 - h) h lh c s)
+      room : (e : ℝ) → 𝟘 < V - (B + b * e) → M.ln (𝟙 - (B + b * e) ÷ V) ≡ M.ln (V - (B + b * e)) - M.ln V
+      room e p =
+          ap M.ln (to_≡ (linear
+            (of_≡ (over-is M (B + b * e) V V+) & of_≡ (over-is M (V - (B + b * e)) V V+) & of_≡ (M.over_law 𝟙 V (inr V+)))
+            (reify atom)))
+            ∙ ln-over M _ _ p V+
+      stretched : (B' : ℝ) → 𝟘 < V + d1 * B' → 𝟘 < V + d2 * B' → 𝟘 < B'
+          → stretch R' B' d1 d2 V ≡ k * one-over M B' * (M.ln (V + d1 * B') - M.ln (V + d2 * B'))
+      stretched B' p1 p2 p3 =
+          let L = M.ln ((V + d1 * B') ÷ (V + d2 * B')) in
+          let swap : R' * B' * (d1 - d2) ≡ R' * (d1 - d2) * B' = to_≡ (linear tt (reify atom)) in
+          ap (λ y. L ÷ y) swap ∙ over-mul M L (R' * (d1 - d2)) B' (mul-pos _ _ R+ d+) p3
+            ∙ ap (λ y. y * (k * one-over M B')) (ln-over M _ _ p1 p2) ∙ to_≡ (linear tt (reify atom))
+
+  growth-from : (R' T V d1 d2 b one B D Di : ℝ) → ℝ
+  growth-from R' T V d1 d2 b one B D Di =
+      neg (M.ln (one - B ÷ V)) + b * (one ÷ (V - B) - (D * stretch-by-B R' B d1 d2 V) ÷ T) - (stretch R' B d1 d2 V * Di) ÷ T
+
+  -- At e = 0 that is what the code adds up, less ln(p V/(R T)) for the ideal gas.
+  from_nothing : (R' T V D Di aii B b d1 d2 : ℝ)
+      → growth R' T V D Di aii B b d1 d2 𝟘 ≡ growth-from R' T V d1 d2 b (real (up 1 0)) B D Di
+  unfolding growth-from
+  from_nothing R' T V D Di aii B b d1 d2 =
+      let g = growth-from R' T V d1 d2 b in
+      let start : growth R' T V D Di aii B b d1 d2 𝟘 ≡ g 𝟙 (B + b * 𝟘) (D + 𝟘 * Di + 𝟘 * 𝟘 * aii) (Di + (𝟘 + 𝟘) * aii) =
+        to_≡ (linear tt (reify atom)) in
+      start
+        ∙ ap (λ x. g 𝟙 x (D + 𝟘 * Di + 𝟘 * 𝟘 * aii) (Di + (𝟘 + 𝟘) * aii)) (to_≡ (linear tt (reify atom)))
+        ∙ ap₂ (g 𝟙 B) (to_≡ (linear tt (reify atom))) (to_≡ (linear tt (reify atom)))
+        ∙ ap (λ x. g x B D Di) (sym (to_≡ (linear (of_≡ (real-up 1 0)) (reify atom))))
+
+  -- So the code's ln φᵢ is the slope of the energy that the pressure is a slope of, less ln(p V/(R T)), as near as it says.
+  pub code_fugacity : (G : Guesses) (all : List Among) (i : Among) (shape : Shape) (t v p : Float) (aii : ℝ)
+      → Sound
+          (growth (real R) (real t) (real v) (Is.attractions-is M all t) (Is.attraction-is M i t) aii (Is.volumes-is M all)
+              (real i.own.b) (real shape.d1) (real shape.d2) 𝟘
+            - M.ln ((real p * real v) ÷ (real R * real t)))
+          (ln_phi G all i shape t v p)
+  unfolding growth-from
+  code_fugacity G all i shape t v p aii =
+      subst (λ x. Sound (x - M.ln ((real p * real v) ÷ (real R * real t))) (ln_phi G all i shape t v p))
+        (sym (from_nothing _ _ _ _ _ aii _ _ _ _)) (Is.ln_phi-ok M G all i shape t v p)

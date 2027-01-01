@@ -1,6 +1,7 @@
 //! The few numerical methods everything shares.
 
 use crate::proved::bracket;
+use crate::proved::tables::GAUSS;
 use crate::{Error, Result};
 
 /// Solve the `n` by `n` system `a x = b` in place (row by row; `b` becomes `x`), by elimination with partial pivoting.
@@ -138,25 +139,13 @@ pub fn root(
 
 /// `∫ f` from `a` to `b` by Gauss and Legendre's rule with 8 points on each of 4 panels.
 pub fn gauss(a: f64, b: f64, f: impl Fn(f64) -> f64) -> f64 {
-    const X: [f64; 4] = [
-        0.183_434_642_495_649_8,
-        0.525_532_409_916_329,
-        0.796_666_477_413_626_7,
-        0.960_289_856_497_536_3,
-    ];
-    const W: [f64; 4] = [
-        0.362_683_783_378_362,
-        0.313_706_645_877_887_3,
-        0.222_381_034_453_374_48,
-        0.101_228_536_290_376_26,
-    ];
     let h = (b - a) / 8.0;
     (0..4)
         .map(|k| {
             let mid = a + h * f64::from(2 * k + 1);
-            X.iter()
-                .zip(W)
-                .map(|(x, w)| w * (f(mid - h * x) + f(mid + h * x)))
+            GAUSS
+                .iter()
+                .map(|[x, w]| w * (f(mid - h * x) + f(mid + h * x)))
                 .sum::<f64>()
         })
         .sum::<f64>()

@@ -1,0 +1,54 @@
+-- What phases in equilibrium have in common, once the checks of them have passed.
+
+from Proofs.Base.Floats use real
+from Proofs.Base.Prelude use
+    Float, List, [], atom, follows, linear, multiple, of_≡, true, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, ◌&◌, ◌*◌,
+    ◌+◌, ◌-◌, ◌∷◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌<◌, ◌✕◌, subst, subst₂, sym, ap, ap₂, to_≡, ◌∙◌
+from Proofs.Code.Phases use Both, Placed, equal, places
+from Proofs.Ieee use Guesses
+from Proofs.Maths use Maths
+from Proofs.Meaning.Phases use equal-ok, equal-says, places-ok
+from Proofs.Sum use All, total
+from reals.Analysis.Exp use exp, exp-add, exp_mono, exp_nonneg
+
+-- A fugacity over the pressure: the mole fraction times the fugacity coefficient.
+abbrev pub fugacity : (x ln_phi : Float) → ℝ
+fugacity x ln_phi = real x * exp (real ln_phi)
+
+-- f and g are the same but for a factor between exp (-ε) and exp ε.
+abbrev pub Same : (ε f g : ℝ) → Type 0
+Same ε f g = (f ≤ exp ε * g) × (g ≤ exp ε * f)
+
+mod _ where
+  unfolding follows All total
+
+  -- Two numbers whose logarithms are within ε of each other.
+  pub same_of_ln : (M : Maths) (f g lf lg ε : ℝ) → exp lf ≡ f → exp lg ≡ g → lf - lg ≤± ε → Same ε f g
+  same_of_ln M f g lf lg ε f≡ g≡ h =
+      let up = exp_mono lf (ε + lg) (linear h (reify atom)) in
+      let down = exp_mono lg (ε + lf) (linear h (reify atom)) in
+      (linear (up & of_≡ (exp-add ε lg) & of_≡ f≡ & multiple (exp ε) (of_≡ g≡)) (reify atom),
+        linear (down & of_≡ (exp-add ε lf) & of_≡ g≡ & multiple (exp ε) (of_≡ f≡)) (reify atom))
+
+  pub escape_is : (M : Maths) (x ln_phi : Float) → 𝟘 < real x
+      → exp (M.ln (real x) + real ln_phi) ≡ fugacity x ln_phi
+  escape_is M x ln_phi x+ = exp-add _ _ ∙ ap (λ y. y * exp (real ln_phi)) (M.ln_law _ x+)
+
+  -- If the check passes, every compound has the same fugacity in both phases, but for a factor of exp (± limit).
+  pub same_fugacity : (M : Maths) (G : Guesses) (compounds : List Both) (limit : Float)
+      → equal G compounds limit ≡ true
+      → All (λ c. Same (real limit) (fugacity c.x c.ln_phi) (fugacity c.x_other c.ln_phi_other)) compounds
+  same_fugacity M G compounds limit passed = go compounds (equal-ok M G compounds limit passed)
+    where
+      go : (list : List Both) → equal-says M list limit
+          → All (λ c. Same (real limit) (fugacity c.x c.ln_phi) (fugacity c.x_other c.ln_phi_other)) list
+      go [] _ = tt
+      go (c ∷ rest) (((x+, y+), near), more) =
+          (same_of_ln M _ _ _ _ _ (escape_is M c.x c.ln_phi x+) (escape_is M c.x_other c.ln_phi_other y+) near,
+            go rest more)
+
+  -- If the check passes, the phases hold of each compound what the feed has, but for the limit.
+  pub nothing_lost : (M : Maths) (G : Guesses) (compounds : List Placed) (limit : Float)
+      → places compounds limit ≡ true
+      → All (λ c. total (λ s. real s.phase * real s.x) c.shares - real c.z ≤± real limit) compounds
+  nothing_lost = places-ok

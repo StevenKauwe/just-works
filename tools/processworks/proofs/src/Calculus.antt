@@ -1,0 +1,145 @@
+-- Derivatives on an interval, and those of the quotient and the logarithm of `Maths`.
+
+from Proofs.Base.Prelude use
+    <_of_<_of_≤, In, abs, ap, ap₂, atom, follows, linear, mul-inv, multiple, neg, of_≡, refl, subst, sym, to_≡, ℚ, rat, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field,
+    ≤_of_<, 𝟘, 𝟙, ◌&◌, ◌*◌, ◌+◌, ◌-◌, ◌∙◌, ◌<◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌✕◌, ≤±-abs, inr
+from Proofs.Maths use Maths
+from reals.Analysis.Continuous use HasDeriv
+use reals.Analysis.Derivative as D
+from reals.Analysis.Exp use exp, exp-add, exp-neg, exp-pos, exp-zero, exp_deriv, exp_injective, exp_reflects
+from reals.Analysis.Inverse use HasDeriv-log
+from reals.Analysis.Log use exp-log
+from reals.Field.FieldLaws use rat-pos, mul-pos
+from reals.Field.Strict use inv-pos
+use reals.Rational.Rat as Q
+from reals.Rational.Rat use ◌<◌ as ◌<ℚ◌
+from reals.Field.CompleteField use ◌#◌, inv
+use reals.Analysis.Examples as E
+use reals.Analysis.Rules as T
+
+mod _ (M : Maths) where
+  unfolding follows
+
+  pub ln-mono : (x y : ℝ) → 𝟘 < x → x ≤ y → M.ln x ≤ M.ln y
+  ln-mono x y pos h =
+      exp_reflects _ _ (linear (h & of_≡ (M.ln_law x pos) & of_≡ (M.ln_law y (<_of_<_of_≤ _ _ _ pos h))) (reify atom))
+
+  -- 1 / x
+  abbrev pub one-over : ℝ → ℝ
+  one-over = M.over 𝟙
+
+  inverse_is : (x : ℝ) (k : x # 𝟘) → inv x k ≡ M.over 𝟙 x
+  inverse_is x k =
+      let i = inv x k in
+      let o = M.over 𝟙 x in
+      to_≡ (linear (multiple o (of_≡ (mul-inv x k)) & multiple i (of_≡ (M.over_law 𝟙 x k))) (reify atom))
+
+  -- x / y is x times 1 / y.
+  pub over-is : (x y : ℝ) → 𝟘 < y → M.over x y ≡ x * M.over 𝟙 y
+  over-is x y pos =
+      let o = M.over 𝟙 y in
+      let q = M.over x y in
+      let one = of_≡ (M.over_law 𝟙 y (inr pos)) in
+      to_≡ (linear (multiple o (of_≡ (M.over_law x y (inr pos))) & multiple q one) (reify atom))
+
+  -- x / (u v) is x times 1 / u times 1 / v.
+  pub over-mul : (x u v : ℝ) → 𝟘 < u → 𝟘 < v → M.over x (u * v) ≡ x * (one-over u * one-over v)
+  over-mul x u v u+ v+ =
+      let q = M.over x (u * v) in
+      let law = of_≡ (M.over_law x (u * v) (inr (mul-pos _ _ u+ v+))) in
+      let eu = of_≡ (M.over_law 𝟙 u (inr u+)) in
+      let ev = of_≡ (M.over_law 𝟙 v (inr v+)) in
+      to_≡ (linear (multiple (one-over u * one-over v) law & multiple (q * v * one-over v) eu & multiple q ev) (reify atom))
+
+  -- 1 / x as an exponential
+  one-over-exp : (x : ℝ) → 𝟘 < x → exp (𝟘 - M.ln x) ≡ one-over x
+  one-over-exp x pos =
+      let e = exp (𝟘 - M.ln x) in
+      let law : e * x ≡ 𝟙 =
+        ap (λ y. e * y) (sym (M.ln_law x pos)) ∙ sym (exp-add _ _) ∙ ap exp (to_≡ (linear tt (reify atom))) ∙ exp-zero in
+      to_≡ (linear (multiple (one-over x) (of_≡ law) & multiple e (of_≡ (M.over_law 𝟙 x (inr pos)))) (reify atom))
+
+  -- The logarithm of a quotient, and of a product, of numbers over 0
+  pub ln-mul : (x y : ℝ) → 𝟘 < x → 𝟘 < y → M.ln (x * y) ≡ M.ln x + M.ln y
+  ln-mul x y x+ y+ =
+      exp_injective _ _
+        (M.ln_law _ (mul-pos _ _ x+ y+) ∙ sym (exp-add _ _ ∙ ap₂ (λ a b. a * b) (M.ln_law x x+) (M.ln_law y y+)))
+
+  pub over-pos : (y : ℝ) → 𝟘 < y → 𝟘 < M.over 𝟙 y
+  over-pos y pos = subst (λ i. 𝟘 < i) (inverse_is y (inr pos)) (inv-pos y (inr pos) pos)
+
+  pub ln-over : (x y : ℝ) → 𝟘 < x → 𝟘 < y → M.ln (M.over x y) ≡ M.ln x - M.ln y
+  ln-over x y x+ y+ =
+      let q = M.over x y in
+      let q+ : 𝟘 < q = subst (λ i. 𝟘 < i) (sym (over-is x y y+)) (mul-pos _ _ x+ (over-pos y y+)) in
+      to_≡ (linear (of_≡ (ln-mul q y q+ y+) & of_≡ (ap M.ln (M.over_law x y (inr y+)))) (reify atom))
+
+-- f' is the derivative of f everywhere from a to b.
+abbrev pub Slope : (a b : ℝ) (f f' : ℝ → ℝ) → Type 1
+Slope a b f f' = HasDeriv a b f f'
+
+mod _ (a b : ℝ) (a≤b : a ≤ b) where
+  unfolding follows
+
+  pub slope-same : {f f' : ℝ → ℝ} (g g' : ℝ → ℝ)
+      → ((x : ℝ) → In a b x → f x ≡ g x) → ((x : ℝ) → In a b x → f' x ≡ g' x) → Slope a b f f' → Slope a b g g'
+  slope-same g g' = T.HasDeriv-same a b _ _ g g'
+
+  pub slope-id : Slope a b (λ x. x) (λ x. 𝟙)
+  slope-id = E.HasDeriv-id a b
+
+  pub slope-add : {f f' g g' : ℝ → ℝ} → Slope a b f f' → Slope a b g g' → Slope a b (λ x. f x + g x) (λ x. f' x + g' x)
+  slope-add = T.HasDeriv-add a b _ _ _ _
+
+  pub slope-mul : {f f' g g' : ℝ → ℝ} → Slope a b f f' → Slope a b g g'
+      → Slope a b (λ x. f x * g x) (λ x. f' x * g x + f x * g' x)
+  slope-mul = T.HasDeriv-mul a b _ _ _ _ a≤b
+
+  pub slope-const : (c : ℝ) → Slope a b (λ x. c) (λ x. 𝟘)
+  slope-const c ε e = ∣ (ε, e, λ x y i j n. linear (≤±-abs (y - x) ✕ e0 ε e) (reify atom)) ∣₁
+    where
+      e0 : (ε : ℚ) → Q.𝟘 <ℚ ε → 𝟘 {R = ℝ} ≤ rat ε
+      e0 ε e = ≤_of_< _ _ (rat-pos ℝ ε e)
+
+  pub slope-scale : (c : ℝ) {f f' : ℝ → ℝ} → Slope a b f f' → Slope a b (λ x. c * f x) (λ x. c * f' x)
+  slope-scale c {f} {f'} d =
+      slope-same _ _ (λ x i. refl) (λ x i. to_≡ (linear tt (reify atom))) (slope-mul (slope-const c) d)
+
+  pub slope-sub : {f f' g g' : ℝ → ℝ} → Slope a b f f' → Slope a b g g' → Slope a b (λ x. f x - g x) (λ x. f' x - g' x)
+  slope-sub {f} {f'} {g} {g'} d e =
+      slope-same _ _ (λ x i. to_≡ (linear tt (reify atom))) (λ x i. to_≡ (linear tt (reify atom)))
+        (slope-add d (slope-scale (𝟘 - 𝟙) e))
+
+  -- c + k x
+  pub slope-line : (c k : ℝ) → Slope a b (λ x. c + k * x) (λ x. k)
+  slope-line c k =
+      slope-same _ _ (λ x i. refl) (λ x i. to_≡ (linear tt (reify atom))) (slope-add (slope-const c) (slope-scale k slope-id))
+
+  pub slope-exp : {g g' : ℝ → ℝ} (low high : ℝ) → ((x : ℝ) → In a b x → In low high (g x)) → Slope a b g g'
+      → Slope a b (λ x. exp (g x)) (λ x. exp (g x) * g' x)
+  slope-exp {g} {g'} low high into d =
+      T.HasDeriv-after a b low high exp exp g g' a≤b into (D.HasDeriv-of_Deriv low high exp exp (exp_deriv low high)) d
+
+  mod _ (M : Maths) where
+    -- The logarithm of what stays between two numbers over 0
+    pub slope-ln : {g g' : ℝ → ℝ} (low high : ℝ) → 𝟘 < low → ((x : ℝ) → In a b x → In low high (g x)) → Slope a b g g'
+        → Slope a b (λ x. M.ln (g x)) (λ x. one-over M (g x) * g' x)
+    slope-ln {g} {g'} low high pos into d =
+        T.HasDeriv-after a b low high M.ln (one-over M) g g' a≤b into
+          (HasDeriv-log low high M.ln (one-over M) pos
+            (λ x k i. exp_injective _ _ (exp-log x k ∙ sym (M.ln_law x k)))
+            (λ x k i. inverse_is M x k))
+          d
+
+    -- 1 over what stays between two numbers over 0
+    pub slope-one-over : {g g' : ℝ → ℝ} (low high : ℝ) → 𝟘 < low → ((x : ℝ) → In a b x → In low high (g x)) → Slope a b g g'
+        → Slope a b (λ x. one-over M (g x)) (λ x. 𝟘 - one-over M (g x) * one-over M (g x) * g' x)
+    slope-one-over {g} {g'} low high pos into d =
+        let pos' : (x : ℝ) → In a b x → 𝟘 < g x = λ x i. <_of_<_of_≤ _ _ _ pos (into x i).0 in
+        slope-same _ _ (λ x i. one-over-exp M (g x) (pos' x i))
+          (λ x i. to_≡ (linear (multiple (one-over M (g x) * g' x) (of_≡ (one-over-exp M (g x) (pos' x i)))) (reify atom)))
+          (slope-exp (𝟘 - M.ln high) (𝟘 - M.ln low)
+            (λ x i.
+              let w = into x i in
+              (linear (ln-mono M _ _ (pos' x i) w.1) (reify atom), linear (ln-mono M _ _ pos w.0) (reify atom)))
+            (slope-sub (slope-const 𝟘) (slope-ln low high pos into d)))

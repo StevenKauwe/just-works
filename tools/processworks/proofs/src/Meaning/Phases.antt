@@ -1,0 +1,44 @@
+-- Written from crates/processworks/src/proved/phases.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ
+from Proofs.Words use
+    real, neg, abs, abs_ok, powf_ok, suc, zero, refl, sqrt, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤±◌, ◌≤◌, exp_ok, ln_ok, Bool, Float, Guesses, List, down, every, if_, infinite, le, lt, mag, not, root, true, false, up, ◌&&◌, ◌||◌, ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌, Maths, Sound, add_ok, div_ok, exact_ok, minus_ok, mul_ok, nonnegative_ok, positive_ok, sqrt_ok, sub_ok, within_ok, both, All, every_ok, if_ok, sum, sum_ok, total, exp, both_ok
+from Proofs.Code.Phases use Share, Placed, Both, places, whole, escape, equal
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Meaning.Balance as Balanceᵐ
+use Proofs.Code.Split as Split
+use Proofs.Meaning.Split as Splitᵐ
+use Proofs.Code.Bracket as Bracket
+use Proofs.Meaning.Bracket as Bracketᵐ
+use Proofs.Code.Linear as Linear
+use Proofs.Meaning.Linear as Linearᵐ
+use Proofs.Code.Phases as Phases
+
+abbrev pub places-says : (M : Maths) → (List Phases.Placed) → Float → Type 0
+places-says M compounds limit = (All (λ (c : Phases.Placed). (((total (λ (s : Phases.Share). ((real (s).phase) * (real (s).x))) (c).shares) - (real (c).z)) ≤± real limit)) compounds)
+
+pub places-ok : (M : Maths) (G : Guesses) → (compounds : (List Phases.Placed)) → (limit : Float) → Phases.places compounds limit ≡ true → places-says M compounds limit
+unfolding Phases.places
+places-ok M G compounds limit = (every_ok (λ (c : Phases.Placed). (within_ok (sub_ok (sum_ok (λ (s : Phases.Share). (mul_ok (exact_ok (s).phase) (exact_ok (s).x))) (c).shares) (exact_ok (c).z)) limit)) compounds)
+
+abbrev pub whole-says : (M : Maths) → (List Float) → Float → Type 0
+whole-says M fractions limit = (((total (λ (x : Float). (real x)) fractions) - (real (up 1 0))) ≤± real limit)
+
+pub whole-ok : (M : Maths) (G : Guesses) → (fractions : (List Float)) → (limit : Float) → Phases.whole fractions limit ≡ true → whole-says M fractions limit
+unfolding Phases.whole
+whole-ok M G fractions limit = (within_ok (sub_ok (sum_ok (λ (x : Float). (exact_ok x)) fractions) (exact_ok (up 1 0))) limit)
+
+abbrev pub escape-is : (M : Maths) → Float → Float → ℝ
+escape-is M x ln_phi = ((M.ln (real x)) + (real ln_phi))
+
+pub escape-ok : (M : Maths) (G : Guesses) → (x : Float) → (ln_phi : Float) → Sound (escape-is M x ln_phi) (Phases.escape G x ln_phi)
+unfolding Phases.escape
+escape-ok M G x ln_phi = (add_ok (ln_ok M G (exact_ok x)) (exact_ok ln_phi))
+
+abbrev pub equal-says : (M : Maths) → (List Phases.Both) → Float → Type 0
+equal-says M compounds limit = (All (λ (c : Phases.Both). (((𝟘 < (real (c).x)) × (𝟘 < (real (c).x_other))) × (((escape-is M (c).x (c).ln_phi) - (escape-is M (c).x_other (c).ln_phi_other)) ≤± real limit))) compounds)
+
+pub equal-ok : (M : Maths) (G : Guesses) → (compounds : (List Phases.Both)) → (limit : Float) → Phases.equal G compounds limit ≡ true → equal-says M compounds limit
+unfolding Phases.equal
+equal-ok M G compounds limit = (every_ok (λ (c : Phases.Both). (both_ok (both_ok (positive_ok (exact_ok (c).x)) (positive_ok (exact_ok (c).x_other))) (within_ok (sub_ok (escape-ok M G (c).x (c).ln_phi) (escape-ok M G (c).x_other (c).ln_phi_other)) limit))) compounds)

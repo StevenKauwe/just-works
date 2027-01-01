@@ -1,0 +1,35 @@
+-- Written from crates/processworks/src/proved/linear.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ
+from Proofs.Words use
+    real, neg, abs, abs_ok, powf_ok, suc, zero, refl, sqrt, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤±◌, ◌≤◌, exp_ok, ln_ok, Bool, Float, Guesses, List, down, every, if_, infinite, le, lt, mag, not, root, true, false, up, ◌&&◌, ◌||◌, ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌, Maths, Sound, add_ok, div_ok, exact_ok, minus_ok, mul_ok, nonnegative_ok, positive_ok, sqrt_ok, sub_ok, within_ok, both, All, every_ok, if_ok, sum, sum_ok, total, exp, both_ok
+from Proofs.Code.Linear use Term, Equation, Product, Entry, Line, off, solves, inverts
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Meaning.Balance as Balanceᵐ
+use Proofs.Code.Split as Split
+use Proofs.Meaning.Split as Splitᵐ
+use Proofs.Code.Bracket as Bracket
+use Proofs.Meaning.Bracket as Bracketᵐ
+use Proofs.Code.Linear as Linear
+
+abbrev pub off-is : (M : Maths) → Linear.Equation → ℝ
+off-is M equation = ((total (λ (t : Linear.Term). ((real (t).a) * (real (t).x))) (equation).terms) - (real (equation).b))
+
+pub off-ok : (M : Maths) (G : Guesses) → (equation : Linear.Equation) → Sound (off-is M equation) (Linear.off equation)
+unfolding Linear.off
+off-ok M G equation = (sub_ok (sum_ok (λ (t : Linear.Term). (mul_ok (exact_ok (t).a) (exact_ok (t).x))) (equation).terms) (exact_ok (equation).b))
+
+abbrev pub solves-says : (M : Maths) → (List Linear.Equation) → Float → Type 0
+solves-says M equations limit = (All (λ (e : Linear.Equation). ((off-is M e) ≤± real limit)) equations)
+
+pub solves-ok : (M : Maths) (G : Guesses) → (equations : (List Linear.Equation)) → (limit : Float) → Linear.solves equations limit ≡ true → solves-says M equations limit
+unfolding Linear.solves
+solves-ok M G equations limit = (every_ok (λ (e : Linear.Equation). (within_ok (off-ok M G e) limit)) equations)
+
+abbrev pub inverts-says : (M : Maths) → (List Linear.Line) → Float → Float → Type 0
+inverts-says M lines part size = (All (λ (l : Linear.Line). (((total (λ (e : Linear.Entry). (abs ((total (λ (p : Linear.Product). ((real (p).c) * (real (p).a))) (e).products) - (real (e).one)))) (l).entries) ≤± real part) × ((total (λ (c : Float). (abs (real c))) (l).inverse) ≤± real size))) lines)
+
+pub inverts-ok : (M : Maths) (G : Guesses) → (lines : (List Linear.Line)) → (part : Float) → (size : Float) → Linear.inverts lines part size ≡ true → inverts-says M lines part size
+unfolding Linear.inverts
+inverts-ok M G lines part size = (every_ok (λ (l : Linear.Line). (both_ok (within_ok (sum_ok (λ (e : Linear.Entry). (abs_ok (sub_ok (sum_ok (λ (p : Linear.Product). (mul_ok (exact_ok (p).c) (exact_ok (p).a))) (e).products) (exact_ok (e).one)))) (l).entries) part) (within_ok (sum_ok (λ (c : Float). (abs_ok (exact_ok c))) (l).inverse) size))) lines)

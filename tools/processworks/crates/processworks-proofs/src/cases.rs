@@ -2,11 +2,13 @@
 //!
 //! The model is written from the Rust, so these test the writing, and that the doubles of the proofs are the machine's.
 
+use crate::translate::literal;
 use processworks::numeric;
 use processworks::proved::balance::{self, Carried, Made};
 use processworks::proved::bracket::{self, Bracket};
 use processworks::proved::split::{self, Part};
-use processworks::proved::{Near, halvings, sum};
+use processworks::proved::{Near, sum};
+use processworks::proved::{activity, cubic, curves, linear, phases, rates, rule, tables};
 use std::fmt::Write;
 
 fn bits(x: f64) -> u64 {
@@ -151,8 +153,284 @@ impl Cases {
         self.count += 1;
         let _ = write!(
             self.text,
-            "\ncase{n} : {left} ≡ {right}\nunfolding every-step\ncase{n} = refl\n"
+            "\n  case{n} : {left} ≡ {right}\n  case{n} = refl\n"
         );
+    }
+}
+
+/// `(record { name = value; … })`
+fn record(fields: &[(&str, String)]) -> String {
+    let fields: Vec<_> = fields.iter().map(|(n, v)| format!("{n} = {v}")).collect();
+    format!("(record {{ {} }})", fields.join("; "))
+}
+
+type Form = (&'static str, [f64; 5], fn(&curves::Constants, f64) -> Near);
+
+/// One or two of each formula.
+fn formulas(cases: &mut Cases, draw: &mut Draw) {
+    let doubles = |names: &[&'static str], values: &[f64]| -> Vec<(&'static str, String)> {
+        names
+            .iter()
+            .copied()
+            .zip(values.iter().map(Shown::given))
+            .collect()
+    };
+
+    let t = 300.0 + 100.0 * draw.part();
+    let at = t.given();
+    let forms: [Form; 7] = [
+        (
+            "polynomial",
+            [30.0, 0.05, -2e-5, 3e-9, -1e-13],
+            curves::polynomial,
+        ),
+        (
+            "aly_lee",
+            [33.363, 26.79, 2610.5, 8.896, 1169.0],
+            curves::aly_lee,
+        ),
+        (
+            "exponential",
+            [73.649, -7258.2, -7.3037, 4.1653e-6, 2.0],
+            curves::exponential,
+        ),
+        ("antoine", [23.2, 3816.4, -46.1, 0.0, 0.0], curves::antoine),
+        ("rackett", [1000.0, 0.26, 647.1, 0.28, 0.0], curves::rackett),
+        ("power", [6e-3, 0.85, 71.5, -2162.0, 0.0], curves::power),
+        (
+            "offset",
+            [0.11, -161.6, 0.83, -0.0114, 6.08e-6],
+            curves::offset,
+        ),
+    ];
+    let constants = |k: [f64; 5]| {
+        let [a, b, c, d, e] = k;
+        let given = record(&doubles(&["a", "b", "c", "d", "e"], &k));
+        (curves::Constants { a, b, c, d, e }, given)
+    };
+    for (name, k, f) in forms {
+        let (k, given) = constants(k);
+        let guess = if name == "polynomial" { "" } else { " machine" };
+        cases.case(&format!("Curves.{name}{guess} {given} {at}"), &f(&k, t));
+    }
+    let tc = 647.1;
+    let (k, given) = constants([-7.86, 1.84, -11.8, -1.2, 0.0]);
+    let pc = 22.06e6;
+    let call = format!(
+        "Curves.wagner machine {given} {} {} {at}",
+        tc.given(),
+        pc.given()
+    );
+    cases.case(&call, &curves::wagner(&k, tc, pc, t));
+    let (k, given) = constants([17874.0, 35618.0, 19655.0, -9131.0, -31367.0]);
+    let call = format!("Curves.density machine {given} {} {at}", tc.given());
+    cases.case(&call, &curves::density(&k, tc, t));
+    let (k, given) = constants([5.2e4, 0.32, -0.21, 0.26, 0.1]);
+    let call = format!("Curves.watson machine {given} {} {at}", tc.given());
+    cases.case(&call, &curves::watson(&k, tc, t));
+
+    let orders: Vec<_> = (0..2)
+        .map(|_| rates::Order {
+            amount: draw.part() * 50.0,
+            order: 1.0 + draw.part(),
+        })
+        .collect();
+    let given = list(&orders, |o| {
+        record(&doubles(&["amount", "order"], &[o.amount, o.order]))
+    });
+    let law = [1e5, 0.5, 5e4, t];
+    let call = format!(
+        "Rates.rate machine {} {given}",
+        law.map(|x| x.given()).join(" ")
+    );
+    cases.case(&call, &rates::rate(law[0], law[1], law[2], law[3], &orders));
+    let takings: Vec<_> = (0..3)
+        .map(|_| rates::Taking {
+            number: draw.part() - 0.5,
+            ln_activity: -draw.part(),
+            potential: draw.part() * 1e5,
+        })
+        .collect();
+    let given = list(&takings, |s| {
+        record(&doubles(
+            &["number", "ln_activity", "potential"],
+            &[s.number, s.ln_activity, s.potential],
+        ))
+    });
+    cases.case(
+        &format!("Rates.ln_k {given} {at}"),
+        &rates::ln_k(&takings, t),
+    );
+    let limit = 20.0;
+    let call = format!("Rates.settled {given} {at} {}", limit.given());
+    cases.case(&call, &rates::settled(&takings, t, limit));
+
+    let (x, ln_phi) = (draw.part(), -draw.part());
+    let call = format!("Phases.escape machine {} {}", x.given(), ln_phi.given());
+    cases.case(&call, &phases::escape(x, ln_phi));
+    for limit in [1e-3, 1e-12] {
+        let pair = phases::Both {
+            x,
+            ln_phi,
+            x_other: x * 1.000_1,
+            ln_phi_other: ln_phi - 1e-4,
+        };
+        let given = record(&doubles(
+            &["x", "ln_phi", "x_other", "ln_phi_other"],
+            &[pair.x, pair.ln_phi, pair.x_other, pair.ln_phi_other],
+        ));
+        let call = format!("Phases.equal machine ({given} ∷ []) {}", limit.given());
+        cases.case(&call, &phases::equal(&[pair], limit));
+        let shares = vec![
+            phases::Share { phase: 0.3, x },
+            phases::Share {
+                phase: 0.7,
+                x: x * 0.5,
+            },
+        ];
+        let given = list(&shares, |s| {
+            record(&doubles(&["phase", "x"], &[s.phase, s.x]))
+        });
+        let placed = phases::Placed {
+            z: 0.65 * x + 1e-6,
+            shares,
+        };
+        let given = record(&[("z", placed.z.given()), ("shares", given)]);
+        let call = format!("Phases.places ({given} ∷ []) {}", limit.given());
+        cases.case(&call, &phases::places(&[placed], limit));
+        let whole = [x, 1.0 - x + 1e-6];
+        let call = format!(
+            "Phases.whole {} {}",
+            list(&whole, Shown::given),
+            limit.given()
+        );
+        cases.case(&call, &phases::whole(&whole, limit));
+    }
+
+    let about = |draw: &mut Draw| activity::About {
+        x: draw.part(),
+        tau: draw.part() * 2.0,
+        alpha: 0.3,
+    };
+    let shown =
+        |k: &activity::About| record(&doubles(&["x", "tau", "alpha"], &[k.x, k.tau, k.alpha]));
+    let own = [about(draw), about(draw)];
+    let centres: Vec<_> = (0..2)
+        .map(|_| activity::Centre {
+            x: draw.part(),
+            tau: draw.part(),
+            alpha: 0.3,
+            about: vec![about(draw), about(draw)],
+        })
+        .collect();
+    let given = list(&centres, |c| {
+        let mut fields = doubles(&["x", "tau", "alpha"], &[c.x, c.tau, c.alpha]);
+        fields.push(("about", list(&c.about, shown)));
+        record(&fields)
+    });
+    let call = format!("Activity.ln_gamma machine {} {given}", list(&own, shown));
+    cases.case(&call, &activity::ln_gamma(&own, &centres));
+
+    let kinds = [
+        cubic::Kind {
+            x: 0.4,
+            a: 0.25,
+            tc: 190.6,
+            kappa: 0.39,
+            b: 2.68e-5,
+        },
+        cubic::Kind {
+            x: 0.6,
+            a: 2.0,
+            tc: 425.1,
+            kappa: 0.67,
+            b: 7.24e-5,
+        },
+    ];
+    let all: Vec<_> = kinds
+        .iter()
+        .map(|own| cubic::Among {
+            own: *own,
+            others: kinds
+                .iter()
+                .map(|kind| cubic::Other {
+                    kind: *kind,
+                    left: if kind == own { 1.0 } else { 0.98 },
+                })
+                .collect(),
+        })
+        .collect();
+    let kind = |k: &cubic::Kind| {
+        record(&doubles(
+            &["x", "a", "tc", "kappa", "b"],
+            &[k.x, k.a, k.tc, k.kappa, k.b],
+        ))
+    };
+    let among = |a: &cubic::Among| {
+        let others = list(&a.others, |o| {
+            record(&[("kind", kind(&o.kind)), ("left", o.left.given())])
+        });
+        record(&[("own", kind(&a.own)), ("others", others)])
+    };
+    let root2 = std::f64::consts::SQRT_2;
+    let shape = cubic::Shape {
+        d1: 1.0 + root2,
+        d2: 1.0 - root2,
+    };
+    let (v, p) = (2.3e-3, 1e6);
+    let (given, given_shape) = (
+        list(&all, among),
+        record(&doubles(&["d1", "d2"], &[shape.d1, shape.d2])),
+    );
+    let call = format!("Cubic.pressure {given} {given_shape} {at} {}", v.given());
+    cases.case(&call, &cubic::pressure(&all, shape, t, v));
+    let call = format!(
+        "Cubic.ln_phi machine {given} {} {given_shape} {at} {} {}",
+        among(&all[0]),
+        v.given(),
+        p.given()
+    );
+    cases.case(&call, &cubic::ln_phi(&all, &all[0], shape, t, v, p));
+
+    for limit in [1e-3, 1e-15] {
+        let equation = linear::Equation {
+            terms: (0..3)
+                .map(|_| linear::Term {
+                    a: draw.double(),
+                    x: draw.part(),
+                })
+                .collect(),
+            b: 0.0,
+        };
+        let b = equation.terms.iter().map(|t| t.a * t.x).sum::<f64>() + 1e-5;
+        let equation = linear::Equation { b, ..equation };
+        let terms = list(&equation.terms, |t| {
+            record(&doubles(&["a", "x"], &[t.a, t.x]))
+        });
+        let given = record(&[("terms", terms), ("b", b.given())]);
+        let call = format!("Linear.solves ({given} ∷ []) {}", limit.given());
+        cases.case(&call, &linear::solves(&[equation], limit));
+
+        let simpson = [(0.0, 1.0 / 6.0), (0.5, 4.0 / 6.0), (1.0, 1.0 / 6.0)];
+        let simpson = simpson.map(|(x, w)| rule::Node { x, w });
+        let integrals = [0_u32, 1, 2, 3].map(|n| rule::Integral {
+            n,
+            above: 1.0,
+            under: f64::from(n) + 1.0,
+        });
+        let call = format!(
+            "Rule.adds_up {} {} {}",
+            list(&simpson, |n| record(&doubles(&["x", "w"], &[n.x, n.w]))),
+            list(&integrals, |i| {
+                record(&[
+                    ("n", i.n.to_string()),
+                    ("above", i.above.given()),
+                    ("under", i.under.given()),
+                ])
+            }),
+            limit.given()
+        );
+        cases.case(&call, &rule::adds_up(&simpson, &integrals, limit));
     }
 }
 
@@ -181,29 +459,22 @@ pub fn cases(steps: &[String]) -> String {
             v: draw.part() * 40.0 - 20.0,
             e: draw.part() * 1e-9,
         };
-        cases.case(
-            &format!("Near.exp (guessing (b 0) {}) {}", halvings(x.v), x.given()),
-            &x.exp(),
-        );
-        // A guess of the logarithm that is the same everywhere, unlike the platform's.
-        let guess = draw.part() * 4.0 - 2.0;
         let y = Near {
-            v: Near {
-                v: guess * (1.0 + 1e-12),
-                e: 0.0,
-            }
-            .exp()
-            .v,
+            v: draw.double().abs(),
             e: draw.part() * 1e-9,
         };
-        let call = format!(
-            "Near.ln_near (guessing (b 0) {}) {} {}",
-            halvings(guess),
-            y.given(),
-            guess.given()
+        let z = Near {
+            v: draw.part() * 4.0 - 2.0,
+            e: 0.0,
+        };
+        cases.case(&format!("Near.exp machine {}", x.given()), &x.exp());
+        cases.case(&format!("Near.ln machine {}", y.given()), &y.ln());
+        cases.case(
+            &format!("Near.powf machine {} {}", y.given(), z.given()),
+            &y.powf(z),
         );
-        cases.case(&call, &y.ln_near(guess));
     }
+    formulas(&mut cases, &mut draw);
     for n in 0..8 {
         let some = |draw: &mut Draw| (0..n).map(|_| draw.odd()).collect::<Vec<_>>();
         let (xs, limit) = (some(&mut draw), draw.double().abs());
@@ -311,14 +582,89 @@ pub fn cases(steps: &[String]) -> String {
             &list(&[found.to_bits()], u64::to_string),
         );
     }
-    let head = "-- Written by `just processworks prove`: what the Rust makes of some examples, bit for bit, worked out again here.\n\n\
-        from Proofs.Bits use b, bool, bracket, float, found, guessing, near\n\
-        use Proofs.Code.Balance as Balance\nuse Proofs.Code.Bracket as Bracket\nuse Proofs.Code.Near as Near\nuse Proofs.Code.Split as Split\n\
-        from Proofs.Ieee use every, if_, false, true, ◌⊕◌, ◌⊖◌, ◌⊗◌\nfrom Proofs.Sum use sum\nfrom Proofs.Theorems.Bracket use search\n\
-        from std.List use [], ◌∷◌\nfrom std.Path use refl, ◌≡◌\n";
-    let steps = format!(
-        "b bool bracket every float found guessing near search sum {}",
-        steps.join(" ")
+    let uses: String = crate::MODULES
+        .iter()
+        .map(|m| m[..1].to_uppercase() + &m[1..])
+        .map(|m| format!("use Proofs.Code.{m} as {m}\n"))
+        .collect();
+    let head = format!(
+        "-- Written by `just processworks prove`: what the Rust makes of some examples, bit for bit, worked out again here.\n\n\
+        from Proofs.Bits use b, bool, bracket, float, found, halvings, logarithm, machine, near\n\
+        {uses}from Proofs.Ieee use every, if_, false, true, ◌⊕◌, ◌⊖◌, ◌⊗◌\nfrom Proofs.Sum use sum\nfrom Proofs.Theorems.Bracket use search\n\
+        from std.List use [], ◌∷◌\nfrom std.Path use refl, ◌≡◌\n"
     );
-    head.to_string() + &cases.text.replace("every-step", &steps)
+    let steps = steps.join(" ");
+    format!(
+        "{head}\nmod _ where\n  unfolding\n    b bool bracket every float found halvings logarithm near search sum {steps}\n{}",
+        cases.text
+    )
+}
+
+fn signed(x: f64) -> String {
+    if x < 0.0 {
+        format!("(neg {})", literal(-x))
+    } else {
+        literal(x)
+    }
+}
+
+/// `proofs/src/Constants.antt`: what the rules that step through time and add up curves are made of.
+pub fn constants() -> String {
+    let nodes = |nodes: &[rule::Node]| {
+        list(nodes, |n| {
+            format!(
+                "\n    record {{ x = {}; w = {} }}",
+                signed(n.x),
+                signed(n.w)
+            )
+        })
+    };
+    // The integrals of xⁿ from -1 or 0 to 1.
+    let integrals = |from: f64, all: std::ops::Range<u32>| {
+        let all: Vec<u32> = all.collect();
+        list(&all, |n| {
+            let above = 1.0 - from.powi(*n as i32 + 1);
+            let under = f64::from(n + 1);
+            format!(
+                "\n    record {{ n = {n}; above = {}; under = {} }}",
+                signed(above),
+                signed(under)
+            )
+        })
+    };
+    let stages = list(&tables::stages(), |s| {
+        let links = list(&s.links, |l| {
+            format!("record {{ a = {}; c = {} }}", signed(l.a), signed(l.c))
+        });
+        format!(
+            "\n    record {{ b = {}; c = {}; links = {links} }}",
+            signed(s.b),
+            signed(s.c)
+        )
+    });
+    let mut out = "-- Written from crates/processworks/src/proved/tables.rs by `just processworks prove`: change that, not this.\n\n\
+        from Proofs.Code.Rule use Integral, Node, Stage\nfrom Proofs.Ieee use Float, down, up\n\
+        from RattleIeee.Float use neg\nfrom std.List use List, [], ◌∷◌\n"
+        .to_string();
+    for (name, of, value) in [
+        ("gauss", "List Node", nodes(&tables::gauss())),
+        ("gauss_integrals", "List Integral", integrals(-1.0, 0..16)),
+        ("step", "List Node", nodes(&tables::step())),
+        ("step_integrals", "List Integral", integrals(0.0, 0..4)),
+        ("stages", "List Stage", stages),
+        ("error", "List Node", nodes(&tables::error())),
+        (
+            "no_integrals",
+            "List Integral",
+            list(&[0_u32, 1, 2], |n| {
+                format!("record {{ n = {n}; above = (up 0 0); under = (up 1 0) }}")
+            }),
+        ),
+        ("plain", "List Node", nodes(&tables::plain())),
+        ("plain_integrals", "List Integral", integrals(0.0, 0..2)),
+        ("plain_share", "Float", signed(tables::PLAIN)),
+    ] {
+        let _ = write!(out, "\nabbrev pub {name} : {of}\n{name} = {value}\n");
+    }
+    out
 }

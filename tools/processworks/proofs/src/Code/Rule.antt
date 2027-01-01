@@ -1,0 +1,54 @@
+-- Written from crates/processworks/src/proved/rule.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from Proofs.Ieee use
+    Bool, Float, Guesses, List, down, eq, every, if_, infinite, le, lt, mag, neg, not, root, true, false, up, ◌&&◌, ◌||◌,
+    ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Code.Split as Split
+use Proofs.Code.Bracket as Bracket
+use Proofs.Code.Linear as Linear
+use Proofs.Code.Phases as Phases
+use Proofs.Code.Rates as Rates
+use Proofs.Code.Curves as Curves
+use Proofs.Code.Activity as Activity
+use Proofs.Code.Cubic as Cubic
+from Proofs.Sum use sum
+
+pub record Node : Type 0 where
+  pub x : Float
+  pub w : Float
+
+pub record Integral : Type 0 where
+  pub n : ℕ
+  pub above : Float
+  pub under : Float
+
+pub record Link : Type 0 where
+  pub a : Float
+  pub c : Float
+
+pub record Stage : Type 0 where
+  pub b : Float
+  pub c : Float
+  pub links : (List Link)
+
+unfoldable pub times : Near.Near → ℕ → Near.Near
+times x zero = (Near.exact (up 1 0))
+times x (suc n) = (Near.mul (times x n) x)
+
+unfoldable pub moment : (List Node) → ℕ → Near.Near
+moment rule n = (sum (λ (p : Node). (Near.mul (Near.exact (p).w) (times (Near.exact (p).x) n))) rule)
+
+unfoldable pub adds_up : (List Node) → (List Integral) → Float → Bool
+adds_up rule integrals limit = (every (λ (i : Integral). (Near.within (Near.sub (moment rule (i).n) (Near.div (Near.exact (i).above) (Near.exact (i).under))) limit)) integrals)
+
+unfoldable pub slopes : Stage → ℕ → Near.Near
+slopes s n = (sum (λ (l : Link). (Near.mul (Near.exact (l).a) (times (Near.exact (l).c) n))) (s).links)
+
+unfoldable pub second : Stage → Float → Bool
+second s limit = ((Near.within (Near.sub (slopes s 0) (Near.exact (s).c)) limit) && (Near.within (Near.sub (slopes s 1) (Near.mul (Near.mul (Near.exact (down 1 0)) (Near.exact (s).c)) (Near.exact (s).c))) limit))
+
+unfoldable pub fourth : (List Stage) → Float → Bool
+fourth stages limit = ((every (λ (s : Stage). (second s limit)) stages) && (Near.within (Near.sub (sum (λ (s : Stage). (Near.mul (Near.exact (s).b) (slopes s 2))) stages) (Near.div (Near.exact (up 1 0)) (Near.exact (up 3 2)))) limit))

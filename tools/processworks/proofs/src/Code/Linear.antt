@@ -1,0 +1,40 @@
+-- Written from crates/processworks/src/proved/linear.rs by `just processworks prove`: change that, not this.
+
+from Prim.Native.Nat use ℕ, suc, zero
+from Proofs.Ieee use
+    Bool, Float, Guesses, List, down, eq, every, if_, infinite, le, lt, mag, neg, not, root, true, false, up, ◌&&◌, ◌||◌,
+    ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌
+use Proofs.Code.Near as Near
+use Proofs.Code.Balance as Balance
+use Proofs.Code.Split as Split
+use Proofs.Code.Bracket as Bracket
+from Proofs.Sum use sum
+
+pub record Term : Type 0 where
+  pub a : Float
+  pub x : Float
+
+pub record Equation : Type 0 where
+  pub terms : (List Term)
+  pub b : Float
+
+pub record Product : Type 0 where
+  pub c : Float
+  pub a : Float
+
+pub record Entry : Type 0 where
+  pub products : (List Product)
+  pub one : Float
+
+pub record Line : Type 0 where
+  pub entries : (List Entry)
+  pub inverse : (List Float)
+
+unfoldable pub off : Equation → Near.Near
+off equation = (Near.sub (sum (λ (t : Term). (Near.mul (Near.exact (t).a) (Near.exact (t).x))) (equation).terms) (Near.exact (equation).b))
+
+unfoldable pub solves : (List Equation) → Float → Bool
+solves equations limit = (every (λ (e : Equation). (Near.within (off e) limit)) equations)
+
+unfoldable pub inverts : (List Line) → Float → Float → Bool
+inverts lines part size = (every (λ (l : Line). ((Near.within (sum (λ (e : Entry). (Near.abs' (Near.sub (sum (λ (p : Product). (Near.mul (Near.exact (p).c) (Near.exact (p).a))) (e).products) (Near.exact (e).one)))) (l).entries) part) && (Near.within (sum (λ (c : Float). (Near.abs' (Near.exact c))) (l).inverse) size))) lines)

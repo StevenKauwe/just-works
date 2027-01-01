@@ -1,0 +1,90 @@
+-- The property curves, as books print them: what the code works out is as near to each as it says.
+--
+-- `real (up m k)` is m 2ᵏ and `real (down m k)` is m / 2ᵏ⁺¹, so that `real (down 3 0)` is 1.5.
+
+from Prim.Native.Nat use ℕ
+from Proofs.Base.Floats use real
+from Proofs.Base.Prelude use Float, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, neg, ◌*◌, ◌+◌, ◌-◌
+use Proofs.Code.Curves as C
+from Proofs.Code.Curves use Constants
+from Proofs.Ieee use Guesses, down, up
+from Proofs.Maths use Maths
+use Proofs.Meaning.Curves as Is
+from Proofs.Near use Sound
+from reals.Analysis.Exp use exp
+
+mod _ (M : Maths) (G : Guesses) (k : Constants) where
+  abbrev a : ℝ
+  a = real k.a
+  abbrev b : ℝ
+  b = real k.b
+  abbrev c : ℝ
+  c = real k.c
+  abbrev d : ℝ
+  d = real k.d
+  abbrev e : ℝ
+  e = real k.e
+  abbrev whole : ℕ → ℝ
+  whole n = real (up n 0)
+
+  infixl 70 ◌÷◌
+  abbrev ◌÷◌ : ℝ → ℝ → ℝ
+  x ÷ y = M.over x y
+
+  infixr 80 ◌↑◌
+  abbrev ◌↑◌ : ℝ → ℝ → ℝ
+  x ↑ y = exp (y * M.ln x)
+
+  pub polynomial : (t : Float) → let T = real t in
+      Sound (a + T * (b + T * (c + T * (d + T * e)))) (C.polynomial k t)
+  polynomial = Is.polynomial-ok M G k
+
+  -- x/sinh x and x/cosh x
+  abbrev over_sinh : ℝ → ℝ
+  over_sinh x = (x + x) ÷ (exp x - exp (neg x))
+  abbrev over_cosh : ℝ → ℝ
+  over_cosh x = (x + x) ÷ (exp x + exp (neg x))
+
+  pub aly_lee : (t : Float) → let T = real t in
+      Sound
+        (a + b * (over_sinh (c ÷ T) * over_sinh (c ÷ T)) + d * (over_cosh (e ÷ T) * over_cosh (e ÷ T)))
+        (C.aly_lee G k t)
+  aly_lee = Is.aly_lee-ok M G k
+
+  pub exponential : (t : Float) → let T = real t in
+      Sound (exp (a + b ÷ T + c * M.ln T + d * T ↑ e)) (C.exponential G k t)
+  exponential = Is.exponential-ok M G k
+
+  pub antoine : (t : Float) → Sound (exp (a - b ÷ (real t + c))) (C.antoine G k t)
+  antoine = Is.antoine-ok M G k
+
+  pub wagner : (tc pc t : Float) → let r = real t ÷ real tc in let τ = whole 1 - r in
+      Sound
+        (real pc * exp ((a * τ + b * τ ↑ real (down 3 0) + c * τ ↑ real (down 5 0) + d * τ ↑ whole 5) ÷ r))
+        (C.wagner G k tc pc t)
+  wagner = Is.wagner-ok M G k
+
+  pub rackett : (t : Float) → Sound (a ÷ b ↑ (whole 1 + (whole 1 - real t ÷ c) ↑ d)) (C.rackett G k t)
+  rackett = Is.rackett-ok M G k
+
+  -- The double nearest to 0.35
+  abbrev third : ℝ
+  third = real (down 3152519739159347 52)
+
+  pub density : (tc t : Float) → let τ = whole 1 - real t ÷ real tc in
+      Sound
+        (a + b * τ ↑ third + c * τ ↑ (real (up 1 1) ÷ whole 3) + d * τ + e * τ ↑ (real (up 1 2) ÷ whole 3))
+        (C.density G k tc t)
+  density = Is.density-ok M G k
+
+  pub watson : (tc t : Float) → let r = real t ÷ real tc in
+      Sound (a * (whole 1 - r) ↑ (b + r * (c + r * (d + r * e)))) (C.watson G k tc t)
+  watson = Is.watson-ok M G k
+
+  pub power : (t : Float) → let T = real t in
+      Sound ((a * T ↑ b) ÷ (whole 1 + c ÷ T + d ÷ (T * T))) (C.power G k t)
+  power = Is.power-ok M G k
+
+  pub offset : (t : Float) → let T = real t in
+      Sound (a + exp (b ÷ T + c + T * (d + T * e))) (C.offset G k t)
+  offset = Is.offset-ok M G k

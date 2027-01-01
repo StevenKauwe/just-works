@@ -2,8 +2,8 @@
 
 from Prim.Native.Nat use ℕ
 from Proofs.Words use
-    real, neg, refl, sqrt, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤±◌, ◌≤◌, exp_ok, ln_ok, Bool, Float, Guesses, List, down, every, if_, infinite, le, lt, mag, not, root, true, false, up, ◌&&◌, ◌||◌, ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌, Maths, Sound, add_ok, div_ok, exact_ok, minus_ok, mul_ok, nonnegative_ok, positive_ok, sqrt_ok, sub_ok, within_ok, both, All, every_ok, if_ok, sum, sum_ok, total, exp, both_ok
-from Proofs.Code.Balance use Carried, Made, carried, missing, balances, atoms, keeps_atoms
+    real, neg, abs, abs_ok, powf_ok, suc, zero, refl, sqrt, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤±◌, ◌≤◌, exp_ok, ln_ok, Bool, Float, Guesses, List, down, every, if_, infinite, le, lt, mag, not, root, true, false, up, ◌&&◌, ◌||◌, ◌⊕◌, ◌⊖◌, ◌⊗◌, ◌⊘◌, Maths, Sound, add_ok, div_ok, exact_ok, minus_ok, mul_ok, nonnegative_ok, positive_ok, sqrt_ok, sub_ok, within_ok, both, All, every_ok, if_ok, sum, sum_ok, total, exp, both_ok
+from Proofs.Code.Balance use Carried, Made, Heat, carried, missing, balances, atoms, keeps_atoms, arisen, spends
 use Proofs.Code.Near as Near
 use Proofs.Code.Balance as Balance
 
@@ -41,3 +41,17 @@ keeps_atoms-says M made limit = ((atoms-is M made) ≤± real limit)
 pub keeps_atoms-ok : (M : Maths) (G : Guesses) → (made : (List Balance.Made)) → (limit : Float) → Balance.keeps_atoms made limit ≡ true → keeps_atoms-says M made limit
 unfolding Balance.keeps_atoms
 keeps_atoms-ok M G made limit = (within_ok (atoms-ok M G made) limit)
+
+abbrev pub arisen-is : (M : Maths) → (List Balance.Carried) → (List Balance.Carried) → (List Balance.Heat) → ℝ
+arisen-is M inlets outlets heats = (((carried-is M outlets) - (carried-is M inlets)) - (total (λ (h : Balance.Heat). (M.over (real (h).heat) (real (h).t))) heats))
+
+pub arisen-ok : (M : Maths) (G : Guesses) → (inlets : (List Balance.Carried)) → (outlets : (List Balance.Carried)) → (heats : (List Balance.Heat)) → Sound (arisen-is M inlets outlets heats) (Balance.arisen inlets outlets heats)
+unfolding Balance.arisen
+arisen-ok M G inlets outlets heats = (sub_ok (sub_ok (carried-ok M G outlets) (carried-ok M G inlets)) (sum_ok (λ (h : Balance.Heat). (div_ok M (exact_ok (h).heat) (exact_ok (h).t))) heats))
+
+abbrev pub spends-says : (M : Maths) → (List Balance.Carried) → (List Balance.Carried) → (List Balance.Heat) → Float → Type 0
+spends-says M inlets outlets heats limit = (𝟘 ≤ ((arisen-is M inlets outlets heats) + (real limit)))
+
+pub spends-ok : (M : Maths) (G : Guesses) → (inlets : (List Balance.Carried)) → (outlets : (List Balance.Carried)) → (heats : (List Balance.Heat)) → (limit : Float) → Balance.spends inlets outlets heats limit ≡ true → spends-says M inlets outlets heats limit
+unfolding Balance.spends
+spends-ok M G inlets outlets heats limit = (nonnegative_ok (add_ok (arisen-ok M G inlets outlets heats) (exact_ok limit)))

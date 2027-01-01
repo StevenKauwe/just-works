@@ -13,6 +13,7 @@
 //! Every stage is solved by Newton's method until its own error is far below the tolerance. Whatever sum of the
 //! variables `f` conserves, the steps conserve to rounding: the matrix conserves it too.
 
+use crate::proved::tables::{A, C, E, GAMMA, PLAIN, STAGES};
 use crate::{Error, Result, numeric};
 
 /// What is integrated.
@@ -104,52 +105,8 @@ impl Step<'_> {
 /// How much further off than a variable a watched result may be.
 pub const WATCHED: f64 = 10.0;
 
-const STAGES: usize = 6;
-const GAMMA: f64 = 0.25;
-const C: [f64; STAGES] = [0.0, 0.5, 83.0 / 250.0, 31.0 / 50.0, 17.0 / 20.0, 1.0];
-/// The slopes before each stage's own. The last row is also the step itself.
-const A: [[f64; 5]; STAGES] = [
-    [0.0; 5],
-    [0.25, 0.0, 0.0, 0.0, 0.0],
-    [8611.0 / 62500.0, -1743.0 / 31250.0, 0.0, 0.0, 0.0],
-    [
-        5012029.0 / 34652500.0,
-        -654441.0 / 2922500.0,
-        174375.0 / 388108.0,
-        0.0,
-        0.0,
-    ],
-    [
-        15267082809.0 / 155376265600.0,
-        -71443401.0 / 120774400.0,
-        730878875.0 / 902184768.0,
-        2285395.0 / 8070912.0,
-        0.0,
-    ],
-    [
-        82889.0 / 524892.0,
-        0.0,
-        15625.0 / 83664.0,
-        69875.0 / 102672.0,
-        -2260.0 / 8211.0,
-    ],
-];
-/// The step less the embedded third-order one.
-const E: [f64; STAGES] = [
-    31666707.0 / 9881966720.0,
-    0.0,
-    -256875.0 / 105007616.0,
-    -2768025.0 / 128864768.0,
-    169839.0 / 3864644.0,
-    -5247.0 / 225920.0,
-];
-
 /// The stages whose slopes foretell each stage's.
 const NEAR: [&[usize]; STAGES] = [&[], &[0], &[0, 1], &[0, 1, 2], &[1, 2, 3], &[1, 3, 4]];
-
-/// The diagonal of the plainer method, `1 − 1/√2`: L-stable, of second order (Alexander, *SIAM Journal on Numerical
-/// Analysis* 14, 1977, 1006). Its first stage alone, over the whole step, gives the error.
-const PLAIN: f64 = 1.0 - std::f64::consts::FRAC_1_SQRT_2;
 
 /// Where alarms are looked at between the ends of a step.
 const INSIDE: [f64; 3] = [0.25, 0.5, 0.75];

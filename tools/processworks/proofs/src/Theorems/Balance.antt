@@ -4,10 +4,10 @@ from Proofs.Base.Prelude use
     List, [], abs, abs-≤, atom, follows, linear, multiple, of_≡, to_≡, true, ℝ, ℝ_field, ≤±-abs, 𝟘, ◌&◌, ◌*◌, ◌+◌,
     ◌++◌, ◌-◌, ◌∷◌, ◌≡◌, ◌≤±◌, ◌≤◌, ◌✕◌, refl, sym, ◌∙◌, Float
 from Proofs.Base.Floats use real
-from Proofs.Code.Balance use Carried, balances
+from Proofs.Code.Balance use Carried, Heat, balances, spends
 from Proofs.Ieee use Guesses
 from Proofs.Maths use Maths
-from Proofs.Meaning.Balance use balances-ok, carried-is
+from Proofs.Meaning.Balance use balances-ok, carried-is, spends-ok
 from Proofs.Sum use All, total
 
 -- The same items in another order.
@@ -76,6 +76,48 @@ mod _ where
       linear
         (units_add_up M G units passed & of_≡ (total-same f joined)
           & of_≡ (total-++ f feeds (outlets units)) & of_≡ (total-++ f products (inlets units)))
+        (reify atom)
+
+  -- A unit as the check of its entropy sees it: the heats are those that it gets, each at a temperature.
+  pub record Hot : Type 0 where
+    pub inlets : List Carried
+    pub outlets : List Carried
+    pub heats : List Heat
+    pub limit : Float
+
+  unfoldable pub hot-inlets : List Hot → List Carried
+  hot-inlets [] = []
+  hot-inlets (u ∷ rest) = u.inlets ++ hot-inlets rest
+
+  unfoldable pub hot-outlets : List Hot → List Carried
+  hot-outlets [] = []
+  hot-outlets (u ∷ rest) = u.outlets ++ hot-outlets rest
+
+  spend_together : (M : Maths) (G : Guesses) (units : List Hot)
+      → All (λ u. spends u.inlets u.outlets u.heats u.limit ≡ true) units
+      → total (λ u. total (λ (h : Heat). M.over (real h.heat) (real h.t)) u.heats) units
+          ≤ carried-is M (hot-outlets units) - carried-is M (hot-inlets units) + total (λ u. real u.limit) units
+  unfolding hot-inlets hot-outlets All
+  spend_together M G [] _ = linear tt (reify atom)
+  spend_together M G (u ∷ rest) (this, others) =
+      let one = spends-ok M G u.inlets u.outlets u.heats u.limit this in
+      let more = spend_together M G rest others in
+      let out = total-++ (λ (c : Carried). real c.flow * real c.share * real c.per_mole) u.outlets (hot-outlets rest) in
+      let in' = total-++ (λ (c : Carried). real c.flow * real c.share * real c.per_mole) u.inlets (hot-inlets rest) in
+      linear (one & more & of_≡ out & of_≡ in') (reify atom)
+
+  -- The second law for a plant: if every unit's check passed and their streams are joined as above, then the products carry
+  -- at least the entropy of the feeds and of all the heat that came in, but for the units' limits.
+  pub plant_entropy : (M : Maths) (G : Guesses) (units : List Hot) (feeds products : List Carried)
+      → All (λ u. spends u.inlets u.outlets u.heats u.limit ≡ true) units
+      → Same (feeds ++ hot-outlets units) (products ++ hot-inlets units)
+      → carried-is M feeds + total (λ u. total (λ (h : Heat). M.over (real h.heat) (real h.t)) u.heats) units
+          ≤ carried-is M products + total (λ u. real u.limit) units
+  plant_entropy M G units feeds products passed joined =
+      let f = λ (c : Carried). real c.flow * real c.share * real c.per_mole in
+      linear
+        (spend_together M G units passed & of_≡ (total-same f joined)
+          & of_≡ (total-++ f feeds (hot-outlets units)) & of_≡ (total-++ f products (hot-inlets units)))
         (reify atom)
 
   -- One compound of a unit over the real numbers: how many atoms of an element it holds, how much leaves, comes in and

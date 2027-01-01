@@ -1,0 +1,233 @@
+-- The derivatives that ProcessWorks carries along with a number (dual.rs): that they are the derivatives. In the real numbers,
+-- so without the rounding, which is that of a few products and sums.
+
+from Proofs.Base.Prelude use
+    In, List, [], atom, follows, linear, multiple, of_≡, refl, to_≡, ℝ, ℝ_archimedean, ℝ_complete, ℝ_field, 𝟘, 𝟙, ◌*◌,
+    ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, neg
+from Proofs.Calculus use
+    Slope, one-over, slope-add, slope-const, slope-id, slope-ln, slope-mul, slope-one-over, slope-same, slope-scale
+from Proofs.Maths use Maths
+from reals.Analysis.Exp use exp
+
+-- A number as the code carries it, of which two directions a and b are looked at: d[a], d[b] and h[a][b]. The loops of the
+-- code do the same for every a and b.
+pub record Two : Type 1 where
+  pub v : ℝ
+  pub a : ℝ
+  pub b : ℝ
+  pub ab : ℝ
+
+-- Modelled by hand from dual.rs:
+--   pub fn constant(v: f64) -> Self {
+--       Dual {
+--           v,
+--           d: [0.0; N],
+--           h: [[0.0; N]; N],
+--       }
+--   }
+abbrev pub constant : ℝ → Two
+constant v = record { v = v; a = 𝟘; b = 𝟘; ab = 𝟘 }
+
+-- Modelled by hand from dual.rs:
+--   pub fn chain(self, f: f64, f1: f64, f2: f64) -> Self {
+--       let mut out = Self::constant(f);
+--       for a in 0..N {
+--           out.d[a] = f1 * self.d[a];
+--           for b in 0..N {
+--               out.h[a][b] = f1 * self.h[a][b] + f2 * self.d[a] * self.d[b];
+--           }
+--       }
+--       out
+--   }
+abbrev pub chain : Two → ℝ → ℝ → ℝ → Two
+chain x f f1 f2 = record { v = f; a = f1 * x.a; b = f1 * x.b; ab = f1 * x.ab + f2 * x.a * x.b }
+
+-- Modelled by hand from dual.rs:
+--   fn add(mut self, o: Self) -> Self {
+--       self.v += o.v;
+--       for a in 0..N {
+--           self.d[a] += o.d[a];
+--           for b in 0..N {
+--               self.h[a][b] += o.h[a][b];
+--           }
+--       }
+--       self
+--   }
+abbrev pub add : Two → Two → Two
+add x y = record { v = x.v + y.v; a = x.a + y.a; b = x.b + y.b; ab = x.ab + y.ab }
+
+-- Modelled by hand from dual.rs:
+--   fn mul(self, o: Self) -> Self {
+--       let mut out = Self::constant(self.v * o.v);
+--       for a in 0..N {
+--           out.d[a] = self.v * o.d[a] + o.v * self.d[a];
+--           for b in 0..N {
+--               out.h[a][b] = self.v * o.h[a][b]
+--                   + o.v * self.h[a][b]
+--                   + self.d[a] * o.d[b]
+--                   + o.d[a] * self.d[b];
+--           }
+--       }
+--       out
+--   }
+abbrev pub mul : Two → Two → Two
+mul x y =
+    record { v = x.v * y.v; a = x.v * y.a + y.v * x.a; b = x.v * y.b + y.v * x.b; ab = x.v * y.ab + y.v * x.ab + x.a * y.b + y.a * x.b }
+
+-- Modelled by hand from dual.rs:
+--   fn mul(mut self, o: f64) -> Self {
+--       self.v *= o;
+--       for a in 0..N {
+--           self.d[a] *= o;
+--           for b in 0..N {
+--               self.h[a][b] *= o;
+--           }
+--       }
+--       self
+--   }
+abbrev pub scaled : Two → ℝ → Two
+scaled x o = record { v = x.v * o; a = x.a * o; b = x.b * o; ab = x.ab * o }
+
+-- Modelled by hand from dual.rs:
+--   fn sub(self, o: Self) -> Self {
+--       self + o * -1.0
+--   }
+abbrev pub sub : Two → Two → Two
+sub x y = add x (scaled y (neg 𝟙))
+
+-- Modelled by hand from dual.rs:
+--   fn add(mut self, o: f64) -> Self {
+--       self.v += o;
+--       self
+--   }
+abbrev pub plus : Two → ℝ → Two
+plus x o = record { v = x.v + o; a = x.a; b = x.b; ab = x.ab }
+
+-- What the loop of `polynomial` holds: f, f1 and half_f2
+-- Modelled by hand from dual.rs:
+--   pub fn polynomial(self, c: &[f64]) -> Self {
+--       let (mut f, mut f1, mut half_f2) = (0.0, 0.0, 0.0);
+--       for c in c.iter().rev() {
+--           half_f2 = half_f2 * self.v + f1;
+--           f1 = f1 * self.v + f;
+--           f = f * self.v + c;
+--       }
+--       self.chain(f, f1, 2.0 * half_f2)
+--   }
+mod _ (x : ℝ) where
+  unfoldable pub horner : List ℝ → ℝ
+  horner [] = 𝟘
+  horner (c ∷ cs) = horner cs * x + c
+
+  unfoldable pub horner1 : List ℝ → ℝ
+  horner1 [] = 𝟘
+  horner1 (c ∷ cs) = horner1 cs * x + horner cs
+
+  unfoldable pub horner2 : List ℝ → ℝ
+  horner2 [] = 𝟘
+  horner2 (c ∷ cs) = horner2 cs * x + horner1 cs
+
+abbrev pub polynomial : Two → List ℝ → Two
+polynomial x cs = chain x (horner x.v cs) (horner1 x.v cs) ((𝟙 + 𝟙) * horner2 x.v cs)
+
+mod _ (M : Maths) where
+  -- Modelled by hand from dual.rs:
+  --   pub fn recip(self) -> Self {
+  --       let r = 1.0 / self.v;
+  --       self.chain(r, -r * r, 2.0 * r * r * r)
+  --   }
+  abbrev pub recip : Two → Two
+  recip x = let r = one-over M x.v in chain x r (neg r * r) ((𝟙 + 𝟙) * r * r * r)
+
+  -- Modelled by hand from dual.rs:
+  --   pub fn ln(self) -> Self {
+  --       let r = 1.0 / self.v;
+  --       self.chain(self.v.ln(), r, -r * r)
+  --   }
+  abbrev pub ln : Two → Two
+  ln x = let r = one-over M x.v in chain x (M.ln x.v) r (neg r * r)
+
+-- A number that changes as the variables move the way b, from s = p to s = q: what it carries is right if d[b] is the slope of
+-- its value and h[a][b] is that of d[a]. d[a] is then right too, as b can be a.
+pub record Right (p q : ℝ) (x : ℝ → Two) : Type 1 where
+  pub first : Slope p q (λ s. (x s).v) (λ s. (x s).b)
+  pub second : Slope p q (λ s. (x s).a) (λ s. (x s).ab)
+
+mod _ (p q : ℝ) (p≤q : p ≤ q) where
+  unfolding follows
+
+  -- A constant, and the variables themselves: variable a where b is a too, and where b is another
+  pub constant_right : (c : ℝ) → Right p q (λ s. constant c)
+  constant_right c = record { first = slope-const p q p≤q c; second = slope-const p q p≤q 𝟘 }
+
+  pub variable_right : (da : ℝ) → Right p q (λ s. record { v = s; a = da; b = 𝟙; ab = 𝟘 })
+  variable_right da = record { first = slope-id p q p≤q; second = slope-const p q p≤q da }
+
+  pub add_right : {x y : ℝ → Two} → Right p q x → Right p q y → Right p q (λ s. add (x s) (y s))
+  add_right r s = record { first = slope-add p q p≤q r.first s.first; second = slope-add p q p≤q r.second s.second }
+
+  pub plus_right : {x : ℝ → Two} (c : ℝ) → Right p q x → Right p q (λ s. plus (x s) c)
+  plus_right c r =
+      record { first = slope-same p q p≤q _ _ (λ s i. refl) (λ s i. to_≡ (linear tt (reify atom)))
+        (slope-add p q p≤q r.first (slope-const p q p≤q c)); second = r.second }
+
+  commuted : (c : ℝ) {f f' : ℝ → ℝ} → Slope p q f f' → Slope p q (λ s. f s * c) (λ s. f' s * c)
+  commuted c d =
+      slope-same p q p≤q _ _ (λ s i. to_≡ (linear tt (reify atom))) (λ s i. to_≡ (linear tt (reify atom)))
+        (slope-scale p q p≤q c d)
+
+  pub scaled_right : {x : ℝ → Two} (c : ℝ) → Right p q x → Right p q (λ s. scaled (x s) c)
+  scaled_right c r = record { first = commuted c r.first; second = commuted c r.second }
+
+  pub sub_right : {x y : ℝ → Two} → Right p q x → Right p q y → Right p q (λ s. sub (x s) (y s))
+  sub_right r s = add_right r (scaled_right (neg 𝟙) s)
+
+  pub mul_right : {x y : ℝ → Two} → Right p q x → Right p q y → Right p q (λ s. mul (x s) (y s))
+  mul_right r s =
+      record { first = slope-same p q p≤q _ _ (λ t i. refl) (λ t i. to_≡ (linear tt (reify atom))) (slope-mul p q p≤q r.first s.first); second = slope-same p q p≤q _ _ (λ t i. refl) (λ t i. to_≡ (linear tt (reify atom)))
+         (slope-add p q p≤q (slope-mul p q p≤q r.first s.second) (slope-mul p q p≤q s.first r.second)) }
+
+  -- f of a number, where f1 is the slope of f(x(s)) for each of x's, and f2 that of f1
+  pub chain_right : {x : ℝ → Two} {f f1 f2 : ℝ → ℝ} → Right p q x
+      → Slope p q f (λ s. f1 s * (x s).b) → Slope p q f1 (λ s. f2 s * (x s).b)
+      → Right p q (λ s. chain (x s) (f s) (f1 s) (f2 s))
+  chain_right r d d1 =
+      record { first = d; second = slope-same p q p≤q _ _ (λ t i. refl) (λ t i. to_≡ (linear tt (reify atom))) (slope-mul p q p≤q d1 r.second) }
+
+  horner_right : {x x' : ℝ → ℝ} (cs : List ℝ) → Slope p q x x'
+      → Slope p q (λ s. horner (x s) cs) (λ s. horner1 (x s) cs * x' s)
+  unfolding horner horner1
+  horner_right [] d = slope-same p q p≤q _ _ (λ t i. refl) (λ t i. to_≡ (linear tt (reify atom))) (slope-const p q p≤q 𝟘)
+  horner_right (c ∷ cs) d =
+      slope-same p q p≤q _ _ (λ t i. refl) (λ t i. to_≡ (linear tt (reify atom)))
+        (slope-add p q p≤q (slope-mul p q p≤q (horner_right cs d) d) (slope-const p q p≤q c))
+
+  horner1_right : {x x' : ℝ → ℝ} (cs : List ℝ) → Slope p q x x'
+      → Slope p q (λ s. horner1 (x s) cs) (λ s. (𝟙 + 𝟙) * horner2 (x s) cs * x' s)
+  unfolding horner1 horner2
+  horner1_right [] d = slope-same p q p≤q _ _ (λ t i. refl) (λ t i. to_≡ (linear tt (reify atom))) (slope-const p q p≤q 𝟘)
+  horner1_right (c ∷ cs) d =
+      slope-same p q p≤q _ _ (λ t i. refl) (λ t i. to_≡ (linear tt (reify atom)))
+        (slope-add p q p≤q (slope-mul p q p≤q (horner1_right cs d) d) (horner_right cs d))
+
+  pub polynomial_right : {x : ℝ → Two} (cs : List ℝ) → Right p q x → Right p q (λ s. polynomial (x s) cs)
+  polynomial_right cs r = chain_right r (horner_right cs r.first) (horner1_right cs r.first)
+
+  mod _ (M : Maths) (low high : ℝ) (low+ : 𝟘 < low) where
+    -- 1 / x and ln x of a number that stays over 0
+    pub recip_right : {x : ℝ → Two} → ((s : ℝ) → In p q s → In low high (x s).v) → Right p q x
+        → Right p q (λ s. recip M (x s))
+    recip_right {x} into r =
+        let d = slope-one-over p q p≤q M low high low+ into r.first in
+        let tidy = slope-same p q p≤q (λ s. one-over M (x s).v) (λ s. (neg (one-over M (x s).v) * one-over M (x s).v) * (x s).b)
+          (λ t i. refl) (λ t i. to_≡ (linear tt (reify atom))) d in
+        chain_right r tidy
+          (slope-same p q p≤q _ _ (λ t i. to_≡ (linear tt (reify atom))) (λ t i. to_≡ (linear tt (reify atom)))
+            (slope-scale p q p≤q (neg 𝟙) (slope-mul p q p≤q d d)))
+
+    pub ln_right : {x : ℝ → Two} → ((s : ℝ) → In p q s → In low high (x s).v) → Right p q x
+        → Right p q (λ s. ln M (x s))
+    ln_right into r =
+        chain_right r (slope-ln p q p≤q M low high low+ into r.first)
+          (slope-same p q p≤q _ _ (λ t i. refl) (λ t i. to_≡ (linear tt (reify atom)))
+            (slope-one-over p q p≤q M low high low+ into r.first))

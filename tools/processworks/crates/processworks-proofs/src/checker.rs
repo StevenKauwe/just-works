@@ -75,7 +75,10 @@ fn run(command: &mut Command) -> Result<String> {
         return Ok(text);
     }
     let all = text + &String::from_utf8_lossy(&out.stderr);
-    let lines: Vec<_> = all.lines().filter(|l| !l.trim().is_empty()).collect();
+    let lines: Vec<_> = all
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.contains(": warning: "))
+        .collect();
     let shown = if lines.len() > 80 {
         [&lines[..60], &["…"], &lines[lines.len() - 15..]].concat()
     } else {

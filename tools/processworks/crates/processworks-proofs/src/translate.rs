@@ -15,7 +15,9 @@ use syn::{BinOp, Expr, Item, Lit, Pat, Stmt, UnOp, punctuated::Punctuated, token
 pub type Result<T> = std::result::Result<T, String>;
 
 /// Functions whose answer is only a guess that the code checks: the model takes them as given, whatever they do.
-const GUESSES: &[(&str, &str)] = &[("halvings", "times")];
+const GUESSES: &[(&str, &str)] = &[("halvings", "times"), ("logarithm", "ln")];
+/// Functions that the proofs model by hand, beside a quote of them.
+const BY_HAND: &[&str] = &["sum", "equations", "lines"];
 /// Words of AnTT that Rust may use as names.
 const WORDS: &[&str] = &[
     "open", "yes", "no", "at", "in", "let", "with", "where", "from", "use", "of", "then", "over",
@@ -64,6 +66,11 @@ pub struct Code {
 const MEANINGS: &[&str] = &[
     "real",
     "neg",
+    "abs",
+    "abs_ok",
+    "powf_ok",
+    "suc",
+    "zero",
     "refl",
     "sqrt",
     "ℝ",
@@ -158,7 +165,7 @@ fn title(module: &str) -> String {
 }
 
 /// A double as AnTT's `up m k` (m 2ᵏ) or `down m k` (m 2⁻⁽ᵏ⁺¹⁾).
-fn literal(x: f64) -> String {
+pub(crate) fn literal(x: f64) -> String {
     if x.is_infinite() {
         return "infinite".into();
     }
@@ -277,7 +284,7 @@ impl Code {
             name => name,
         };
         let wrong = |e: String| format!("{name}: {e}");
-        if name == "sum" || GUESSES.iter().any(|g| g.0 == name) {
+        if BY_HAND.contains(&name.as_str()) || GUESSES.iter().any(|g| g.0 == name) {
             return Ok(()); // the proofs have their own
         }
         let mut params = Vec::new();
@@ -359,23 +366,20 @@ impl Code {
 
     /// A function that calls one that guesses needs the guesses too.
     fn find_guesses(&mut self) {
-        struct Calls(BTreeSet<String>);
-        impl Calls {
-            fn tokens(&mut self, text: &str) {
-                self.0.extend(
-                    text.split(|c: char| !c.is_alphanumeric() && c != '_')
-                        .map(String::from),
-                );
-            }
-        }
-        let calls: Vec<BTreeSet<String>> = self
+        // The names that stand before a bracket.
+        let called = |text: &str| {
+            let before = text.split('(').map(|t| t.trim_end());
+            let name = |t: &str| {
+                t.rsplit(|c: char| !c.is_alphanumeric() && c != '_')
+                    .next()
+                    .map(String::from)
+            };
+            before.filter_map(name).collect::<BTreeSet<String>>()
+        };
+        let calls: Vec<_> = self
             .functions
             .iter()
-            .map(|f| {
-                let mut calls = Calls(BTreeSet::new());
-                calls.tokens(&words(&f.body));
-                calls.0
-            })
+            .map(|f| called(&words(&f.body)))
             .collect();
         loop {
             let guessing: BTreeSet<String> = self
@@ -389,7 +393,6 @@ impl Code {
                 let needs = calls
                     .iter()
                     .any(|c| guessing.contains(c) || GUESSES.iter().any(|g| g.0 == c));
-                let needs = needs || (f.module == "near" && f.name == "ln");
                 if needs && !f.guesses {
                     f.guesses = true;
                     more = true;
@@ -553,6 +556,7 @@ impl Code {
                     literal(x.base10_parse().map_err(|e| format!("{e}"))?),
                     Type::Float,
                 ),
+                Lit::Int(n) => said(n.base10_digits().to_string(), Type::Count),
                 Lit::Bool(b) => said(b.value.to_string(), Type::Bool),
                 _ => Err("a literal that isn't a double".into()),
             },
@@ -719,7 +723,14 @@ impl Code {
                 }
                 let args = self.say_all(m, scope, &c.args)?;
                 if let Some((_, guess)) = GUESSES.iter().find(|g| g.0 == name) {
-                    return said(format!("(G.{guess} {})", args[0].code), Type::Count);
+                    return said(
+                        format!("(G.{guess} {})", args[0].code),
+                        if *guess == "ln" {
+                            Type::Float
+                        } else {
+                            Type::Count
+                        },
+                    );
                 }
                 let f = self.find(m, &name)?;
                 self.apply(m, f, args)
@@ -746,7 +757,6 @@ impl Code {
                     return match method.as_str() {
                         "abs" => said(format!("(mag {})", this.code), Type::Float),
                         "sqrt" => said(format!("(root {})", this.code), Type::Float),
-                        "ln" => said(format!("(G.ln {})", this.code), Type::Float),
                         _ => Err(format!("f64::{method}")),
                     };
                 }
@@ -1011,6 +1021,19 @@ impl Code {
                                 format!("(sqrt_ok {})", x.proof),
                             );
                         }
+                        "abs" => {
+                            return meant(
+                                format!("(abs {})", x.real),
+                                format!("(abs_ok {})", x.proof),
+                            );
+                        }
+                        "powf" => {
+                            let y = self.mean(m, scope, &c.args[0])?;
+                            return meant(
+                                format!("(exp ({} * M.ln {}))", y.real, x.real),
+                                format!("(powf_ok M G {} {})", x.proof, y.proof),
+                            );
+                        }
                         "exp" => {
                             return meant(
                                 format!("(exp {})", x.real),
@@ -1249,6 +1272,37 @@ impl Code {
         let guess = if f.guesses { " G" } else { "" };
         let code = format!("{}.{}{guess}{}", title(m), named(name), same.1);
         match f.gives {
+            Type::Near if let Some((count, zero, more)) = recursion(f) => {
+                let zero = self.mean_block(m, &scope, zero, &|s, e| self.mean(m, s, e))?;
+                let more = self.mean(m, &scope, &less(more, &count))?;
+                let at = |args: &str, with: &str| {
+                    let with = |a: &str| {
+                        if a == count {
+                            with.to_string()
+                        } else {
+                            a.to_string()
+                        }
+                    };
+                    args.split(' ').map(with).collect::<Vec<_>>().join(" ")
+                };
+                let suc = format!("(suc {count})");
+                Ok(format!(
+                    "\nunfoldable pub {name}-is : (M : Maths) → {reals}ℝ\n{name}-is M{} = {}\n{name}-is M{} = {}\n\n\
+                     pub {name}-ok : (M : Maths) (G : Guesses) → {proofs}Sound ({name}-is M{}) ({code})\n\
+                     unfolding {}.{} {name}-is\n{name}-ok M G{} = {}\n{name}-ok M G{} = {}\n",
+                    at(&real_args, "zero"),
+                    zero.real,
+                    at(&real_args, &suc),
+                    more.real,
+                    same.0,
+                    title(m),
+                    named(name),
+                    at(&proof_args, "zero"),
+                    zero.proof,
+                    at(&proof_args, &suc),
+                    more.proof,
+                ))
+            }
             Type::Near => {
                 let it = self.mean_block(m, &scope, &f.body, &|s, e| self.mean(m, s, e))?;
                 Ok(format!(
