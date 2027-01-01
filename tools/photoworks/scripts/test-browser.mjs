@@ -99,6 +99,24 @@ async function open({ broken = false, unzippable = false, time = "2026-03-04T05:
     page,
     all,
     clear: page.getByRole("button", { name: "Clear" }),
+    neutral: page.getByRole("checkbox", { name: "Save with neutral names, like photo-1.jpg" }),
+    // What each row shows and saves as, in the order the photos were chosen: [its title, the line under it, the name
+    // its link saves]. The link's label and the preview's text must give that name too.
+    rows: () => page.locator(".row").evaluateAll((rows) => rows.reverse().map((row) => {
+      const [link, image] = [row.querySelector("a"), row.querySelector("img")];
+      const saved = link?.download;
+      if (link && (link.ariaLabel !== `Download clean ${saved}` || image.alt !== `Preview of the clean ${saved}`)) {
+        throw new Error(`${saved} is called "${link.ariaLabel}" and "${image.alt}"`);
+      }
+      return [row.querySelector(".name").innerText, row.querySelector(".sizes:not([hidden])").innerText, saved];
+    })),
+    // The name the browser gives the file when a row's link is used.
+    async saveOne(name) {
+      const link = page.getByRole("link", { name: `Download clean ${name}`, exact: true });
+      const [download] = await Promise.all([page.waitForEvent("download"), link.press("Enter")]);
+      await download.path();
+      return download.suggestedFilename();
+    },
     // Saves everything at once and checks it against what each row's link saves: the same names and the same bytes.
     // Those are read, not clicked: Chromium drops downloads that a page starts in a burst. Returns the names and the
     // .zip's own bytes.
@@ -272,6 +290,80 @@ try {
     await shows("Done: 11 photos cleaned.");
     assert.deepEqual((await saveAll()).names, ["Tree.jpg", "tree-2.jpg", "TREE-3.JPG", "tree-2-2.jpg", "tree.png",
       "caf\u00e9.jpg", "cafe\u0301-2.jpg", "\u6728 \ud83c\udf33.jpg", "_dot.jpg", "a_b_c_.jpg", "scan.jpg"]);
+    await page.close();
+  }
+
+  // Neutral names: one choice for every photo, those already clean included. Nothing of a file's own name is saved, its
+  // ending neither, but the row still shows it.
+  {
+    const { page, pick, hold, held, letOne, letAll, shows, said, all, clear, neutral, rows, saveOne, saveAll, focused } = await open();
+    const own = ["20260304_050608.jpg", "PHOTO-2.JPG", "trip.20260305", "20260304_050608.JPG"];
+    const shown = ["20260304_050608.jpg", "notes.txt", "PHOTO-2.JPG", "trip.20260305"];
+    assert.ok(!(await neutral.isChecked()), "off until it is asked for");
+    assert.equal(await neutral.evaluate((box) => document.getElementById(box.getAttribute("aria-describedby")).textContent),
+      "A photo's own name often holds the date and time it was taken.");
+
+    // Ticked from the keyboard halfway: the clean one changes at once, and a file that fails takes no number.
+    await hold();
+    await pick(picture(own[0]), words("notes.txt"), picture(own[1], "png"), picture(own[2], "webp"));
+    await held();
+    await letOne();
+    await held();
+    const doing = "2 of 4: notes.txt";
+    await shows("Cleaning…", { doing });
+    assert.equal((await rows())[0][2], own[0]);
+    await page.locator("#picker").focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await focused(), "neutral");
+    await page.keyboard.press("Space");
+    await shows("Cleaning…", { doing });
+    assert.deepEqual(await rows(), [[own[0], "Saves as photo-1.jpg", "photo-1.jpg"]]);
+    assert.ok(!(await all.isVisible()), "not while a photo is waiting");
+    await letOne();
+    await held();
+    await letOne();
+    await held();
+    assert.deepEqual((await rows()).map(([, , saved]) => saved), ["photo-1.jpg", undefined, "photo-2.png"]);
+    await letAll();
+    const ended = "1 file was not cleaned and is not in the .zip file. 3 photos cleaned.";
+    await shows(ended, { problem: true });
+    assert.deepEqual(await said(), ["Cleaning…", ended], "the choice is not announced: the checkbox says it");
+
+    const plain = ["photo-1.jpg", "photo-2.png", "photo-3.webp"];
+    assert.deepEqual((await rows()).map(([title]) => title), shown);
+    for (const name of plain) assert.equal(await saveOne(name), name);
+    const saved = await saveAll();
+    assert.deepEqual(saved.names, plain);
+    const text = saved.bytes.toString("latin1").toLowerCase();
+    for (const part of ["20260304", "050608", "20260305", "trip", "notes"]) assert.ok(!text.includes(part), `${part} is in the .zip`);
+
+    // Back and forth: each photo has its own name again, then the same neutral one, and nothing is announced.
+    await neutral.press("Space");
+    assert.deepEqual((await saveAll()).names, own.slice(0, 3));
+    assert.equal(await saveOne(own[0]), own[0]);
+    assert.ok((await rows()).every(([, line]) => !line.startsWith("Saves as")), "the title is the name");
+    await neutral.press("Space");
+    assert.equal(await focused(), "neutral");
+    assert.deepEqual((await saveAll()).names, plain);
+    assert.deepEqual(await said(), []);
+
+    // One more: the others keep their numbers, and its own name was made free among the own names, not the neutral ones.
+    await pick(picture(own[3]));
+    await shows("1 file was not cleaned and is not in the .zip file. 4 photos cleaned.", { problem: true });
+    assert.deepEqual((await saveAll()).names, [...plain, "photo-4.jpg"]);
+    await neutral.press("Space");
+    assert.deepEqual((await rows()).at(-1), [own[3], "Saves as 20260304_050608-2.JPG", "20260304_050608-2.JPG"]);
+    await neutral.press("Space");
+    await page.setViewportSize({ width: 320, height: 800 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll");
+
+    // Clear keeps the choice and counts from 1 again.
+    await clear.press("Enter");
+    await shows("");
+    assert.ok(await neutral.isChecked());
+    await pick(picture(own[2], "webp"));
+    await shows("Done: 1 photo cleaned.");
+    assert.deepEqual((await rows())[0], [own[2], "Saves as photo-1.webp", "photo-1.webp"]);
     await page.close();
   }
 
