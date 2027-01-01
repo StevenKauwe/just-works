@@ -2979,6 +2979,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "processworks"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "processworks-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "jw-device",
+ "jw-store",
+ "processworks",
+ "rayon",
+ "serde_json",
+]
+
+[[package]]
+name = "processworks-wasm"
+version = "0.1.0"
+dependencies = [
+ "jw-device",
+ "processworks",
+ "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "profiling"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"

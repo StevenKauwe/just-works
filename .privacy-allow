@@ -26,5 +26,10 @@ aarch64-apple-darwin
 # The workflows pin each action to a public release commit, which reads as a secret.
 [\w./-]*@[0-9a-f]{40}
 501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
+# Constants of published equations as Rust writes them, which read as phone numbers, accounts or places: decimals of which
+# at least one has grouped digits (0.218_793_856_27) or an exponent (4.414e6). Nobody writes private numbers that way.
+\[?(?=.*\d(_|e-?)\d)-?[\d_]+\.[\d_]+(e-?\d+)?(, -?[\d_]+\.[\d_]+(e-?\d+)?)*\]?
+# The type of an array of numbers, which reads as a secret.
+f64; \d+(\];)?
 # Rust's empty list, which reads as an address.
 Vec::new\(\),?

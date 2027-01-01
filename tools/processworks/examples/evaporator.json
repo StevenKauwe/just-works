@@ -1,0 +1,15 @@
+{
+  "name": "Salt pan",
+  "about": "Brine from the sea is boiled down under vacuum until salt falls out. The mother liquor goes round again, less a bleed.",
+  "compounds": ["water", "sodium chloride"],
+  "model": "pitzer",
+  "feeds": {
+    "brine": {"t": "25 C", "p": "1 atm", "flow": "10 kg/s", "mass-composition": {"sodium chloride": 0.2, "water": "rest"}}
+  },
+  "units": {
+    "mixer": {"kind": "mixer", "in": ["brine", "recycle"], "out": ["mixed"]},
+    "pan": {"kind": "crystallizer", "in": ["mixed"], "out": ["steam", "liquor", "salt"], "vapor-fraction": 0.6, "pressure": "0.2 bar"},
+    "pump": {"kind": "pump", "in": ["liquor"], "out": ["pumped"], "outlet-pressure": "1 atm", "efficiency": 0.7},
+    "splitter": {"kind": "splitter", "in": ["pumped"], "out": ["recycle", "bleed"], "ratios": [0.9]}
+  }
+}

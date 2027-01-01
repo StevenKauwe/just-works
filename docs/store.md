@@ -54,6 +54,7 @@ and manages only its own kinds; it makes another tool's kind only through that t
 | InverseDesignWorks | `run` | `inversedesignworks.run` (result.json, workbook.xlsx), with a `priorworks.model` per outcome |
 | MeshWorks | `check` | `meshworks.report` (report.json) |
 | PriorWorks | `convert`, `fit` | `priorworks.weights` (weights.tirs), `priorworks.model` (model.tirs) |
+| ProcessWorks | `run`, `sweep`, `optimize`, `simulate` | `processworks.run`, `processworks.sweep`, `processworks.optimum`, `processworks.simulation` (result.json) |
 | SpeechWorks | `transcribe` | `speechworks.transcript` (transcript.json) |
 | StrainWorks | `bend`, `shrink`, `gauge`, `bars` | `strainworks.bend` (report.json, bent.stl), `strainworks.model` (model.stl, gauge.stl or bars.stl) |
 

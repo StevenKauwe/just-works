@@ -1,0 +1,19 @@
+{
+  "name": "Solvent recovery",
+  "about": "A warm solvent mixture boils in a drum. Part of the liquid goes round again through a heater; the drum's temperature is set so that half the feed leaves as vapour.",
+  "compounds": ["benzene", "toluene"],
+  "model": "pr",
+  "feeds": {
+    "feed": {"t": "60 C", "p": "2 bar", "flow": "100 mol/s", "composition": {"benzene": 0.5, "toluene": "rest"}}
+  },
+  "units": {
+    "mixer": {"kind": "mixer", "in": ["feed", "recycle"], "out": ["mixed"]},
+    "drum": {"kind": "flash", "in": ["mixed"], "out": ["vapor", "liquid"], "temperature": "95 C", "pressure": "1 atm"},
+    "splitter": {"kind": "splitter", "in": ["liquid"], "out": ["return", "bottoms"], "ratios": [0.4]},
+    "pump": {"kind": "pump", "in": ["return"], "out": ["pumped"], "outlet-pressure": "2 bar", "efficiency": 0.75},
+    "heater": {"kind": "heater", "in": ["pumped"], "out": ["recycle"], "outlet-temperature": "105 C"}
+  },
+  "specs": [
+    {"vary": "units.drum.temperature", "from": "85 C", "to": "105 C", "until": "streams.vapor.flow", "equals": "50 mol/s"}
+  ]
+}
