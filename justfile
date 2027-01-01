@@ -60,6 +60,12 @@ ci *args:
 merge +prs:
     @cargo run -q -p jw -- merge "$@"
 
+# Where the repository's GitHub settings differ from those declared in .github/ (rulesets/main.json, repository.json);
+# `just settings --apply` sets them (needs admin).
+[positional-arguments]
+settings *args:
+    @cargo run -q -p jw -- settings "$@"
+
 # Licences, sources and bans of the crates in Cargo.lock (deny.toml), and a license text for every crate we ship
 # (notices/): what `just ci` runs when they can have changed.
 deps:

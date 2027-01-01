@@ -6,6 +6,7 @@ mod gate;
 mod new;
 mod notices;
 mod passes;
+mod settings;
 mod tools;
 
 use clap::{Parser, Subcommand};
@@ -78,6 +79,13 @@ enum Cmd {
         /// Only say whether they may be merged. For several: whether each is ready and they merge without conflicts.
         #[arg(long)]
         check: bool,
+    },
+    /// Say how the repository's GitHub settings differ from those declared in .github/rulesets/main.json and
+    /// .github/repository.json. Fails when they do, or when one can't be read (some need admin).
+    Settings {
+        /// Change GitHub to what is declared (needs admin). Only the declared ruleset and settings are touched.
+        #[arg(long)]
+        apply: bool,
     },
     /// Run one recipe in every tool that has it.
     RunAll { recipe: String },
@@ -163,6 +171,7 @@ fn main() -> ExitCode {
         }
         Cmd::Ci { base, fresh } => enter_repository().and_then(|()| ci::ci(&base, fresh)),
         Cmd::Merge { prs, check } => gate::merge(&prs, check),
+        Cmd::Settings { apply } => enter_repository().and_then(|()| settings::settings(apply)),
         Cmd::RunAll { recipe } => run_all(&root, &recipe),
         Cmd::Site => site(&root),
         Cmd::Notices {

@@ -33,6 +33,7 @@ repository, not here.
   `just merge <pr>` (`--check` to only look). When several are ready, `just merge <pr> <pr> ...` merges them together
   after one `just ci`, which it runs itself on the combined commit; don't take turns. A pass is recorded as the
   `ci/local` status of the commit; if `just ci` says it was not recorded, fix what it names and run it again. Never
-  `gh pr merge`, and never post the status by hand.
+  `gh pr merge`, and never post the status by hand. The GitHub settings behind this are declared in `.github/`
+  (`just settings` shows differences; `--apply` changes the live repository, so only when asked).
 - New tools arrive through a pull request, never as a new repository. Start one with `just new <tool> "<what it does>"`:
   it makes `tools/<tool>/` and its lines in the root justfile and README table, and passes its check as it is.

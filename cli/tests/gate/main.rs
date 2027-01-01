@@ -4,6 +4,7 @@
 #![cfg(unix)]
 
 mod ci;
+mod settings;
 mod several;
 mod turns;
 
