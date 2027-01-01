@@ -38,9 +38,10 @@ What the tools make (models, transcripts, timing maps, frames, paintings) goes i
 `~/.just-works`, by id and name, with where it came from; one tool's result is another's input, and a size budget
 keeps it in check. `jw store list|du|gc|config` covers it all: [docs/store.md](docs/store.md).
 
-Heavy jobs (painting frames, encoding video, transcribing) take turns on the machine through one queue, a lane each
-for the GPU, the video encoder and transcription, first come first served, with no job run twice at once. `jw queue`
-shows it, and `jw queue run gpu -- <command>` puts any command in it: [docs/queue.md](docs/queue.md).
+Heavy jobs (checking a change, painting frames, encoding video, transcribing) take turns on the machine through one
+queue, a lane each for checks, the GPU, the video encoder and transcription, first come first served, with no job run
+twice at once. `jw queue` shows it, and `jw queue run gpu -- <command>` puts any command in it:
+[docs/queue.md](docs/queue.md).
 
 ## Tools
 
@@ -54,7 +55,7 @@ shows it, and `jw queue run gpu -- <command>` puts any command in it: [docs/queu
 | [LatticeWorks](tools/latticeworks) | Solve integer and Boolean models with ranked objectives and named conflicts. Independent LPs run in parallel on CPU cores natively and in WebAssembly. |
 | [MeshWorks](tools/meshworks) | Will this 3D model print, and where won't it? STL and 3MF checked layer by layer for what starts in mid-air, hangs too far, bridges too long a gap or is too thin, natively or in the browser. |
 | [OCRWorks](tools/ocrworks) | The text in photos and scans (OCR), in lines and words with their boxes, natively or in the browser. |
-| [PDFWorks](tools/pdfworks) | PDFs read, shrunk and redacted on the device: each page's text in words and lines, page thumbnails as PNG, smaller PDFs that look the same, and new PDFs without the words or areas you black out, natively or in the browser. |
+| [PDFWorks](tools/pdfworks) | PDFs read, shrunk, redacted and compared on the device: each page's text in words and lines, page thumbnails as PNG, smaller PDFs that look the same, new PDFs without the words or areas you black out, and what is different between two versions, natively or in the browser. |
 | [PhotoWorks](tools/photoworks) | Photos safe to share: strips location, camera and editing details from JPEG, PNG and WebP without re-encoding a pixel, natively or in the browser (50 KB of WebAssembly). |
 | [PriorWorks](tools/priorworks) | TabICL v2 tabular prediction in safe Rust: fit and predict natively or entirely in the browser ([try it](https://stevenkauwe.github.io/tabicl-anywhere/)) |
 | [SearchWorks](tools/searchworks) | Full-text search for a static site with no server: one index file built when you publish, searched on the reader's device as they type, natively or in the browser. |
@@ -97,6 +98,9 @@ check ran, and counts only on the same setup: system, compiler, the programs che
 build and cargo's own settings (`cli/src/passes.rs`). The passes are in `jw-ci/` in the clone's git folder, shared by
 its worktrees; deleting that folder forgets them.
 
+Runs in several worktrees take turns by themselves ([docs/queue.md](docs/queue.md)), so just run `just ci`: don't look
+for other jobs or wait for them first.
+
 A new worktree compiles everything once. [sccache](https://github.com/mozilla/sccache), if cargo is set up to use it
 (`rustc-wrapper` in your own `~/.cargo/config.toml`), brings the dependencies over from other worktrees; nothing here
 needs it. It counts every `CARGO_` variable, so a recipe gives cargo a folder with `--target-dir`, never
@@ -110,6 +114,12 @@ otherwise it passes and says why it was not recorded. So commit and push first. 
 ready pull request into `main` whose head contains `main` and has that status (or a green Actions `ci` check), with a
 merge commit pinned to that head; `--check` only says whether it may. Both need [gh](https://cli.github.com), signed
 in.
+
+The repository's settings that hold `main` to this are declared in `.github/`: a
+[ruleset](.github/rulesets/main.json) (no deletion, no force push, `ci/local` required on a head that is up to date, no
+bypass) and [secret scanning with push protection](.github/repository.json). `just settings` shows where GitHub differs
+and `just settings --apply` sets them (needs admin). If Actions takes over from `ci/local`, change the ruleset's
+required check to `ci`.
 
 This is a record among collaborators, not a security boundary: anyone with write access can post a status or merge
 some other way. It also can't see files git ignores, or an edit undone before the check it was made in ends. GitHub

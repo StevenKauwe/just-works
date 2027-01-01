@@ -1,5 +1,6 @@
 // The demo page in a real browser: open a PDF, refuse a phrase it doesn't have, find one, draw a box, download the
-// redacted PDF and look inside it, make one with pictures smaller. Then the threaded engine in a cross-origin-isolated page's Worker.
+// redacted PDF and look inside it, make one with pictures smaller, compare two. Then the threaded engine in a
+// cross-origin-isolated page's Worker.
 // Needs Playwright: PLAYWRIGHT_MODULE points at one that isn't installed here, CHROME_EXECUTABLE at a browser.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -7,7 +8,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { extname, resolve, sep } from "node:path";
 import { inflateSync } from "node:zlib";
-import { photoPdf, scanPdf } from "./photo-pdf.mjs";
+import { pagePdf, photoPdf, scanPdf } from "./photo-pdf.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
@@ -75,7 +76,9 @@ try {
 
   await phrases.fill("magenta kite");
   // A box over the heading: "Club order form", at 72 to 250 points across and 78 to 105 down.
-  const sheet = await page.locator(".sheet").first().boundingBox();
+  const first = page.locator(".sheet").first();
+  await first.evaluate((el) => el.scrollIntoView({ block: "start" }));
+  const sheet = await first.boundingBox();
   const at = (x, y) => [sheet.x + (x / 612) * sheet.width, sheet.y + (y / 792) * sheet.height];
   await page.mouse.move(...at(70, 78));
   await page.mouse.down();
@@ -140,6 +143,34 @@ try {
   const coded = readFileSync(await less.path());
   assert.ok(coded.length < scan.length / 3 && coded.includes("/JBIG2Decode"), `${coded.length} of ${scan.length}`);
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace(".png", "-scan.png") });
+
+  // Two versions: another word, and nothing else.
+  const old = pagePdf("Two kites over a green field"), next = pagePdf("Two kites over a brown field");
+  await page.setInputFiles("#picker", { name: "field.pdf", mimeType: "application/pdf", buffer: old });
+  await page.waitForSelector("#compare:not([hidden])");
+  const hold = page.getByRole("button", { name: "Compare the two" });
+  const marked = page.getByRole("link", { name: "Download the marked PDF" });
+  await hold.click();
+  await page.getByText("Choose the newer PDF first.").waitFor();
+  const choose = page.getByLabel("Newer version");
+  await choose.setInputFiles({ name: "next.pdf", mimeType: "application/pdf", buffer: next });
+  await hold.click();
+  await marked.waitFor();
+  assert.equal(await page.locator("#verdict").textContent(), "1 difference.");
+  assert.equal(await page.locator("#changes li").textContent(), "Replaced on page 1, now page 1greenbrown");
+  const [shows] = await Promise.all([page.waitForEvent("download"), marked.click()]);
+  assert.equal(shows.suggestedFilename(), "field-compared.pdf");
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace(".png", "-compare.png") });
+  await choose.setInputFiles({ name: "same.pdf", mimeType: "application/pdf", buffer: old });
+  assert.ok(!(await marked.isVisible()), "the old one is taken away");
+  await hold.click();
+  await page.getByText("The two files are the same, byte for byte.").waitFor();
+  await choose.setInputFiles({ name: "not.pdf", mimeType: "application/pdf", buffer: Buffer.from("kite") });
+  await hold.click();
+  await page.getByText("Could not compare these: not a PDF").waitFor();
+  await page.setInputFiles("#picker", await shows.path());
+  await page.waitForSelector("#compare:not([hidden])");
+  assert.equal(await page.getByLabel("Text of page 1", { exact: true }).textContent(), "Old, page 1 of 1 New, page 1 of 1");
 
   // A phone.
   await page.setViewportSize({ width: 375, height: 800 });

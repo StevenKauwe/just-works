@@ -232,6 +232,20 @@ fn a_head_or_main_that_moves_during_the_run_merges_nothing() {
 }
 
 #[test]
+fn a_merge_of_several_inside_a_turn_is_refused() {
+    let s = several("several-held");
+    let mut merge = s.jw(&super::with_stubs(), &["merge", "1", "2"]);
+    let out = merge.env("JW_QUEUE_HELD", "check").output().unwrap();
+    let text = said(&out);
+    assert!(!out.status.success(), "{text}");
+    assert!(
+        text.contains("start `just merge 1 2` without `jw queue run check`"),
+        "{text}"
+    );
+    assert!(runs(&s).is_empty());
+}
+
+#[test]
 fn a_run_waits_for_the_one_before_it() {
     let s = several("several-turns");
     during(&s, RECORD);

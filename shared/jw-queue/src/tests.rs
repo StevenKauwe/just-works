@@ -208,6 +208,33 @@ fn how_long_ago() {
     assert!(["3m 5s", "3m 6s"].contains(&since(&t.to_string()).as_str()));
 }
 
+/// A job that holds a lane waits only for a later one, so there is no circle of jobs that wait for each other.
+#[test]
+fn a_job_waits_only_for_lanes_after_those_it_holds() {
+    for (h, holds) in Lane::ALL.into_iter().enumerate() {
+        for (w, wants) in Lane::ALL.into_iter().enumerate() {
+            let said = inside(&[holds], wants);
+            match w.cmp(&h) {
+                std::cmp::Ordering::Equal => assert_eq!(said, Ok(true)),
+                std::cmp::Ordering::Greater => assert_eq!(said, Ok(false)),
+                std::cmp::Ordering::Less => {
+                    let why = said.expect_err("refused");
+                    assert!(
+                        why.contains(&format!("inside a turn in the {holds} lane")),
+                        "{why}"
+                    );
+                }
+            }
+        }
+    }
+    assert_eq!(inside(&[], Lane::Check), Ok(false));
+    // It is the last lane held that counts, and a lane held already is held, whatever else is.
+    let held = [Lane::Check, Lane::Encode];
+    assert!(inside(&held, Lane::Gpu).is_err());
+    assert_eq!(inside(&held, Lane::Check), Ok(true));
+    assert_eq!(inside(&held, Lane::Transcribe), Ok(false));
+}
+
 /// (Whatever lanes this test run was started holding, e.g. under `jw queue run gpu -- cargo test`.)
 #[test]
 fn held_lanes_add_up() {

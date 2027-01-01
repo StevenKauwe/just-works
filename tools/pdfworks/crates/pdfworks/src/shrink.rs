@@ -21,6 +21,7 @@ use flate2::{
     write::ZlibEncoder,
 };
 use graph::{Graph, New};
+use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Dict, Name, Object, ObjectIdentifier as Id, Stream};
 use placed::Placed;
 use rayon::prelude::*;
@@ -431,6 +432,28 @@ fn pixels(stream: &Stream<'_>) -> u64 {
 fn largest(graph: &Graph<'_>) -> u64 {
     let pictures = graph.streams().filter(|(_, s)| picture::is(s.dict()));
     pictures.map(|(_, s)| pixels(s)).max().unwrap_or(0)
+}
+
+/// How many pages to draw at once, so that what the pictures in the file ask for stays within bounds: none if one asks for
+/// too much to draw any page. [`Error::Unpacks`] if the instructions would take for ever.
+pub(crate) fn drawn_together(pdf: &Pdf) -> Result<Option<usize>, Error> {
+    if Placed::read(pdf).drawn > placed::MOST_DRAWN {
+        return Err(Error::Unpacks);
+    }
+    let mut largest = 1;
+    for object in pdf.objects() {
+        if let Object::Stream(s) = object
+            && picture::is(s.dict())
+        {
+            largest = largest.max(pixels(&s));
+            let shapes = filters(&s).is_some_and(|f| f.contains(&Filter::Jbig2));
+            if shapes && bits::read(&s).err() == Some(bits::HUNGRY) {
+                return Ok(None);
+            }
+        }
+    }
+    let together = (check::MOST_PIXELS / largest).min(rayon::current_num_threads() as u64);
+    Ok((together > 0).then_some(together as usize))
 }
 
 /// The part of PDF/A the file's metadata says it follows.
