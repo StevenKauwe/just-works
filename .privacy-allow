@@ -26,3 +26,5 @@ aarch64-apple-darwin
 # The workflows pin each action to a public release commit, which reads as a secret.
 [\w./-]*@[0-9a-f]{40}
 501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c
+# Rust's empty list, which reads as an address.
+Vec::new\(\),?
