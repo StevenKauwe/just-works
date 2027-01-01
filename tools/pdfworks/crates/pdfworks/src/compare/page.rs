@@ -53,6 +53,9 @@ pub(super) struct Word {
     /// Font size in points, and in the pixels it was drawn at.
     pub size: f64,
     pub pixels: f64,
+    /// Which way its letters go on the page, as long as they are wide for their size.
+    pub along: Vec2,
+    pub mirrored: bool,
     /// Which of the document's glyphs.
     pub glyphs: Range<usize>,
     /// Whether most of its letters can be seen on the page. Unknown if the page wasn't drawn.
@@ -68,6 +71,8 @@ pub(super) struct Word {
 pub(super) struct Glyph {
     pub shape: u64,
     pub look: Look,
+    /// The colour it is filled with, if it is simply filled.
+    pub ink: Option<[u8; 3]>,
 }
 
 /// How many pixels a page of `size` points is drawn with.
@@ -175,6 +180,10 @@ fn words(glyphs: &[Placed], picture: Option<&Pixels>, page: usize, out: &mut Pag
         out.glyphs.push(Glyph {
             shape: g.shape,
             look: picture.map_or(Look::default(), |p| look(p, g.start, g.end - g.start, g.up)),
+            ink: match &g.ink {
+                Ink::Filled(_, color) => Some(*color),
+                _ => None,
+            },
         });
         let text = if blank { "\u{FFFD}" } else { &*g.text };
         match out.words.last_mut().filter(|_| joined) {
@@ -197,6 +206,8 @@ fn words(glyphs: &[Placed], picture: Option<&Pixels>, page: usize, out: &mut Pag
                     rest: Vec::new(),
                     size: em,
                     pixels: em,
+                    along: g.along / em.max(1e-9),
+                    mirrored: g.along.cross(g.up) > 0.0,
                     glyphs: number..number + 1,
                     shown: None,
                     beside: 0.0,

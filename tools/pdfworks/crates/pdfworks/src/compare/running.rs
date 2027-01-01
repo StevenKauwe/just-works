@@ -1,7 +1,12 @@
 //! Running headers, footers and page numbers: lines near a page's top or bottom that come back on other pages. They are
 //! taken out of the text, which then runs on from page to page, and compared on their own, each once.
 use super::page::Word;
-use super::text::Text;
+use super::pages::{On, Pages};
+use super::shown::as_far;
+use super::text::{self, Text};
+use super::words::{STILL, Words};
+use super::{Change, Found, Kind, Part, Side, rect, side};
+use hayro::kurbo::Rect;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
@@ -11,23 +16,32 @@ const ZONE: f64 = 0.15;
 const LEVEL: f64 = 1.5;
 /// On this share of the pages a line is a running one even if the other document has none like it.
 const OFTEN: f64 = 0.5;
-/// What stands for a number that counts the pages, and for the number of pages.
+/// A line is held against this many of those that say the same, if it isn't sure which of them it was.
+const WAYS: usize = 8;
+/// Another line this much higher or lower, in points, on the same page took a line's place.
+const PLACE: f64 = 12.0;
+/// What stands for any number, for one that counts the pages, and for the number of pages. No word has such a letter.
+const NUMBER: char = '\u{3}';
 const PAGE: &str = "\u{1}";
 const PAGES: &str = "\u{2}";
+
+/// Whether a line is at the bottom, and its words without their numbers.
+type Plain = (bool, String);
 
 pub(super) struct Line {
     pub page: usize,
     pub words: Range<usize>,
     bottom: bool,
+    at: Rect,
     /// From the edge it is near.
     height: f64,
-    /// Its words with `#` for each number, and the numbers.
+    /// Its words with [`NUMBER`] for each number, and the numbers.
     plain: String,
     numbers: Vec<u64>,
     /// The same with what each number stands for. Two lines that say this are the same line.
-    pub says: String,
-    /// How far the first number that counts pages is from the page's place in the file.
-    first: Option<i64>,
+    says: String,
+    /// How far each number that counts pages is from the page's place in the file.
+    counts: Vec<i64>,
 }
 
 /// The lines near the edges of the pages.
@@ -42,9 +56,9 @@ fn lines(text: &Text) -> Vec<Line> {
         at = words.end;
         let page = line[0].page;
         let tall = f64::from(text.pages[page].size.1);
-        let (top, bottom) = line.iter().fold((f64::MAX, f64::MIN), |(t, b), w| {
-            (t.min(w.at.y0), b.max(w.at.y1))
-        });
+        let at = line.iter().map(|w| w.at).reduce(|a, b| a.union(b));
+        let at = at.unwrap_or_default();
+        let (top, bottom) = (at.y0, at.y1);
         let low = top > tall * (1.0 - ZONE);
         if !(low || bottom < tall * ZONE) {
             continue;
@@ -53,12 +67,13 @@ fn lines(text: &Text) -> Vec<Line> {
         out.push(Line {
             page,
             words,
+            at,
             bottom: low,
             height: if low { tall - bottom } else { top },
             plain,
             numbers,
             says: String::new(),
-            first: None,
+            counts: Vec::new(),
         });
     }
     out
@@ -77,7 +92,7 @@ fn plain(words: &[Word]) -> (String, Vec<u64>) {
             match from[..end].parse() {
                 // A number of pages has no zero before it and isn't long.
                 Ok(n) if end <= 5 && (end == 1 || !from.starts_with('0')) => {
-                    plain.push('#');
+                    plain.push(NUMBER);
                     numbers.push(n);
                 }
                 _ => plain += &from[..end],
@@ -94,7 +109,7 @@ fn plain(words: &[Word]) -> (String, Vec<u64>) {
 pub(super) fn find(old: &Text, new: &Text) -> [Vec<Line>; 2] {
     let mut both = [lines(old), lines(new)];
     let counts = [old.pages.len(), new.pages.len()];
-    let alike: [HashMap<(bool, String), Vec<usize>>; 2] = [0, 1].map(|d| {
+    let alike: [HashMap<Plain, Vec<usize>>; 2] = [0, 1].map(|d| {
         let mut alike: HashMap<_, Vec<usize>> = HashMap::new();
         for (i, l) in both[d].iter().enumerate() {
             alike
@@ -104,71 +119,89 @@ pub(super) fn find(old: &Text, new: &Text) -> [Vec<Line>; 2] {
         }
         alike
     });
-    // How far number `k` of a line is from the page's place, if it counts the pages: a line like it on one of the next
-    // two pages is as many higher.
-    let counting = |d: usize, i: usize, k: usize| -> Option<i64> {
-        let lines: &Vec<Line> = &both[d];
-        let line = &lines[i];
-        let like = &alike[d][&(line.bottom, line.plain.clone())];
-        let off = |l: &Line| l.numbers[k] as i64 - l.page as i64;
-        let n = like.partition_point(|&j| j < i);
-        let near = &like[n.saturating_sub(4)..(n + 5).min(like.len())];
-        near.iter()
-            .map(|&j| &lines[j])
-            .any(|l| (1..=2).contains(&l.page.abs_diff(line.page)) && off(l) == off(line))
-            .then(|| off(line))
-    };
-    let said: Vec<Vec<(String, Option<i64>)>> = [0, 1]
-        .map(|d| {
-            let other = 1 - d;
-            let mut theirs: HashMap<(bool, &str, usize), Option<i64>> = HashMap::new();
-            let say = |i: usize, theirs: &mut HashMap<_, _>| {
-                let line: &Line = &both[d][i];
-                let like = alike[other].get(&(line.bottom, line.plain.clone()));
-                let mut first = None;
-                let mut says = String::new();
-                let mut k = 0;
-                for c in line.plain.chars() {
-                    if c != '#' || k >= line.numbers.len() {
-                        says.push(c);
-                        continue;
+    // How far number `k` of a line is from the page's place, if it counts the pages: so it is on three pages or more, with
+    // no more than one between two of them, or on every page that has such a line.
+    let counting: [HashSet<(usize, usize)>; 2] = [0, 1].map(|d| {
+        let mut counting = HashSet::new();
+        for like in alike[d].values() {
+            for k in 0..both[d][like[0]].numbers.len() {
+                let mut by: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
+                for &i in like {
+                    by.entry(both[d][i].off(k)).or_default().push(i);
+                }
+                let one = by.len() == 1;
+                for lines in by.values() {
+                    let page = |i: &usize| both[d][*i].page;
+                    for near in lines.chunk_by(|i, j| page(j) - page(i) <= 2) {
+                        let pages = near.chunk_by(|i, j| page(i) == page(j)).count();
+                        if pages >= 3 || one && pages >= 2 {
+                            counting.extend(near.iter().map(|&i| (i, k)));
+                        }
                     }
-                    let n = line.numbers[k];
-                    let off = n as i64 - line.page as i64;
-                    // Alone in its document, it counts pages if the one like it in the other does, from the same start.
-                    let counted = counting(d, i, k).or_else(|| {
-                        let alone = alike[d][&(line.bottom, line.plain.clone())].len() == 1;
-                        let theirs = *theirs
-                            .entry((line.bottom, line.plain.as_str(), k))
-                            .or_insert_with(|| like?.iter().find_map(|&j| counting(other, j, k)));
-                        theirs.filter(|&t| alone && t == off)
-                    });
-                    let all = |d: usize, n: u64| n == counts[d] as u64;
-                    let total = || {
-                        all(d, n)
-                            && like.is_some_and(|like| {
-                                let first = &both[other][like[0]];
-                                all(other, first.numbers[k])
-                            })
-                    };
-                    if counted.is_some() {
-                        says += PAGE;
-                        first = first.or(counted);
-                    } else if total() {
+                }
+            }
+        }
+        counting
+    });
+    // What the numbers of such lines mostly count from. A line that fits it counts pages too, if it is the only one.
+    let from: [HashMap<(&Plain, usize), i64>; 2] = [0, 1].map(|d| {
+        let mut from = HashMap::new();
+        for (key, like) in &alike[d] {
+            for k in 0..both[d][like[0]].numbers.len() {
+                let mut by: BTreeMap<i64, usize> = BTreeMap::new();
+                for &i in like.iter().filter(|&&i| counting[d].contains(&(i, k))) {
+                    *by.entry(both[d][i].off(k)).or_default() += 1;
+                }
+                if let Some((&off, _)) = by.iter().max_by_key(|(_, n)| **n) {
+                    from.insert((key, k), off);
+                }
+            }
+        }
+        from
+    });
+    let said: [Vec<(String, Vec<i64>)>; 2] = [0, 1].map(|d| {
+        let say = |(i, line): (usize, &Line)| {
+            let key = (line.bottom, line.plain.clone());
+            let (mut says, mut counts_from) = (String::new(), Vec::new());
+            // What came after the last number, if that counts pages.
+            let mut after: Option<String> = None;
+            let mut k = 0;
+            for c in line.plain.chars() {
+                if c != NUMBER {
+                    says.push(c);
+                    if let Some(after) = &mut after {
+                        after.push(c);
+                    }
+                    continue;
+                }
+                let n = line.numbers[k];
+                let fits = || from[1 - d].get(&(&key, k)) == Some(&line.off(k));
+                // "Page 3 of 6", "3/6", "3 von 6".
+                let of = |after: &String| {
+                    let letters = after.chars().filter(|c| c.is_alphanumeric()).count();
+                    letters <= 3 && after.split_whitespace().count() <= 1
+                };
+                if counting[d].contains(&(i, k)) || fits() {
+                    says += PAGE;
+                    counts_from.push(line.off(k));
+                    after = Some(String::new());
+                } else {
+                    if n == counts[d] as u64 && after.as_ref().is_some_and(of) {
                         says += PAGES;
                     } else {
                         says += &n.to_string();
                     }
-                    k += 1;
+                    after = None;
                 }
-                (says, first)
-            };
-            (0..both[d].len()).map(|i| say(i, &mut theirs)).collect()
-        })
-        .into();
+                k += 1;
+            }
+            (says, counts_from)
+        };
+        both[d].iter().enumerate().map(say).collect()
+    });
     for (lines, said) in both.iter_mut().zip(said) {
-        for (line, (says, first)) in lines.iter_mut().zip(said) {
-            (line.says, line.first) = (says, first);
+        for (line, said) in lines.iter_mut().zip(said) {
+            (line.says, line.counts) = said;
         }
     }
 
@@ -236,124 +269,505 @@ pub(super) fn find(old: &Text, new: &Text) -> [Vec<Line>; 2] {
     })
 }
 
-/// Lines of one document that say the same, by where they are and in the order they first come.
-pub(super) struct Group<'a> {
-    pub lines: Vec<&'a Line>,
-}
+impl Line {
+    /// How far number `k` is from the page's place.
+    fn off(&self, k: usize) -> i64 {
+        self.numbers[k] as i64 - self.page as i64
+    }
 
-impl Group<'_> {
-    pub fn first(&self) -> &Line {
-        self.lines[0]
-    }
-    pub fn pages(&self) -> BTreeSet<usize> {
-        self.lines.iter().map(|l| l.page).collect()
-    }
     fn key(&self) -> (bool, &str) {
-        (self.first().bottom, &self.first().says)
+        (self.bottom, &self.says)
+    }
+
+    fn words<'t>(&self, text: &'t Text) -> &'t [Word] {
+        &text.words[self.words.clone()]
     }
 }
 
-fn groups(lines: &[Line]) -> Vec<Group<'_>> {
-    let mut by: BTreeMap<(bool, &str), Vec<&Line>> = BTreeMap::new();
-    for l in lines {
-        by.entry((l.bottom, &l.says)).or_default().push(l);
-    }
-    let mut out: Vec<Group<'_>> = by.into_values().map(|lines| Group { lines }).collect();
-    out.sort_by_key(|g| (g.first().page, g.first().words.start));
-    out
+const ANEW: &str = "whether what comes back near the edge of pages is on the right ones, since the text is laid out anew";
+const STANDS: &str =
+    "where a header or footer stands, since the page or the text on it is laid out anew";
+
+/// Lines by their number, on the two sides of a difference.
+type Lines = [BTreeSet<usize>; 2];
+
+/// Holds the running lines of every page against those of the page it was.
+struct Running<'a> {
+    texts: &'a [Text; 2],
+    lines: &'a [Vec<Line>; 2],
+    words: &'a Words<'a>,
+    pages: &'a Pages,
+    found: &'a mut Found,
+    /// Lines that the other document doesn't have on that page.
+    left: Lines,
+    /// The same that stand elsewhere, and that look different, by the first of their kind.
+    moved: BTreeMap<usize, Lines>,
+    restyled: BTreeMap<usize, (Lines, BTreeSet<&'static str>)>,
 }
 
 /// What became of the running lines.
-pub(super) struct Compared<'a> {
-    /// In both. The first of the three says whether they are on other pages now, or count from another number.
-    pub both: Vec<(bool, Group<'a>, Group<'a>)>,
-    /// Another one in the same place.
-    pub replaced: Vec<(Group<'a>, Group<'a>)>,
-    pub removed: Vec<Group<'a>>,
-    pub added: Vec<Group<'a>>,
+pub(super) fn changes(
+    texts: &[Text; 2],
+    lines: &[Vec<Line>; 2],
+    words: &Words<'_>,
+    pages: &Pages,
+    found: &mut Found,
+) {
+    let mut kinds: BTreeMap<(bool, &str), [Vec<usize>; 2]> = BTreeMap::new();
+    for d in [0, 1] {
+        for (i, line) in lines[d].iter().enumerate() {
+            kinds.entry(line.key()).or_default()[d].push(i);
+        }
+    }
+    let mut running = Running {
+        texts,
+        lines,
+        words,
+        pages,
+        found,
+        left: Lines::default(),
+        moved: BTreeMap::new(),
+        restyled: BTreeMap::new(),
+    };
+    for like in kinds.values() {
+        running.kind(like);
+    }
+    running.tell(&kinds);
 }
 
-pub(super) fn compare<'a>(lines: &'a [Vec<Line>; 2], pages: [usize; 2]) -> Compared<'a> {
-    let mut out = Compared {
-        both: Vec::new(),
-        replaced: Vec::new(),
-        removed: Vec::new(),
-        added: Vec::new(),
-    };
-    let old = groups(&lines[0]);
-    let mut new: Vec<Option<Group<'a>>> = groups(&lines[1]).into_iter().map(Some).collect();
-    let at: HashMap<(bool, String), usize> = new
-        .iter()
-        .enumerate()
-        .filter_map(|(n, g)| g.as_ref().map(|g| (g.key().0, g.key().1, n)))
-        .map(|(bottom, says, n)| ((bottom, says.to_string()), n))
-        .collect();
-    let mut left = Vec::new();
-    for g in old {
-        let same = at.get(&(g.key().0, g.key().1.to_string()));
-        match same.and_then(|&n| new[n].take()) {
-            Some(h) => {
-                let elsewhere = !same_pages(&g.pages(), pages[0], &h.pages(), pages[1])
-                    || g.first().first.is_some() && start(&g) != start(&h);
-                out.both.push((elsewhere, g, h));
+impl Running<'_> {
+    /// Lines that say the same, in the order of the pages.
+    fn kind(&mut self, like: &[Vec<usize>; 2]) {
+        if like.iter().any(Vec::is_empty) {
+            for d in [0, 1] {
+                self.left[d].extend(&like[d]);
             }
-            None => left.push(g),
+            return;
+        }
+        let of_page = [0, 1].map(|d: usize| -> HashMap<usize, &[usize]> {
+            let pages = like[d].chunk_by(|&i, &j| self.lines[d][i].page == self.lines[d][j].page);
+            pages.map(|l| (self.lines[d][l[0]].page, l)).collect()
+        });
+        let on = |d: usize, page: usize| of_page[d].get(&page).copied().unwrap_or_default();
+        let counts =
+            [0, 1].map(|d| -> On { of_page[d].iter().map(|(p, l)| (*p, l.len())).collect() });
+        let checked = self.pages.check([&counts[0], &counts[1]]);
+        for d in [0, 1] {
+            self.unsure(d, &checked.unsure[d], ANEW);
+            for &page in &checked.wrong[d] {
+                let there = self.pages.with(d, page).iter();
+                let other = there.max_by_key(|&&p| on(1 - d, p).len());
+                let other = other.map_or(&[][..], |&p| on(1 - d, p));
+                let (own, theirs) = match d {
+                    0 => self.apart([on(0, page), other]).1.into(),
+                    _ => {
+                        let [a, b] = self.apart([other, on(1, page)]).1;
+                        (b, a)
+                    }
+                };
+                self.left[d].extend(own);
+                self.left[1 - d].extend(theirs);
+            }
+        }
+
+        let raw = [0, 1].map(|d: usize| {
+            let lines = like[d].iter().map(|&i| (&self.lines[d][i].numbers, i));
+            lines.collect::<HashMap<_, _>>()
+        });
+        // Every line against the one it was.
+        let first = like[1][0];
+        for (&page, old) in &of_page[0] {
+            if let Some(other) = self.pages.held(0, page) {
+                for (i, j) in self.apart([old, on(1, other)]).0 {
+                    self.pair(first, i, j);
+                    // The letters of a number against the same number, wherever that is now.
+                    let (a, b) = (&self.lines[0][i].numbers, &self.lines[1][j].numbers);
+                    if let Some(&like) = raw[0].get(b).filter(|_| a != b)
+                        && self.looks([like, j]).contains("shape")
+                    {
+                        self.restyle(first, [i, j], BTreeSet::from(["shape"]));
+                    }
+                }
+            }
+        }
+        let steady = [0, 1].map(|d| {
+            let line = |i: &usize| &self.lines[d][*i];
+            let size = |l: &Line| self.texts[d].pages[l.page].size;
+            let a = line(&like[d][0]);
+            let b = like[d].iter().map(line);
+            b.into_iter()
+                .all(|b| as_far(a.at, b.at, [size(a), size(b)]))
+        });
+        let starts = [0, 1].map(|d| -> BTreeSet<&[i64]> {
+            let lines = like[d].iter().map(|&i| &self.lines[d][i].counts[..]);
+            lines.collect()
+        });
+        for d in [0, 1] {
+            let ways = || {
+                let all = &like[1 - d];
+                all.iter().step_by(all.len() / WAYS + 1).chain(all.last())
+            };
+            for &i in &like[d] {
+                let line = &self.lines[d][i];
+                if self.pages.held(d, line.page).is_some() {
+                    continue;
+                }
+                let there = self.pages.with(d, line.page).iter();
+                let mut others: Vec<usize> = there
+                    .flat_map(|&p| on(1 - d, p).iter().take(WAYS).copied())
+                    .collect();
+                others.extend(ways());
+                others.extend(raw[1 - d].get(&line.numbers));
+                self.among(d, i, &others, first, steady == [true; 2], &starts);
+            }
         }
     }
-    // What is left at about the same height was put in the other's place.
-    let mut new: Vec<Group<'a>> = new.into_iter().flatten().collect();
-    for g in left {
-        let far = |h: &Group<'_>| (h.first().height - g.first().height).abs();
-        let near = new
-            .iter()
-            .enumerate()
-            .filter(|(_, h)| h.first().bottom == g.first().bottom && far(h) <= 8.0 * LEVEL)
-            .min_by(|a, b| far(a.1).total_cmp(&far(b.1)))
-            .map(|(n, _)| n);
-        match near {
-            Some(n) => out.replaced.push((g, new.remove(n))),
-            None => out.removed.push(g),
+
+    fn unsure(&mut self, d: usize, pages: &[usize], what: &'static str) {
+        self.found
+            .unsure
+            .extend(pages.iter().map(|&p| (d, p, what)));
+    }
+
+    /// Lines of two pages that say the same: those that stand in the same place are the same ones, then the rest in turn.
+    /// Also those that are left.
+    fn apart(&self, both: [&[usize]; 2]) -> (Vec<(usize, usize)>, [Vec<usize>; 2]) {
+        let at = |d: usize, i: usize| self.lines[d][i].at.origin();
+        let cell = |v: f64| (v / STILL).floor() as i64;
+        let mut cells: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+        for &j in both[1].iter().rev() {
+            let at = at(1, j);
+            cells.entry((cell(at.x), cell(at.y))).or_default().push(j);
+        }
+        let mut pairs = Vec::new();
+        let mut left: Vec<usize> = Vec::new();
+        for &i in both[0] {
+            let (x, y) = (cell(at(0, i).x), cell(at(0, i).y));
+            let around = (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (x + dx, y + dy)));
+            let near = around
+                .filter_map(|c| cells.get(&c).and_then(|all| all.last()).map(|&j| (c, j)))
+                .map(|(c, j)| ((at(1, j) - at(0, i)).hypot(), c))
+                .filter(|(far, _)| *far <= STILL)
+                .min_by(|a, b| a.0.total_cmp(&b.0));
+            match near.and_then(|(_, c)| cells.get_mut(&c)?.pop()) {
+                Some(j) => pairs.push((i, j)),
+                None => left.push(i),
+            }
+        }
+        let mut right: Vec<usize> = cells.into_values().flatten().collect();
+        right.sort_unstable();
+        let both = left.len().min(right.len());
+        pairs.extend(left.drain(..both).zip(right.drain(..both)));
+        (pairs, [left, right])
+    }
+
+    /// A line and the one it was, on pages that are the same.
+    fn pair(&mut self, kind: usize, i: usize, j: usize) {
+        let (a, b) = (&self.lines[0][i], &self.lines[1][j]);
+        if a.counts != b.counts && a.numbers != b.numbers {
+            self.left[0].insert(i);
+            self.left[1].insert(j);
+            return;
+        }
+        match self.stands(a.page, a.at, b.page, b.at) {
+            Some(true) => {}
+            Some(false) => {
+                let moved = self.moved.entry(kind).or_default();
+                moved[0].insert(i);
+                moved[1].insert(j);
+            }
+            None => {
+                self.unsure(0, &[a.page], STANDS);
+                self.unsure(1, &[b.page], STANDS);
+            }
+        }
+        let looks = self.looks([i, j]);
+        self.restyle(kind, [i, j], looks);
+    }
+
+    /// Whether something stands where it did, on pages that are the same: as far from the edges, or from the words around
+    /// it.
+    fn stands(&self, p: usize, a: Rect, q: usize, b: Rect) -> Option<bool> {
+        let sizes = [self.texts[0].pages[p].size, self.texts[1].pages[q].size];
+        if as_far(a, b, sizes)
+            || self.words.strayed([(p, a), (q, b)], [0..0, 0..0], 1) == Some(false)
+        {
+            return Some(true);
+        }
+        (sizes[0] == sizes[1]).then_some(false)
+    }
+
+    /// A line on a page that was laid out anew, and those it can have been.
+    fn among(
+        &mut self,
+        d: usize,
+        i: usize,
+        others: &[usize],
+        kind: usize,
+        steady: bool,
+        starts: &[BTreeSet<&[i64]>; 2],
+    ) {
+        let line = &self.lines[d][i];
+        let other = |j: &usize| &self.lines[1 - d][*j];
+        let way = |j: usize| if d == 0 { [i, j] } else { [j, i] };
+        let counts = |l: &Line| l.counts == line.counts || l.numbers == line.numbers;
+        if !others.iter().map(other).any(counts) {
+            if starts.iter().any(|s| s.len() > 1) {
+                self.unsure(d, &[line.page], ANEW);
+            } else {
+                self.left[d].insert(i);
+                return;
+            }
+        }
+        let size = |d: usize, l: &Line| self.texts[d].pages[l.page].size;
+        let as_it_was = |l: &Line| as_far(l.at, line.at, [size(1 - d, l), size(d, line)]);
+        if !others.iter().map(other).any(as_it_was) {
+            let resized = size(1 - d, other(&others[0])) != size(d, line);
+            if steady && !resized {
+                let moved = self.moved.entry(kind).or_default();
+                let [i, j] = way(others[0]);
+                moved[0].insert(i);
+                moved[1].insert(j);
+            } else {
+                self.unsure(d, &[line.page], STANDS);
+            }
+        }
+        let looks = others.iter().map(|&j| (self.looks(way(j)), j));
+        if let Some((looks, j)) = looks.min_by_key(|(l, _)| l.len()) {
+            self.restyle(kind, way(j), looks);
         }
     }
-    out.added = new;
-    out
-}
 
-/// What most of the page numbers in a group count from.
-fn start(g: &Group<'_>) -> Option<i64> {
-    let mut counts: BTreeMap<i64, usize> = BTreeMap::new();
-    for first in g.lines.iter().filter_map(|l| l.first) {
-        *counts.entry(first).or_default() += 1;
+    fn looks(&self, [i, j]: [usize; 2]) -> BTreeSet<&'static str> {
+        let [old, new] = self.texts;
+        let (a, b) = (self.lines[0][i].words(old), self.lines[1][j].words(new));
+        let both = a.iter().zip(b).enumerate();
+        both.flat_map(|(n, (x, y))| {
+            let next = a.get(n + 1).zip(b.get(n + 1));
+            let next = next.is_some_and(|(x, y)| x.key == y.key);
+            text::looks((old, x), (new, y), next)
+        })
+        .collect()
     }
-    counts
-        .into_iter()
-        .max_by_key(|&(first, n)| (n, first))
-        .map(|(first, _)| first)
-}
 
-/// Whether what is on pages `a` of one document is on the like pages `b` of another, which can have more or fewer
-/// pages: on all of both, on all but the first, on the first few, on every other, and so on.
-pub(super) fn same_pages(
-    a: &BTreeSet<usize>,
-    of_a: usize,
-    b: &BTreeSet<usize>,
-    of_b: usize,
-) -> bool {
-    let turns = |on: &BTreeSet<usize>, pages: usize, from: usize, step: usize| {
-        let mut turns: Vec<bool> = (from..pages)
-            .step_by(step)
-            .map(|p| on.contains(&p))
+    fn restyle(&mut self, kind: usize, [i, j]: [usize; 2], looks: BTreeSet<&'static str>) {
+        if !looks.is_empty() {
+            let (lines, all) = self.restyled.entry(kind).or_default();
+            lines[0].insert(i);
+            lines[1].insert(j);
+            all.extend(looks);
+        }
+    }
+
+    /// Lines as they are reported: every text there is among them, and where each is.
+    fn side(&self, d: usize, lines: &BTreeSet<usize>) -> Option<Side> {
+        let mut all = Side::default();
+        let mut texts = BTreeSet::new();
+        for &i in lines {
+            let one = side(&self.texts[d], self.lines[d][i].words.clone());
+            all.boxes.extend(one.boxes);
+            if texts.insert(one.text.clone()) {
+                if !all.text.is_empty() {
+                    all.text += " | ";
+                }
+                all.text += &one.text;
+            }
+        }
+        (!all.boxes.is_empty()).then_some(all)
+    }
+
+    /// Lines that are in the text now, away from the edge, or were.
+    fn in_the_text(&mut self) {
+        for d in [0, 1] {
+            let kind = [Kind::Added, Kind::Removed][d];
+            let mut words: HashMap<String, Vec<usize>> = HashMap::new();
+            for (n, (_, c)) in self.found.changes.iter().enumerate() {
+                let side = if d == 0 { &c.new } else { &c.old };
+                if let Some(side) = side
+                    .as_ref()
+                    .filter(|_| (c.part, c.kind) == (Part::Words, kind))
+                {
+                    words.entry(side.text.clone()).or_default().push(n);
+                }
+            }
+            let mut gone = HashSet::new();
+            for i in self.left[d].clone() {
+                let line = &self.lines[d][i];
+                let side_of = |c: &Change| if d == 0 { c.new.clone() } else { c.old.clone() };
+                let text = side(&self.texts[d], line.words.clone());
+                let with = self.pages.with(d, line.page);
+                let Some(all) = words.get_mut(&text.text) else {
+                    continue;
+                };
+                let on = |n: &usize| {
+                    let side = side_of(&self.found.changes[*n].1);
+                    side.is_some_and(|s| with.contains(&s.boxes[0].page))
+                };
+                let Some(n) = all.iter().position(on).map(|n| all.swap_remove(n)) else {
+                    continue;
+                };
+                let Some(there) = side_of(&self.found.changes[n].1) else {
+                    continue;
+                };
+                let (page, at) = (there.boxes[0].page, rect(&there.boxes[0]));
+                let (here, other) = ((line.page, line.at), (page, at));
+                let (a, b) = if d == 0 { (here, other) } else { (other, here) };
+                let held = self.pages.held(d, line.page).is_some();
+                self.left[d].remove(&i);
+                gone.insert(n);
+                if !held {
+                    self.unsure(0, &[a.0], ANEW);
+                    self.unsure(1, &[b.0], ANEW);
+                } else if self.stands(a.0, a.1, b.0, b.1) != Some(true) {
+                    let (a, b) = if d == 0 { (text, there) } else { (there, text) };
+                    self.found.add(Part::Running, Kind::Moved, Some(a), Some(b));
+                }
+            }
+            let mut n = 0;
+            self.found.changes.retain(|_| {
+                n += 1;
+                !gone.contains(&(n - 1))
+            });
+        }
+    }
+
+    fn tell(mut self, kinds: &BTreeMap<(bool, &str), [Vec<usize>; 2]>) {
+        self.in_the_text();
+
+        // What is at the other edge now.
+        let mut by: BTreeMap<(usize, &str), Vec<usize>> = BTreeMap::new();
+        for &j in &self.left[1] {
+            let line = &self.lines[1][j];
+            by.entry((line.page, &line.says)).or_default().push(j);
+        }
+        let gone_over = |l: &Line| {
+            let none = |bottom: bool, d: usize| {
+                kinds
+                    .get(&(bottom, &*l.says))
+                    .is_none_or(|k| k[d].is_empty())
+            };
+            none(l.bottom, 1) && none(!l.bottom, 0)
+        };
+        let mut over: BTreeMap<&str, Lines> = BTreeMap::new();
+        for i in self.left[0].clone() {
+            let a = &self.lines[0][i];
+            let across = self.pages.with(0, a.page).iter().find_map(|&q| {
+                let there = by.get_mut(&(q, &a.says))?;
+                let n = there
+                    .iter()
+                    .position(|&j| self.lines[1][j].bottom != a.bottom)?;
+                Some(there.swap_remove(n))
+            });
+            let Some(j) = across else {
+                continue;
+            };
+            let b = &self.lines[1][j];
+            self.left[0].remove(&i);
+            self.left[1].remove(&j);
+            if self.pages.held(0, a.page).is_some() || gone_over(a) {
+                let both = over.entry(&a.says).or_default();
+                both[0].insert(i);
+                both[1].insert(j);
+            } else {
+                self.unsure(0, &[a.page], ANEW);
+                self.unsure(1, &[b.page], ANEW);
+            }
+        }
+        // All of them are there now, if they moved with the edge they are at.
+        for both in over.values_mut() {
+            for d in [0, 1] {
+                let Some(&i) = both[d].first() else {
+                    continue;
+                };
+                if gone_over(&self.lines[0][*both[0].first().unwrap_or(&0)]) {
+                    let all = &kinds[&self.lines[d][i].key()][d];
+                    for i in all {
+                        if self.left[d].remove(i) {
+                            both[d].insert(*i);
+                        }
+                    }
+                }
+            }
+        }
+
+        // What took the place of another.
+        let mut free: BTreeMap<(usize, bool), Vec<usize>> = BTreeMap::new();
+        for &j in &self.left[1] {
+            let line = &self.lines[1][j];
+            free.entry((line.page, line.bottom)).or_default().push(j);
+        }
+        let mut replaced: BTreeMap<[(bool, &str); 2], Lines> = BTreeMap::new();
+        for i in self.left[0].clone() {
+            let a = &self.lines[0][i];
+            let far = |j: usize| {
+                let b = &self.lines[1][j];
+                let down = (a.height - b.height).abs();
+                (down <= PLACE).then(|| (down.round(), (a.at.x0 - b.at.x0).abs()))
+            };
+            let with = self.pages.with(0, a.page).iter();
+            let near = with
+                .flat_map(|&q| {
+                    let there = free.get(&(q, a.bottom)).into_iter().flatten().enumerate();
+                    there.filter_map(move |(n, &j)| Some((far(j)?, (q, n))))
+                })
+                .min_by(|a, b| a.0.0.total_cmp(&b.0.0).then(a.0.1.total_cmp(&b.0.1)));
+            let Some(j) =
+                near.and_then(|(_, (q, n))| Some(free.get_mut(&(q, a.bottom))?.swap_remove(n)))
+            else {
+                continue;
+            };
+            self.left[0].remove(&i);
+            self.left[1].remove(&j);
+            let both = replaced
+                .entry([a.key(), self.lines[1][j].key()])
+                .or_default();
+            both[0].insert(i);
+            both[1].insert(j);
+        }
+        // The same on pages that have no like: there are more of them, or fewer.
+        for d in [0, 1] {
+            let mut by: HashMap<(bool, &str), [(bool, &str); 2]> = HashMap::new();
+            for keys in replaced.keys() {
+                by.entry(keys[d]).or_insert(*keys);
+            }
+            for i in self.left[d].clone() {
+                let line = &self.lines[d][i];
+                let Some(keys) = by.get(&line.key()) else {
+                    continue;
+                };
+                if self.pages.held(d, line.page).is_none()
+                    && let Some(both) = replaced.get_mut(keys)
+                {
+                    self.left[d].remove(&i);
+                    both[d].insert(i);
+                }
+            }
+        }
+
+        let mut told = Vec::new();
+        let mut single: BTreeMap<(usize, (bool, &str)), Lines> = BTreeMap::new();
+        for d in [0, 1] {
+            for &i in &self.left[d] {
+                let lines = single.entry((d, self.lines[d][i].key())).or_default();
+                lines[d].insert(i);
+            }
+        }
+        let none = BTreeSet::new;
+        told.extend(replaced.values().map(|l| (Kind::Replaced, l, none())));
+        told.extend(over.values().map(|l| (Kind::Moved, l, none())));
+        told.extend(self.moved.values().map(|l| (Kind::Moved, l, none())));
+        for ((d, _), lines) in &single {
+            told.push(([Kind::Removed, Kind::Added][*d], lines, none()));
+        }
+        for (lines, looks) in self.restyled.values() {
+            told.push((Kind::Restyled, lines, looks.clone()));
+        }
+        let told: Vec<_> = told
+            .into_iter()
+            .map(|(kind, l, looks)| (kind, self.side(0, &l[0]), self.side(1, &l[1]), looks))
             .collect();
-        turns.dedup();
-        turns
-    };
-    let alike = |from, step| turns(a, of_a, from, step) == turns(b, of_b, from, step);
-    alike(0, 1) || alike(0, 2) && alike(1, 2)
-}
-
-impl Line {
-    /// As many of a group's lines look different enough from each other.
-    pub fn words<'t>(&self, text: &'t Text) -> &'t [Word] {
-        &text.words[self.words.clone()]
+        for (kind, old, new, looks) in told {
+            self.found.add_looks(Part::Running, kind, old, new, looks);
+        }
     }
 }

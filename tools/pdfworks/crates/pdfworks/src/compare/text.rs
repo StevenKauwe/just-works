@@ -14,6 +14,10 @@ const LONG: usize = 20;
 /// pixels the letter's em was drawn at. Of five fonts at 5 to 30 points, moved by parts of a pixel, the furthest was 41 at
 /// 5 points, where this makes 48, then 36 of 41, 30 of 33, 21 of 28, 18 of 24, 12 of 19 and, at 30 points, 10 of 14.
 const LOOKS: (f64, f64) = (8.0, 400.0);
+/// How far the colours of two numbers may be off, of 255.
+const INK: u8 = 8;
+/// How much wider letters can be drawn for their size, or how far turned, in parts of their width, and be the same.
+const WIDER: f64 = 0.06;
 /// How much more may show beside the letters of one of two words, in square ems: this and half of what does. Moved by
 /// parts of a pixel, plain words have nothing there at any size from 5 points; underlines and edges of colour were up to
 /// 0.4 of themselves off, and more where they come to lie outside the word's box. A dot of one point beside letters of
@@ -33,7 +37,6 @@ pub(super) struct Sheet {
     pub paper: Option<[u8; 3]>,
     pub unread: BTreeSet<Unsearchable>,
     pub lost: BTreeSet<&'static str>,
-    pub blank: bool,
 }
 
 /// Reads every page, as many at once as `together`.
@@ -60,7 +63,6 @@ pub(super) fn read(doc: &Document, drawn: bool, together: usize) -> Result<Text,
                 paper: page.paper,
                 unread: page.unread,
                 lost: page.lost,
-                blank: page.words.is_empty() && page.figures.is_empty(),
             });
             text.glyphs.extend(page.glyphs);
             text.figures.extend(page.figures);
@@ -174,6 +176,14 @@ pub(super) fn looks(
     if (a.size - b.size).abs() > 0.1 + 0.02 * a.size.max(b.size) {
         out.insert("size");
     }
+    // Letters drawn another way round, or wider.
+    let (x, y) = (a.along.hypot(), b.along.hypot());
+    if (x - y).abs() > WIDER * x.max(y) {
+        out.insert("size");
+    }
+    if (a.along / x.max(1e-9) - b.along / y.max(1e-9)).hypot() > WIDER || a.mirrored != b.mirrored {
+        out.insert("turned");
+    }
     let (x, y) = (&old.glyphs[a.glyphs.clone()], &new.glyphs[b.glyphs.clone()]);
     // A word put together from two lines has lost the hyphen's shape on one side.
     let whole = a.rest.is_empty() && b.rest.is_empty();
@@ -190,6 +200,21 @@ pub(super) fn looks(
             > most
     };
     let marked = |x: f64, y: f64| (x - y).abs() > BESIDE.0 + BESIDE.1 * x.max(y);
+    // Two numbers that count pages have other digits, so only what they are filled with can be held against each other.
+    if a.key != b.key {
+        out.remove("shape");
+        let ink = |all: &[Glyph]| all.first().and_then(|g| g.ink);
+        let (from, to) = (ink(x), ink(y));
+        let one = x.iter().all(|g| g.ink == from) && y.iter().all(|g| g.ink == to);
+        let like = match (from, to) {
+            (Some(x), Some(y)) => x.iter().zip(y).all(|(x, y)| x.abs_diff(y) <= INK),
+            (x, y) => x == y,
+        };
+        if !one || !like || marked(a.beside, b.beside) {
+            out.insert("colour");
+        }
+        return out;
+    }
     // Colours are compared like with like.
     if whole && out.is_empty() {
         let spaces = match (next, &a.space, &b.space) {

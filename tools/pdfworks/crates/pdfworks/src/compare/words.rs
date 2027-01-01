@@ -1,6 +1,7 @@
 //! The words of both documents outside their running lines: which of the one are which of the other, and what that leaves.
 use super::diff::{self, Run};
 use super::figure::Figure;
+use super::pages::Pages;
 use super::text::{self, Text};
 use super::{Found, Kind, Part, Side, page, side};
 use hayro::kurbo::{Rect, Vec2};
@@ -170,6 +171,40 @@ impl<'a> Words<'a> {
         }
     }
 
+    /// Which pages are which, by the words on them.
+    pub fn pages(&self) -> Pages {
+        let page = |d: usize, i: usize| self.word(d, i).page;
+        let on = |runs: &[Run]| {
+            let mut out: Vec<(usize, usize, usize)> = Vec::new();
+            for run in runs {
+                for n in 0..run.len {
+                    let (p, q) = (page(0, run.old + n), page(1, run.new + n));
+                    match out.last_mut().filter(|last| (last.0, last.1) == (p, q)) {
+                        Some(last) => last.2 += 1,
+                        None => out.push((p, q, 1)),
+                    }
+                }
+            }
+            out
+        };
+        let counts = [0, 1].map(|d| self.texts[d].pages.len());
+        Pages::new(counts, &on(&self.runs), &on(&self.moved))
+    }
+
+    /// Whether a page has words that aren't in running lines.
+    pub fn any(&self, d: usize, page: usize) -> bool {
+        !self.on(d, page).is_empty()
+    }
+
+    /// How many words of the new document come before a page, to the last one that is in both.
+    pub fn reached(&self, d: usize, page: usize) -> usize {
+        let start = self.on(d, page).start;
+        let from = |r: &Run| if d == 0 { r.old } else { r.new };
+        let before = self.runs.partition_point(|r| from(r) < start);
+        let last = before.checked_sub(1).map(|n| &self.runs[n]);
+        last.map_or(0, |r| r.new + r.len.min(start - from(r)))
+    }
+
     fn word(&self, d: usize, i: usize) -> &page::Word {
         &self.texts[d].words[self.bodies[d][i]]
     }
@@ -233,7 +268,15 @@ impl<'a> Words<'a> {
         if known < least {
             return None;
         }
-        let middle = shifts.get(shifts.len() / 2).copied()?;
+        if shifts.is_empty() {
+            return None;
+        }
+        let half = |of: fn(&Vec2) -> f64| {
+            let mut all: Vec<f64> = shifts.iter().map(of).collect();
+            let half = all.len() / 2;
+            *all.select_nth_unstable_by(half, f64::total_cmp).1
+        };
+        let middle = Vec2::new(half(|s| s.x), half(|s| s.y));
         let as_one = shifts
             .iter()
             .filter(|s| (**s - middle).hypot() <= STILL / 2.0);

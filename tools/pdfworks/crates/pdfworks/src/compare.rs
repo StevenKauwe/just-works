@@ -7,6 +7,7 @@ mod diff;
 mod figure;
 mod marked;
 mod page;
+mod pages;
 mod running;
 mod shown;
 mod text;
@@ -14,14 +15,12 @@ mod words;
 
 use crate::{Area, Document, Error, Unsearchable, shrink};
 use hayro::kurbo::Rect;
-use running::{Group, same_pages};
+use pages::{On, Pages};
 use serde::Serialize;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use text::Text;
 use words::Words;
 
-/// A running line is held against this many of those that say the same.
-const WAYS: usize = 8;
 /// Colours of paper this far apart, of 255, are the same.
 const PAPER: u8 = 4;
 /// What comparing two PDFs comes to.
@@ -70,8 +69,8 @@ pub enum Part {
 pub struct Change {
     pub kind: Kind,
     pub part: Part,
-    /// How words look different: `size`, `shape` (another font, or letters that are drawn as others), `colour` (or
-    /// something over, under or through them) and `shows` (they can be seen in only one of the two).
+    /// How words look different: `size`, `turned`, `shape` (another font, or letters that are drawn as others), `colour`
+    /// (or something over, under or through them) and `shows` (they can be seen in only one of the two).
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     pub looks: BTreeSet<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -83,7 +82,8 @@ pub struct Change {
 /// One document's side of a difference.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Side {
-    /// Its words. Empty for anything else.
+    /// Its words. Empty for anything else. If running lines differ from page to page, as page numbers do, each of them
+    /// once, with ` | ` between.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub text: String,
     /// Where it is, a box for each line.
@@ -147,9 +147,10 @@ impl Document {
         let words = Words::new(&texts, &bodies);
         let mut found = Found::default();
         words.changes(&mut found);
-        running_changes(&texts, &lines, &mut found);
-        shown::changes(docs, &texts, &words, &mut found)?;
-        page_changes(&texts, &mut found);
+        let pages = words.pages();
+        running::changes(&texts, &lines, &words, &pages, &mut found);
+        shown::changes(docs, &texts, &words, &pages, &mut found)?;
+        page_changes(&texts, &words, &pages, &mut found);
         for (d, page, what) in &found.unsure {
             texts[*d].pages[*page].lost.insert(what);
         }
@@ -290,115 +291,62 @@ fn rect(a: &Area) -> Rect {
     Rect::from_origin_size((a.x, a.y), (a.width, a.height))
 }
 
-fn running_changes(texts: &[Text; 2], lines: &[Vec<running::Line>; 2], found: &mut Found) {
-    let sides = |d: usize, g: &Group<'_>| -> Side {
-        let text = &texts[d];
-        let mut all = side(text, g.first().words.clone());
-        for line in &g.lines[1..] {
-            all.boxes.extend(side(text, line.words.clone()).boxes);
-        }
-        all
-    };
-    let compared = running::compare(lines, [texts[0].pages.len(), texts[1].pages.len()]);
-    for (elsewhere, old, new) in &compared.both {
-        if *elsewhere {
-            found.add(
-                Part::Running,
-                Kind::Moved,
-                Some(sides(0, old)),
-                Some(sides(1, new)),
-            );
-        }
-        // Each line must look like one of the few ways the other document has.
-        let looks = |line: &running::Line, by: usize, like: &Group<'_>| {
-            let way = |other: &&running::Line| {
-                let words = line
-                    .words(&texts[by])
-                    .iter()
-                    .zip(other.words(&texts[1 - by]));
-                words
-                    .filter(|(a, b)| a.key == b.key)
-                    .flat_map(|(a, b)| text::looks((&texts[by], a), (&texts[1 - by], b), false))
-                    .collect::<BTreeSet<_>>()
-            };
-            let near = like.lines.iter().step_by(like.lines.len() / WAYS + 1);
-            near.chain(like.lines.last())
-                .map(way)
-                .min_by_key(BTreeSet::len)
-                .unwrap_or_default()
-        };
-        let mut all = BTreeSet::new();
-        for (d, here, there) in [(0, old, new), (1, new, old)] {
-            here.lines
-                .iter()
-                .for_each(|l| all.extend(looks(l, d, there)));
-        }
-        if !all.is_empty() {
-            let (old, new) = (Some(sides(0, old)), Some(sides(1, new)));
-            found.add_looks(Part::Running, Kind::Restyled, old, new, all);
-        }
-    }
-    for (old, new) in &compared.replaced {
-        let (old, new) = (Some(sides(0, old)), Some(sides(1, new)));
-        found.add(Part::Running, Kind::Replaced, old, new);
-    }
-    // A table's head, say, that came back on every page and is in the text now, or the other way.
-    let mut elsewhere = |text: &str, kind: Kind| {
-        let same = |c: &Change| {
-            let side = if kind == Kind::Added { &c.new } else { &c.old };
-            (c.part, c.kind) == (Part::Words, kind) && side.as_ref().is_some_and(|s| s.text == text)
-        };
-        let before = found.changes.len();
-        found.changes.retain(|(_, c)| !same(c));
-        found.changes.len() < before
-    };
-    let mut left = Vec::new();
-    for g in &compared.removed {
-        let side = sides(0, g);
-        if !elsewhere(&side.text, Kind::Added) {
-            left.push((Kind::Removed, Some(side), None));
-        }
-    }
-    for g in &compared.added {
-        let side = sides(1, g);
-        if !elsewhere(&side.text, Kind::Removed) {
-            left.push((Kind::Added, None, Some(side)));
-        }
-    }
-    for (kind, old, new) in left {
-        found.add(Part::Running, kind, old, new);
-    }
-}
-
 /// Blank pages and the paper's colour.
-fn page_changes(texts: &[Text; 2], found: &mut Found) {
+fn page_changes(texts: &[Text; 2], words: &Words<'_>, pages: &Pages, found: &mut Found) {
     let whole = |d: usize, page: usize| {
         let (w, h) = texts[d].pages[page].size;
         area(page, Rect::new(0.0, 0.0, w.into(), h.into()))
     };
-    let blank = [0, 1].map(|d| -> Vec<Area> {
-        let pages = texts[d].pages.iter().enumerate();
-        let blank = pages.filter(|(_, p)| p.blank && p.lost.is_empty());
-        blank.map(|(i, _)| whole(d, i)).collect()
+    // Pages with nothing of their own, by the words they come after.
+    let mut often: HashMap<u64, usize> = HashMap::new();
+    for text in texts {
+        let on: BTreeSet<_> = text.figures.iter().map(|f| (f.hash, f.page)).collect();
+        let mut here: HashMap<u64, usize> = HashMap::new();
+        on.iter().for_each(|f| *here.entry(f.0).or_default() += 1);
+        for (hash, n) in here {
+            let most = often.entry(hash).or_default();
+            *most = n.max(*most);
+        }
+    }
+    let mut blank = [0, 1].map(|d| -> BTreeMap<usize, Vec<Area>> {
+        let text = &texts[d];
+        let mut own: Vec<bool> = text.pages.iter().map(|p| !p.lost.is_empty()).collect();
+        let once = text.figures.iter().filter(|f| often[&f.hash] < 2);
+        once.for_each(|f| own[f.page] = true);
+        let mut blank: BTreeMap<usize, Vec<Area>> = BTreeMap::new();
+        for page in (0..own.len()).filter(|&p| !own[p] && !words.any(d, p)) {
+            let after = words.reached(d, page);
+            blank.entry(after).or_default().push(whole(d, page));
+        }
+        blank
     });
+    for (after, old) in &mut blank[0].clone() {
+        // As many of both after the same words are the same.
+        let new = blank[1].entry(*after).or_default();
+        let both = old.len().min(new.len());
+        new.drain(..both);
+        blank[0].insert(*after, old.split_off(both));
+    }
     let side = |boxes: &[Area]| {
         (!boxes.is_empty()).then(|| Side {
             text: String::new(),
             boxes: boxes.to_vec(),
         })
     };
-    if blank[0].len() != blank[1].len() {
-        let kind = if blank[0].len() < blank[1].len() {
-            Kind::Added
-        } else {
-            Kind::Removed
-        };
-        found.add(Part::Page, kind, side(&blank[0]), side(&blank[1]));
+    let [old, new] = blank.map(|b| side(&b.into_values().flatten().collect::<Vec<_>>()));
+    let kind = match (&old, &new) {
+        (Some(_), Some(_)) => Some(Kind::Moved),
+        (Some(_), None) => Some(Kind::Removed),
+        (None, Some(_)) => Some(Kind::Added),
+        (None, None) => None,
+    };
+    if let Some(kind) = kind {
+        found.add(Part::Page, kind, old, new);
     }
 
     // Every colour of paper, as the first like it.
     let mut colors: Vec<[u8; 3]> = Vec::new();
-    let pages = [0, 1].map(|d| -> Vec<Option<usize>> {
+    let on_paper = [0, 1].map(|d| -> Vec<Option<usize>> {
         let papers = texts[d].pages.iter().map(|p| p.paper);
         papers
             .map(|paper| {
@@ -418,17 +366,20 @@ fn page_changes(texts: &[Text; 2], found: &mut Found) {
         return;
     }
     for color in 0..colors.len() {
-        let on = |d: usize| -> BTreeSet<usize> {
-            (0..pages[d].len())
-                .filter(|&p| pages[d][p] == Some(color))
-                .collect()
-        };
-        let (a, b) = (on(0), on(1));
-        if !same_pages(&a, pages[0].len(), &b, pages[1].len()) {
-            let areas = |d: usize, on: &BTreeSet<usize>| {
-                side(&on.iter().map(|&p| whole(d, p)).collect::<Vec<_>>())
-            };
-            let (a, b) = (areas(0, &a), areas(1, &b));
+        let on = [0, 1].map(|d| -> On {
+            let all = on_paper[d].iter().enumerate();
+            let these = all.filter(|(_, c)| **c == Some(color));
+            these.map(|(p, _)| (p, 1)).collect()
+        });
+        let checked = pages.check([&on[0], &on[1]]);
+        let what = "whether pages have the paper they had, since the text is laid out anew";
+        for d in [0, 1] {
+            let unsure = checked.unsure[d].iter();
+            found.unsure.extend(unsure.map(|&p| (d, p, what)));
+        }
+        if checked.wrong.iter().any(|w| !w.is_empty()) {
+            let areas = |d: usize| side(&on[d].keys().map(|&p| whole(d, p)).collect::<Vec<_>>());
+            let (a, b) = (areas(0), areas(1));
             let kind = match (&a, &b) {
                 (None, _) => Kind::Added,
                 (_, None) => Kind::Removed,

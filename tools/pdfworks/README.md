@@ -345,10 +345,12 @@ paragraph pushed to the next page, a line broken elsewhere or another page size 
    broken by a hyphen at the end of a line is put together. Text that was taken out, put in or replaced is given with
    its page and boxes on both sides, and eight words or more that turn up elsewhere are `moved`.
 2. **Headers, footers and page numbers** are found by their repeating near the edge of the pages and compared on their
-   own. One that lands on other pages because the text got longer is no difference; one that says something else is a
-   single difference for all its pages.
-3. **How each letter looks** is compared too: its outline, size and colour, what is around it, and whether it can be
-   seen at all. So a word that was struck through, covered, turned white, or drawn as another letter than the file
+   own, page by page: the text on the pages says which page is which now, and each line has to be there as often as it
+   was, in the same place. One that lands on other pages because the text got longer is no difference; one that says
+   something else is a single difference for all its pages. A number is a page number only if it goes up with the pages,
+   on three of them or more.
+3. **How each letter looks** is compared too: its outline, size, direction and colour, what is around it, and whether it
+   can be seen at all. So a word that was struck through, covered, turned white, or drawn as another letter than the file
    claims is `restyled`.
 4. **Everything else that shows** (pictures, stamps, signatures, drawings, rules) is found in the drawn pages as what is
    left beside the words. Each is matched with its like, and drawn again at twice the resolution if they aren't the
@@ -384,6 +386,10 @@ pixel in any 16 × 16 was off by more than 16 of 255; three that are off by more
   differences that aren't there. Right-to-left text is compared well but shown with its letters reversed.
 - **Where words stand** is only checked against the lines around them. A whole column or page that shifts isn't
   reported. When the text around a picture is laid out anew, where the picture stands is listed in `not_compared`.
+- **Headers and footers of text laid out anew** can't always be held against one page. If a header is now on pages where
+  either answer is possible, `not_compared` says so. A line that is there only once is compared as text, so in a document
+  of two or three pages that is laid out anew it can count as moved.
+- **The font of a page number** is only compared if the other document has the same number.
 - **Another font for most of the words is one difference**, and can hide a single letter that was redrawn among them.
 - **A hyphen at the end of a line is taken for a broken word,** so "re-sign" broken there equals "resign". A word broken
   without a hyphen is a difference.

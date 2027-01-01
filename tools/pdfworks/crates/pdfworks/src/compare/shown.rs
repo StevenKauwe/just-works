@@ -1,13 +1,13 @@
 //! The figures of both documents: which of the one are which of the other, and what that leaves.
 use super::figure::{self, Again, Figure};
-use super::running::same_pages;
+use super::pages::{On, Pages};
 use super::text::{Text, batches};
 use super::words::{STILL, Words};
 use super::{Change, Found, Kind, Part, Side, area, diff, rect};
 use crate::{Area, Document, Error};
 use hayro::kurbo::Rect;
 use rayon::prelude::*;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 /// A figure with this many words or more between where it was and where it is, was moved, even if the text around it is
 /// laid out anew.
@@ -35,9 +35,12 @@ impl Shown<'_> {
             boxes: all.map(|f| area(f.page, f.at)).collect(),
         }
     }
-    fn pages(&self) -> BTreeSet<usize> {
-        let again = self.again.iter().map(|f| f.page);
-        again.chain([self.first.page]).collect()
+    /// How often it is on each page.
+    fn on(&self) -> On {
+        let mut on = On::from([(self.first.page, 1)]);
+        let again = self.again.iter();
+        again.for_each(|f| *on.entry(f.page).or_default() += 1);
+        on
     }
 }
 
@@ -64,6 +67,7 @@ pub(super) fn changes(
     docs: [&Document; 2],
     texts: &[Text; 2],
     words: &Words<'_>,
+    pages: &Pages,
     found: &mut Found,
 ) -> Result<(), Error> {
     let [old, new] = [shown(&texts[0]), shown(&texts[1])];
@@ -91,10 +95,10 @@ pub(super) fn changes(
     let left: Vec<usize> = (0..a.len()).filter(|&i| pair[i].is_none()).collect();
     let free: Vec<usize> = (0..b.len()).filter(|&j| !had[j]).collect();
     let most = NEAR.min(MOST_TRIED / left.len().max(1));
-    let pages: Vec<&[usize]> = left
+    let by_page: Vec<&[usize]> = left
         .chunk_by(|&i, &n| old[i].first.page == old[n].first.page)
         .collect();
-    let costs: Vec<f64> = pages
+    let costs: Vec<f64> = by_page
         .iter()
         .map(|on| figure::cost(texts[0].pages[old[on[0]].first.page].size))
         .collect();
@@ -116,7 +120,7 @@ pub(super) fn changes(
     };
     let mut tried = Vec::with_capacity(left.len());
     for some in batches(&costs, rayon::current_num_threads()) {
-        let some: Vec<_> = pages[some]
+        let some: Vec<_> = by_page[some]
             .par_iter()
             .map(|on| try_page(on))
             .collect::<Result<_, Error>>()?;
@@ -179,7 +183,6 @@ pub(super) fn changes(
     let gone: HashSet<usize> = replaced.iter().map(|r| r.0).collect();
     let pairs: Vec<(usize, usize)> = (0..a.len()).filter_map(|i| Some((i, pair[i]?))).collect();
     let in_order: HashSet<usize> = diff::rising(&pairs).into_iter().map(|p| p.0).collect();
-    let counts = [texts[0].pages.len(), texts[1].pages.len()];
     for &(i, j) in &pairs {
         let (f, g) = (&old[i], &new[j]);
         let (p, q) = (f.first, g.first);
@@ -209,7 +212,14 @@ pub(super) fn changes(
                 }
             }
         } else {
-            let same = same_pages(&f.pages(), counts[0], &g.pages(), counts[1]);
+            let on = [f.on(), g.on()];
+            let checked = pages.check([&on[0], &on[1]]);
+            let same = checked.wrong.iter().all(Vec::is_empty);
+            let what = "whether a figure is on the right pages, since the text is laid out anew";
+            for (d, unsure) in checked.unsure.iter().enumerate() {
+                let unsure = unsure.iter().filter(|_| same);
+                found.unsure.extend(unsure.map(|&p| (d, p, what)));
+            }
             if same && !as_far && resized {
                 unsure(found);
             }
@@ -232,7 +242,7 @@ pub(super) fn changes(
 
 /// Whether something is as far from the left or the right edge or the middle of its page as it was, and from the top, the
 /// bottom or the middle.
-fn as_far(a: Rect, b: Rect, sizes: [(f32, f32); 2]) -> bool {
+pub(super) fn as_far(a: Rect, b: Rect, sizes: [(f32, f32); 2]) -> bool {
     let near = |a: (f64, f64), b: (f64, f64), wide: [f32; 2]| {
         let more = f64::from(wide[1]) - f64::from(wide[0]);
         let by = [

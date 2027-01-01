@@ -160,7 +160,7 @@ function pagesOf(side) {
 
 const KINDS = { added: 'Added', removed: 'Removed', replaced: 'Replaced', moved: 'Moved', restyled: 'Looks different' };
 const PARTS = { running: 'header or footer', figure: 'a picture or drawing', page: 'blank pages', paper: 'colour of the paper' };
-const LOOKS = { size: 'size', shape: 'letters or font', colour: 'colour, or something over it', shows: 'seen in only one of the two' };
+const LOOKS = { size: 'size', turned: 'turned another way', shape: 'letters or font', colour: 'colour, or something over it', shows: 'seen in only one of the two' };
 
 // One difference, in a line: what happened, where, and the words.
 function changeLine(change) {
