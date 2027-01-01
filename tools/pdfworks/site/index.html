@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PDFWorks</title>
-<meta name="description" content="Read the text of a PDF, see its pages, make it smaller, and redact it for real. Runs in your browser.">
+<meta name="description" content="Read the text of a PDF, see its pages, make it smaller, redact it for real, and compare two versions. Runs in your browser.">
 <link rel="icon" href="data:,">
 <style>
   :root {
@@ -103,6 +103,14 @@
   .job textarea { width: 100%; padding: .5rem .6rem; border: 1px solid var(--line); border-radius: .5rem; background: var(--bg); color: var(--text); font: inherit; resize: vertical; }
   .job :is(textarea, input, select):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
   .job .check { display: flex; gap: .5rem; align-items: baseline; }
+  .job label:has([type="file"]) { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem; min-width: 0; }
+  .job [type="file"] { max-width: 100%; font: inherit; }
+  #changes { margin: 0; padding-left: 1.75rem; max-height: 24rem; overflow: auto; font-size: .9rem; }
+  #changes:empty { display: none; }
+  #changes li { padding: .2rem 0; overflow-wrap: anywhere; }
+  #changes :is(del, ins, span) { display: block; }
+  #changes del { color: var(--muted); }
+  #changes ins { text-decoration: none; font-weight: 600; }
   a.button { text-decoration: none; }
   .button[hidden] { display: none; }
 
@@ -184,7 +192,7 @@
 <div class="page">
   <header>
     <h1>PDFWorks</h1>
-    <p>Read the text of each page of a PDF, see its pages, make it smaller, and take words and places out of it for good. It all runs in your browser, in WebAssembly: your PDF never leaves this device.</p>
+    <p>Read the text of each page of a PDF, see its pages, make it smaller, take words and places out of it for good, and see what is different in a newer version. It all runs in your browser, in WebAssembly: your PDF never leaves this device.</p>
   </header>
 
   <main>
@@ -233,6 +241,18 @@
         <a class="button" id="save" hidden>Download the redacted PDF</a>
       </div>
       <p id="outcome" role="status" aria-live="polite"></p>
+    </form>
+
+    <form id="compare" class="job" hidden>
+      <h2>Compare</h2>
+      <p>Choose a newer version of this PDF to see what is different in it. Text is followed wherever it went, so a paragraph that moved to the next page is no difference. Pictures, stamps and drawings are compared by how they look.</p>
+      <div class="bar">
+        <label>Newer version<input id="newer" type="file" accept=".pdf,application/pdf"></label>
+        <button class="button" id="hold" type="submit">Compare the two</button>
+        <a class="button" id="marked" hidden>Download the marked PDF</a>
+      </div>
+      <p id="verdict" role="status" aria-live="polite"></p>
+      <ol id="changes" aria-label="Differences"></ol>
     </form>
 
     <ol id="results" aria-label="Pages"></ol>

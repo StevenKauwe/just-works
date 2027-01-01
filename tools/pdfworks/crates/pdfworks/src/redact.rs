@@ -6,23 +6,18 @@
 //! only if every one of its letters shows in the picture and none touches a box, so text that was hidden, covered,
 //! clipped or drawn in the paper's colour doesn't come along either.
 use crate::output::{self, Word};
+use crate::pixels;
 use crate::text::{self, Drawn, Gap, Ink, Placed};
 use crate::{Document, Error, Unsearchable};
-use hayro::hayro_interpret::{InterpreterSettings, InterpreterWarning, TransformExt};
-use hayro::kurbo::{Affine, PathEl, Point, Rect, Shape, Vec2};
-use hayro::vello_cpu::color::palette::css::WHITE;
-use hayro::{PixmapSettings, RenderCache, RenderSettings};
+use hayro::hayro_interpret::TransformExt;
+use hayro::kurbo::{Affine, Point, Rect, Vec2};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::{Arc, Mutex};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 /// The resolutions [`Redaction::dpi`] takes.
 pub const DPI: std::ops::RangeInclusive<u32> = 72..=600;
-/// The most pixels on a page: a larger page is drawn at a lower resolution, which the report gives.
-const MAX_PIXELS: f64 = 40e6;
-const MAX_PIXEL_SIDE: f64 = 16384.0;
 
 /// The part of the em a letter's box covers, up and down from the baseline. The box is the same for every letter of a
 /// font, so its height doesn't say which letters were there; one that reaches further has its own shape added.
@@ -199,65 +194,17 @@ impl Document {
         let size = self.size(index)?;
         let page = self.page(index)?;
         let (w, h) = (f64::from(size.0), f64::from(size.1));
-        let scale = (f64::from(redaction.dpi) / 72.0)
-            .min((MAX_PIXELS / (w * h)).sqrt())
-            .min(MAX_PIXEL_SIDE / w.max(h));
+        let scale = pixels::scale(size, redaction.dpi.into());
         if w * scale < 1.0 || h * scale < 1.0 {
             return Err(Error::Thin { index });
         }
 
-        let warnings = Arc::new(Mutex::new(BTreeSet::new()));
-        let sink = warnings.clone();
-        let pixmap = hayro::render(
-            page,
-            &RenderCache::new(),
-            &InterpreterSettings {
-                warning_sink: Arc::new(move |w| {
-                    let what = match w {
-                        InterpreterWarning::UnsupportedFont => "text in a font that can't be read",
-                        InterpreterWarning::ImageDecodeFailure => "a picture that can't be decoded",
-                        InterpreterWarning::UnresolvedAnnotationAppearance => {
-                            "an annotation or form field without a drawing of its own"
-                        }
-                        _ => "something this reader doesn't know",
-                    };
-                    if let Ok(mut all) = sink.lock() {
-                        all.insert(what);
-                    }
-                }),
-                ..Default::default()
-            },
-            // Hinting and the glyph cache both move letters by part of a pixel, and the words are checked against where
-            // they really are.
-            &RenderSettings {
-                hinting: false,
-                glyph_caching: false,
-                ..Default::default()
-            },
-            &PixmapSettings {
-                x_scale: scale as f32,
-                y_scale: scale as f32,
-                bg_color: WHITE,
-            },
-        );
-        let mut picture = Pixels {
-            width: pixmap.width().into(),
-            height: pixmap.height().into(),
-            // On an opaque white background premultiplied RGBA is plain RGBA: drop the alpha.
-            rgb: pixmap
-                .data_as_u8_slice()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .flat_map(|p| [p[0], p[1], p[2]])
-                .collect(),
-        };
-        drop(pixmap);
-
+        let (mut picture, not_drawn) = pixels::draw(page, scale);
         let to_pixels = Affine::scale(scale) * page.initial_transform(true).to_kurbo();
         let Drawn {
             glyphs,
             unsearchable,
+            ..
         } = text::read(page, self.pdf.xref(), to_pixels);
         let shown: Vec<bool> = glyphs.iter().map(|g| picture.shows(g)).collect();
 
@@ -306,7 +253,6 @@ impl Document {
             picture.blacken(*area);
         }
         let words: Vec<Word> = words.iter().map(|w| word(&glyphs, w)).collect();
-        let not_drawn = warnings.lock().map(|w| w.clone()).unwrap_or_default();
         let report = PageReport {
             dpi: scale * 72.0,
             boxes: areas
@@ -329,6 +275,7 @@ impl Document {
                 size,
                 picture: output::encode(picture.width, picture.height, picture.rgb)?,
                 words,
+                over: Vec::new(),
             },
             report,
             found,
@@ -807,130 +754,4 @@ fn word(glyphs: &[Placed], word: &[usize]) -> Word {
         end: whole(last.end),
         size: (first.up.hypot().round() as i32).max(1),
     }
-}
-
-/// A page as drawn.
-struct Pixels {
-    width: u32,
-    height: u32,
-    rgb: Vec<u8>,
-}
-
-impl Pixels {
-    /// The whole pixels a box touches.
-    fn whole(&self, r: Rect) -> Rect {
-        r.expand().intersect(Rect::new(
-            0.0,
-            0.0,
-            f64::from(self.width),
-            f64::from(self.height),
-        ))
-    }
-
-    fn at(&self, x: usize, y: usize) -> [u8; 3] {
-        let i = (y * self.width as usize + x) * 3;
-        [self.rgb[i], self.rgb[i + 1], self.rgb[i + 2]]
-    }
-
-    fn blacken(&mut self, area: Rect) {
-        for y in area.y0 as usize..area.y1 as usize {
-            let row = y * self.width as usize;
-            self.rgb[(row + area.x0 as usize) * 3..(row + area.x1 as usize) * 3].fill(0);
-        }
-    }
-
-    /// Whether the picture shows this letter: the pixels inside its outline have its colour, and the ones around it
-    /// don't. False for anything less certain (partly covered or cut off, very faint, stroked, a pattern).
-    fn shows(&self, g: &Placed) -> bool {
-        let Ink::Filled(outline, color) = &g.ink else {
-            return false;
-        };
-        let around = outline.bounding_box().expand().inflate(3.0, 3.0);
-        let window = self.whole(around);
-        let inner = outline.bounding_box();
-        if !inner.is_finite() || self.whole(inner.expand()) != inner.expand() {
-            return false;
-        }
-        let (x0, y0) = (window.x0 as usize, window.y0 as usize);
-        let (w, h) = (window.width() as usize, window.height() as usize);
-        let inside = inside(outline, window.origin(), w, h);
-        let differs = |a: [u8; 3], b: [u8; 3]| {
-            (0..3)
-                .map(|c| a[c].abs_diff(b[c]))
-                .max()
-                .unwrap_or_default()
-        };
-
-        // Around the letter, but not next to it, where its edge is blended in.
-        let mut paper: [Vec<u8>; 3] = Default::default();
-        let mut outside = Vec::new();
-        let mut letter = Vec::new();
-        for y in 0..h {
-            for x in 0..w {
-                let pixel = self.at(x0 + x, y0 + y);
-                if inside[y * w + x] {
-                    letter.push(pixel);
-                    continue;
-                }
-                let beside = (y.saturating_sub(1)..=(y + 1).min(h - 1))
-                    .any(|j| (x.saturating_sub(1)..=(x + 1).min(w - 1)).any(|i| inside[j * w + i]));
-                if !beside {
-                    outside.push(pixel);
-                    (0..3).for_each(|c| paper[c].push(pixel[c]));
-                }
-            }
-        }
-        if letter.is_empty() || outside.is_empty() {
-            return false;
-        }
-        let middle = outside.len() / 2;
-        let paper = paper.map(|mut all| *all.select_nth_unstable(middle).1);
-        let contrast = differs(*color, paper);
-        let inked = |p: &&[u8; 3]| f64::from(differs(**p, *color)) < 0.6 * f64::from(contrast);
-        contrast >= 24
-            && letter.iter().filter(inked).count() * 4 >= letter.len() * 3
-            && outside.iter().filter(inked).count() * 2 <= outside.len()
-    }
-}
-
-/// Which pixels of a `w` × `h` window at `origin` have their centre inside `outline`.
-fn inside(outline: &hayro::kurbo::BezPath, origin: Point, w: usize, h: usize) -> Vec<bool> {
-    // How the winding number changes at each pixel, going right.
-    let mut turns = vec![0i32; (w + 1) * h];
-    let mut edge = |a: Point, b: Point| {
-        let (top, bottom, turn) = if a.y < b.y { (a, b, 1) } else { (b, a, -1) };
-        let first = (top.y - origin.y - 0.5).ceil().max(0.0) as usize;
-        let end = ((bottom.y - origin.y - 0.5).ceil().max(0.0) as usize).min(h);
-        for row in first..end {
-            let y = row as f64 + 0.5 + origin.y;
-            let x = top.x + (y - top.y) / (bottom.y - top.y) * (bottom.x - top.x);
-            let column = ((x - origin.x - 0.5).ceil().max(0.0) as usize).min(w);
-            turns[row * (w + 1) + column] += turn;
-        }
-    };
-    let (mut start, mut last) = (Point::ZERO, Point::ZERO);
-    hayro::kurbo::flatten(outline, 0.1, |el| match el {
-        PathEl::MoveTo(p) => {
-            edge(last, start);
-            (start, last) = (p, p);
-        }
-        PathEl::LineTo(p) => {
-            edge(last, p);
-            last = p;
-        }
-        _ => {
-            edge(last, start);
-            last = start;
-        }
-    });
-    edge(last, start);
-    turns
-        .chunks(w + 1)
-        .flat_map(|row| {
-            row[..w].iter().scan(0, |winding, turn| {
-                *winding += turn;
-                Some(*winding != 0)
-            })
-        })
-        .collect()
 }

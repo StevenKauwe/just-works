@@ -1,10 +1,12 @@
-//! Writes the redacted PDF from nothing but pixels and words: each page is one picture with its words, invisible, on
+//! Writes a PDF from nothing but pixels and words: each page is one picture with its words, invisible, on
 //! top. No object, stream, name or number of the original file is passed in here, so none can come out.
 //!
 //! The words use an embedded font made here ([`blank_font`]) whose one glyph is blank and an em wide, so any alphabet
-//! costs half a kilobyte; its ToUnicode map says which character each two-byte code stands for.
+//! costs half a kilobyte; its ToUnicode map says which character each two-byte code stands for. What is drawn
+//! over the pictures is for marked pages only.
 use crate::Error;
 use flate2::{Compression, write::ZlibEncoder};
+use hayro::kurbo::Rect;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 
@@ -19,6 +21,8 @@ pub(crate) struct Page {
     pub size: (f32, f32),
     pub picture: Picture,
     pub words: Vec<Word>,
+    /// Drawn over the picture: see [`Over`]. Redaction has nothing here.
+    pub over: Vec<Over>,
 }
 
 /// A page's pixels, encoded.
@@ -28,6 +32,14 @@ pub(crate) struct Picture {
     space: &'static str,
     filter: String,
     data: Vec<u8>,
+}
+
+/// Something drawn over a page's picture, in points from its top left corner.
+pub(crate) enum Over {
+    /// A box as from a marker pen: what is dark under it stays dark.
+    Mark(Rect, [u8; 3]),
+    /// Where a line of text starts. Letters, digits and plain marks only.
+    Label(f64, f64, String),
 }
 
 /// A word, in whole pixels of its page's picture (from the top left): it says no more about where the word is than the
@@ -199,6 +211,14 @@ pub(crate) fn write(pages: &[Page]) -> Result<Vec<u8>, Error> {
          /DescendantFonts [{descendant} 0 R] /ToUnicode {map} 0 R >>"
     ));
 
+    let (mut plain, mut pen) = (String::new(), String::new());
+    if pages.iter().any(|p| !p.over.is_empty()) {
+        let font =
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>";
+        plain = format!(" /L {} 0 R", file.add(font.into()));
+        pen = " /ExtGState << /M << /BM /Multiply >> >>".into();
+    }
+
     // The page tree comes after the pages: three objects each.
     let tree = file.objects.len() + 3 * pages.len() + 1;
     let mut kids = String::new();
@@ -215,7 +235,7 @@ pub(crate) fn write(pages: &[Page]) -> Result<Vec<u8>, Error> {
         let (w, h) = page.size;
         let page = file.add(format!(
             "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 {w} {h}] /Contents {content} 0 R \
-             /Resources << /XObject << /P {picture} 0 R >> /Font << /F {font} 0 R >> >> >>"
+             /Resources << /XObject << /P {picture} 0 R >> /Font << /F {font} 0 R{plain} >>{pen} >> >>"
         ));
         kids += &format!("{page} 0 R ");
     }
@@ -264,7 +284,29 @@ fn content(page: &Page, codes: &BTreeMap<char, u16>) -> String {
             height as i32 - word.start.1
         );
     }
-    out + "ET\n"
+    out += "ET\n";
+    let (right, down) = (|x: f64| x / sx, |y: f64| f64::from(height) - y / sy);
+    for over in &page.over {
+        match over {
+            Over::Mark(at, color) => {
+                let [r, g, b] = color.map(|c| f64::from(c) / 255.0);
+                out += &format!(
+                    "q /M gs {r:.3} {g:.3} {b:.3} rg {:.2} {:.2} {:.2} {:.2} re f Q\n",
+                    right(at.x0),
+                    down(at.y1),
+                    at.width() / sx,
+                    at.height() / sy
+                );
+            }
+            Over::Label(x, y, text) => {
+                let plain = |c: &char| c.is_ascii_alphanumeric() || " ,.:".contains(*c);
+                let text: String = text.chars().filter(plain).collect();
+                let (size, x, y) = (11.0 / sy, right(*x), down(*y));
+                out += &format!("BT 0 Tr /L {size:.3} Tf {x:.3} {y:.3} Td ({text}) Tj ET\n");
+            }
+        }
+    }
+    out
 }
 
 fn to_unicode(codes: &BTreeMap<char, u16>) -> String {

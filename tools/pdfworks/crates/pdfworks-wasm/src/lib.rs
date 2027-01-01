@@ -1,5 +1,6 @@
 //! pdfworks for JavaScript: `new Pdf(bytes)`, then each page's `text(i)` and `thumbnail(i, width, height)`,
-//! `redact({boxes, find})` for a new PDF without them, and `shrink()` for a smaller one.
+//! `redact({boxes, find})` for a new PDF without them, `shrink()` for a smaller one, and `compare(newer)` for what is
+//! different in another.
 use js_sys::JSON;
 use pdfworks::{Choice, Ran, Redaction, Shrinking};
 use serde::Serialize;
@@ -72,6 +73,18 @@ impl Pdf {
         let options: Shrinking = from_js(&options)?.unwrap_or_default();
         let new = self.0.shrink(&options)?;
         NewPdf::new(new.pdf, &new.report, &ran)
+    }
+
+    /// What is different in `newer`, a later version of this PDF (see pdfworks::Comparison), and a PDF that shows it.
+    /// Both stay open.
+    pub fn compare(&self, newer: &Pdf, device: Option<String>) -> Result<Compared, JsError> {
+        let ran = pdfworks::comparing_device(choice(device)?).map_err(|e| JsError::new(&e))?;
+        let found = self.0.compare(&newer.0)?;
+        Ok(Compared {
+            pdf: self.0.marked(&newer.0, &found)?,
+            report: to_js(&found)?,
+            device: to_js(&ran)?,
+        })
     }
 }
 
@@ -156,5 +169,33 @@ impl Thumbnail {
     #[wasm_bindgen(getter)]
     pub fn device(&self) -> Result<JsValue, JsError> {
         to_js(&self.1)
+    }
+}
+
+/// What is different between two PDFs.
+#[wasm_bindgen]
+pub struct Compared {
+    pdf: Option<Vec<u8>>,
+    report: JsValue,
+    device: JsValue,
+}
+
+#[wasm_bindgen]
+impl Compared {
+    /// See pdfworks::Comparison: `{verdict: "identical" | "same" | "none_found" | "different", pages: [old, new], words:
+    /// [old, new], changes: [{kind, part, looks, old: {text, boxes: [{page, x, y, width, height}]}, new}], only_seen:
+    /// [{new, page, what}], not_compared}`. Pages are 0-based, and boxes in points from the top left corner.
+    #[wasm_bindgen(getter)]
+    pub fn report(&self) -> JsValue {
+        self.report.clone()
+    }
+    /// Pictures of the pages that differ, old beside new, with what is different marked. Undefined if nothing is.
+    #[wasm_bindgen(getter)]
+    pub fn pdf(&self) -> Option<Vec<u8>> {
+        self.pdf.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn device(&self) -> JsValue {
+        self.device.clone()
     }
 }

@@ -4,15 +4,16 @@
 use hayro::hayro_interpret::font::{Glyph, GlyphRun};
 use hayro::hayro_interpret::hayro_cmap::BfString;
 use hayro::hayro_interpret::{
-    BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
+    BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageData, ImageDrawProps,
     InterpreterCache, InterpreterSettings, Paint, SoftMask, interpret_page, pattern::Pattern,
 };
 use hayro::hayro_syntax::page::Page;
 use hayro::hayro_syntax::xref::XRef;
-use hayro::kurbo::{Affine, BezPath, PathSeg, Point, Rect, Shape, Vec2};
+use hayro::kurbo::{Affine, BezPath, PathEl, PathSeg, Point, Rect, Shape, Vec2};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fmt;
+use std::hash::{DefaultHasher, Hasher};
 
 /// Glyph space is 1000 units to the em (hayro_font::UNITS_PER_EM).
 const EM: f64 = 1000.0;
@@ -26,6 +27,19 @@ const NEW_LINE: f64 = 0.5;
 /// What page `page` draws, in the coordinates `to_device` gives (positions are compared with each other only when
 /// just the text is wanted, so any will do then).
 pub(crate) fn read(page: &Page<'_>, xref: &XRef, to_device: Affine) -> Drawn {
+    read_into(Drawn::default(), page, xref, to_device)
+}
+
+/// The same, with the [`Placed::shape`] of each glyph.
+pub(crate) fn read_shapes(page: &Page<'_>, xref: &XRef, to_device: Affine) -> Drawn {
+    let drawn = Drawn {
+        shapes: true,
+        ..Drawn::default()
+    };
+    read_into(drawn, page, xref, to_device)
+}
+
+fn read_into(mut drawn: Drawn, page: &Page<'_>, xref: &XRef, to_device: Affine) -> Drawn {
     let cache = InterpreterCache::new();
     let mut context = Context::new(
         to_device,
@@ -34,7 +48,6 @@ pub(crate) fn read(page: &Page<'_>, xref: &XRef, to_device: Affine) -> Drawn {
         xref,
         InterpreterSettings::default(),
     );
-    let mut drawn = Drawn::default();
     interpret_page(page, &mut context, &mut drawn);
     drawn
 }
@@ -50,6 +63,19 @@ pub(crate) struct Placed {
     /// One em up from the baseline. Its length is the font size.
     pub up: Vec2,
     pub ink: Ink,
+    /// A number for the glyph's own drawing, whatever its size, place and colour: the same for the same drawing, in any
+    /// file. 0 if it wasn't asked for ([`read_shapes`]).
+    pub shape: u64,
+}
+
+impl Placed {
+    /// Whether it shows something that its text doesn't say: its font names no character, or only one that has no look
+    /// of its own.
+    pub fn unread(&self) -> bool {
+        let unread =
+            |c: char| c == '\u{FFFD}' || c.is_control() || matches!(c, '\u{E000}'..='\u{F8FF}');
+        !matches!(self.ink, Ink::None) && (self.text.is_empty() || self.text.chars().any(unread))
+    }
 }
 
 /// A glyph's shape on the page.
@@ -104,6 +130,7 @@ impl fmt::Display for Unsearchable {
 pub(crate) struct Drawn {
     pub glyphs: Vec<Placed>,
     pub unsearchable: BTreeSet<Unsearchable>,
+    shapes: bool,
 }
 
 impl Drawn {
@@ -190,21 +217,121 @@ impl<'a> Device<'a> for Drawn {
                     extent.0.map_or(Ink::None, Ink::Other)
                 }
             };
-            let unread =
-                |c: char| c == '\u{FFFD}' || c.is_control() || matches!(c, '\u{E000}'..='\u{F8FF}');
-            if !matches!(ink, Ink::None) && (text.is_empty() || text.chars().any(unread)) {
-                self.unsearchable.insert(Unsearchable::Glyphs);
-            }
-            self.glyphs.push(Placed {
+            let shape = match &**glyph {
+                _ if !self.shapes => 0,
+                Glyph::Outline(g) => {
+                    let mut shape = Outline::default();
+                    shape.path(&g.outline(), Affine::IDENTITY);
+                    shape.0.finish()
+                }
+                Glyph::Type3(g) => {
+                    let mut shape = Outline::default();
+                    g.interpret(&mut shape, Affine::IDENTITY, Affine::IDENTITY, &props.paint);
+                    shape.0.finish()
+                }
+            };
+            let placed = Placed {
                 text,
                 start,
                 end: to_page * Point::new(advance, 0.0),
                 along: to_page * Point::new(EM, 0.0) - start,
                 up: to_page * Point::new(0.0, EM) - start,
                 ink,
-            });
+                shape,
+            };
+            if placed.unread() {
+                self.unsearchable.insert(Unsearchable::Glyphs);
+            }
+            self.glyphs.push(placed);
         }
     }
+}
+
+/// What a glyph's drawing adds up to ([`Placed::shape`]), to a thousandth of an em.
+#[derive(Default)]
+struct Outline(DefaultHasher);
+
+impl Outline {
+    fn number(&mut self, n: f64) {
+        self.0.write_i64(n.round() as i64);
+    }
+
+    fn path(&mut self, path: &BezPath, at: Affine) {
+        for el in (at * path).elements() {
+            let (kind, points) = match *el {
+                PathEl::MoveTo(a) => (0, [Some(a), None, None]),
+                PathEl::LineTo(a) => (1, [Some(a), None, None]),
+                PathEl::QuadTo(a, b) => (2, [Some(a), Some(b), None]),
+                PathEl::CurveTo(a, b, c) => (3, [Some(a), Some(b), Some(c)]),
+                PathEl::ClosePath => (4, [None; 3]),
+            };
+            self.0.write_u8(kind);
+            for p in points.into_iter().flatten() {
+                self.number(p.x);
+                self.number(p.y);
+            }
+        }
+    }
+
+    fn mode(&mut self, mode: &DrawMode) {
+        match mode {
+            DrawMode::Stroke(s) | DrawMode::FillAndStroke(_, s) => {
+                self.number(f64::from(s.line_width));
+            }
+            _ => self.0.write_u8(5),
+        }
+    }
+}
+
+impl<'a> Device<'a> for Outline {
+    fn draw_path(&mut self, path: &BezPath, props: DrawProps<'a>, mode: &DrawMode) {
+        self.path(path, props.transform);
+        self.mode(mode);
+    }
+    fn push_clip_path(&mut self, clip: &ClipPath) {
+        self.0.write_u8(6);
+        self.path(&clip.path, Affine::IDENTITY);
+    }
+    fn push_transparency_group(
+        &mut self,
+        _: f32,
+        _: Option<SoftMask<'a>>,
+        _: BlendMode,
+        _: bool,
+        _: bool,
+    ) {
+    }
+    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, props: DrawProps<'a>, _: &DrawMode) {
+        for glyph in run.glyphs() {
+            match &**glyph {
+                Glyph::Outline(g) => self.path(&g.outline(), props.transform * glyph.transform()),
+                Glyph::Type3(g) => {
+                    g.interpret(self, props.transform, glyph.transform(), &props.paint);
+                }
+            }
+        }
+    }
+    fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
+        let size = Rect::new(0.0, 0.0, image.width().into(), image.height().into());
+        let at = props.transform.transform_rect_bbox(size);
+        for n in [at.x0, at.y0, at.x1, at.y1] {
+            self.number(n);
+        }
+        match image {
+            Image::Stencil(image) => {
+                image.with_stencil(|stencil, _| self.0.write(&stencil.data), None)
+            }
+            Image::Raster(image) => image.with_rgba(
+                |image, _| match image {
+                    ImageData::Rgb(image) => self.0.write(&image.data),
+                    ImageData::Luma(image) => self.0.write(&image.data),
+                },
+                None,
+            ),
+        }
+    }
+    fn pop_clip(&mut self) {}
+    fn pop_transparency_group(&mut self) {}
 }
 
 /// The box around everything a Type 3 glyph draws.

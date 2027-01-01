@@ -1,9 +1,10 @@
-//! pdfworks: the text of each page of a PDF, page thumbnails, redaction and shrinking, natively and in WebAssembly.
+//! pdfworks: the text of each page of a PDF, page thumbnails, redaction, shrinking and comparing, natively and in WebAssembly.
 //!
 //! [`open`] reads a PDF once (decrypting it when it opens without a password); a [`Document`] then gives its page
 //! count, each page's [`Document::text`], a PNG [`Document::thumbnail`] that fits a box, a new PDF with boxes or
-//! phrases really gone ([`Document::redact`]), and the same PDF in fewer bytes ([`Document::shrink`]). Parsing, fonts
-//! and rendering are [hayro](https://github.com/LaurenzV/hayro), pure Rust with the 14 standard PDF fonts built in.
+//! phrases really gone ([`Document::redact`]), the same PDF in fewer bytes ([`Document::shrink`]), and what is different
+//! in another one ([`Document::compare`]). Parsing, fonts and rendering are
+//! [hayro](https://github.com/LaurenzV/hayro), pure Rust with the 14 standard PDF fonts built in.
 //!
 //! ```no_run
 //! let doc = pdfworks::open(std::fs::read("leaflet.pdf")?)?;
@@ -15,13 +16,16 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod compare;
 mod output;
+mod pixels;
 mod redact;
 mod shrink;
 #[cfg(test)]
 mod tests;
 mod text;
 
+pub use compare::{Change, Comparison, Kind, Note, Part, Side, Verdict};
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 use hayro::kurbo::Affine;
@@ -68,6 +72,15 @@ pub const SHRINK_CPU_WHY: &str =
 /// What runs [`Document::shrink`] for a [`Choice`]: every CPU core. `gpu` is refused with the reason.
 pub fn shrinking_device(choice: Choice) -> Result<Ran, String> {
     every_core(choice, SHRINK_CPU_WHY)
+}
+
+/// Why comparing runs on the CPU (see [`comparing_device`]).
+pub const COMPARE_CPU_WHY: &str =
+    "hayro reads and draws pages on the CPU; they are compared on every core at once";
+
+/// What runs [`Document::compare`] for a [`Choice`]: every CPU core. `gpu` is refused with the reason.
+pub fn comparing_device(choice: Choice) -> Result<Ran, String> {
+    every_core(choice, COMPARE_CPU_WHY)
 }
 
 /// A target for [`Shrinking`] by its name (medium, high, very-high or visually-lossless) or as a score from 0 to 100.
