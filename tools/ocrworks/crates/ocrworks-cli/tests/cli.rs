@@ -57,18 +57,39 @@ fn reads_a_straight_scan_exactly() {
     }
 }
 
-/// Tilted four degrees, blurred, on a noisy grey background: every line is found, in order. The networks also see
-/// a few letters in the noise, which `read` keeps (a line can really be one letter), so other lines are allowed.
+/// Tilted four degrees, blurred, on a noisy grey background: the lines, in order, and nothing read into the noise.
 #[test]
-fn reads_every_line_of_a_tilted_photo() {
+fn reads_a_tilted_photo() {
     let report = json("tilted.jpg");
-    let mut found = report["lines"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|l| l["text"].as_str().unwrap());
-    for want in LINES {
-        assert!(found.any(|got| got == want), "{want:?} in {report}");
+    assert_eq!(report["text"], LINES.join("\n"), "{report}");
+    let [left, right] = [0, 1].map(|i| {
+        let corner = &report["lines"][0]["corners"][i];
+        [0, 1].map(|n| corner[n].as_f64().unwrap())
+    });
+    // It was turned four degrees anticlockwise, so it goes up to the right.
+    let tilt = f64::atan2(left[1] - right[1], right[0] - left[0]).to_degrees();
+    assert!((tilt - 4.0).abs() < 1.0, "{tilt}");
+}
+
+#[test]
+fn reads_a_page_turned_on_its_side() {
+    let report = json("sideways.png");
+    assert_eq!(report["text"], LINES.join("\n"), "{report}");
+    assert_eq!(report["turned"], 90);
+    // A quarter clockwise: where the text starts is now at the top, its first line at the right.
+    let corner = &report["lines"][0]["corners"][0];
+    assert!(corner[0].as_f64().unwrap() > 280.0, "{corner}");
+    assert!(corner[1].as_f64().unwrap() < 50.0, "{corner}");
+}
+
+#[test]
+fn reads_accents_and_says_how_sure_it_is() {
+    let report = json("accents.png");
+    let want = "Crème brûlée à la carte\nGröße über Höhe, 12 €\nEl niño comió jalapeños\nŁódź, święto, żółw";
+    assert_eq!(report["text"], want);
+    for line in report["lines"].as_array().unwrap() {
+        let sure = line["confidence"].as_f64().unwrap();
+        assert!((0.8..=1.0).contains(&sure), "{line}");
     }
 }
 

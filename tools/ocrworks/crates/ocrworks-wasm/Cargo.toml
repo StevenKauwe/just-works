@@ -1,6 +1,6 @@
 [package]
 name = "ocrworks-wasm"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 description = "JavaScript bindings for ocrworks"
 license.workspace = true

@@ -8,6 +8,7 @@ mod notices;
 mod passes;
 mod settings;
 mod tools;
+mod worktrees;
 
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
@@ -86,6 +87,16 @@ enum Cmd {
         /// Change GitHub to what is declared (needs admin). Only the declared ruleset and settings are touched.
         #[arg(long)]
         apply: bool,
+    },
+    /// List this clone's worktrees: which are finished and why the others are kept, what their build output takes, and
+    /// when they were last used. Finished is one whose head was committed there and is in main as it is on GitHub now,
+    /// with no other work in it and no job in the queue.
+    Worktrees {
+        /// Remove the finished ones and their local branches, each looked at again first.
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        json: bool,
     },
     /// Run one recipe in every tool that has it.
     RunAll { recipe: String },
@@ -172,6 +183,7 @@ fn main() -> ExitCode {
         Cmd::Ci { base, fresh } => enter_repository().and_then(|()| ci::ci(&base, fresh)),
         Cmd::Merge { prs, check } => gate::merge(&prs, check),
         Cmd::Settings { apply } => enter_repository().and_then(|()| settings::settings(apply)),
+        Cmd::Worktrees { apply, json } => worktrees::worktrees(apply, json),
         Cmd::RunAll { recipe } => run_all(&root, &recipe),
         Cmd::Site => site(&root),
         Cmd::Notices {

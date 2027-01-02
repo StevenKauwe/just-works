@@ -1,7 +1,7 @@
 //! Writes a PDF from nothing but pixels and words: each page is one picture with its words, invisible, on
 //! top. No object, stream, name or number of the original file is passed in here, so none can come out.
 //!
-//! The words use an embedded font made here ([`blank_font`]) whose one glyph is blank and an em wide, so any alphabet
+//! The words use an embedded font made here ([`blank_font`]) whose glyph is blank and an em wide, so any alphabet
 //! costs half a kilobyte; its ToUnicode map says which character each two-byte code stands for. What is drawn
 //! over the pictures is for marked pages only.
 use crate::Error;
@@ -142,20 +142,8 @@ impl File {
     }
 
     fn add_stream(&mut self, dict: &str, data: &[u8]) -> usize {
-        let mut object = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
-        object.extend_from_slice(data);
-        object.extend_from_slice(b"\nendstream");
-        self.objects.push(object);
+        self.objects.push(stream(dict, data));
         self.objects.len()
-    }
-
-    fn add_text(&mut self, text: &str) -> Result<usize, Error> {
-        let mut zlib = ZlibEncoder::new(Vec::new(), Compression::default());
-        let data = zlib
-            .write_all(text.as_bytes())
-            .and_then(|()| zlib.finish())
-            .map_err(|e| Error::Encode(e.to_string()))?;
-        Ok(self.add_stream("/Filter /FlateDecode", &data))
     }
 
     fn finish(self, root: usize) -> Vec<u8> {
@@ -178,38 +166,77 @@ impl File {
     }
 }
 
-/// The whole file.
-pub(crate) fn write(pages: &[Page]) -> Result<Vec<u8>, Error> {
-    let mut file = File::default();
+/// A stream as an object of a file.
+fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
+    let mut object = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
+    object.extend_from_slice(data);
+    object.extend_from_slice(b"\nendstream");
+    object
+}
 
-    // Every character gets a code, counted from 1 in the order of the characters, not of the text.
-    let chars: BTreeSet<char> = pages
-        .iter()
-        .flat_map(|p| &p.words)
-        .flat_map(|w| w.text.chars())
-        .collect();
+/// A stream of text, deflated.
+pub(crate) fn text_stream(text: &str) -> Result<Vec<u8>, Error> {
+    let mut zlib = ZlibEncoder::new(Vec::new(), Compression::default());
+    let data = zlib
+        .write_all(text.as_bytes())
+        .and_then(|()| zlib.finish())
+        .map_err(|e| Error::Encode(e.to_string()))?;
+    Ok(stream("/Filter /FlateDecode", &data))
+}
+
+/// The code of each character in the font of the invisible words.
+pub(crate) type Codes = BTreeMap<char, u16>;
+
+/// Every character gets a code, counted from 1 in the order of the characters, not of the text.
+pub(crate) fn codes(chars: impl Iterator<Item = char>) -> Result<Codes, Error> {
+    let chars: BTreeSet<char> = chars.collect();
     if chars.len() >= usize::from(u16::MAX) {
         return Err(Error::Encode(
             "more different characters than one font holds".into(),
         ));
     }
-    let codes: BTreeMap<char, u16> = chars.into_iter().zip(1..).collect();
-    let blank = file.add_stream("", &blank_font());
-    // Every code shows glyph 0.
-    let glyphs = file.add_stream("", &vec![0; 2 * (codes.len() + 1)]);
-    let map = file.add_text(&to_unicode(&codes))?;
-    let about = file.add(format!(
+    Ok(chars.into_iter().zip(1..).collect())
+}
+
+/// A word as the font's codes, in hexadecimal.
+pub(crate) fn coded(text: &str, codes: &Codes) -> String {
+    text.chars().map(|c| format!("{:04X}", codes[&c])).collect()
+}
+
+/// The font of the invisible words, an object at a time to `add`, which gives each its number. Returns the font's.
+pub(crate) fn font(codes: &Codes, mut add: impl FnMut(Vec<u8>) -> usize) -> Result<usize, Error> {
+    let blank = add(stream("", &blank_font()));
+    // Every code shows the blank glyph. Glyph 0 stands for a missing one, which an archive copy (PDF/A) may not use.
+    let glyphs = [[0, 0]].into_iter().chain(codes.iter().map(|_| [0, 1]));
+    let glyphs = add(stream("", &glyphs.flatten().collect::<Vec<u8>>()));
+    let map = add(text_stream(&to_unicode(codes))?);
+    let about = add(format!(
         "<< /Type /FontDescriptor /FontName /Blank /Flags 4 /FontBBox [0 -200 1000 800] /ItalicAngle 0 /Ascent 800 \
          /Descent -200 /CapHeight 800 /StemV 80 /FontFile2 {blank} 0 R >>"
-    ));
-    let descendant = file.add(format!(
+    )
+    .into_bytes());
+    let descendant = add(format!(
         "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Blank /DW 1000 /CIDToGIDMap {glyphs} 0 R \
          /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {about} 0 R >>"
-    ));
-    let font = file.add(format!(
+    )
+    .into_bytes());
+    Ok(add(format!(
         "<< /Type /Font /Subtype /Type0 /BaseFont /Blank /Encoding /Identity-H \
          /DescendantFonts [{descendant} 0 R] /ToUnicode {map} 0 R >>"
-    ));
+    )
+    .into_bytes()))
+}
+
+/// The whole file.
+pub(crate) fn write(pages: &[Page]) -> Result<Vec<u8>, Error> {
+    let mut file = File::default();
+
+    let words = pages.iter().flat_map(|p| &p.words);
+    let codes = codes(words.flat_map(|w| w.text.chars()))?;
+    let font = font(&codes, |object| {
+        file.objects.push(object);
+        file.objects.len()
+    })?;
 
     let (mut plain, mut pen) = (String::new(), String::new());
     if pages.iter().any(|p| !p.over.is_empty()) {
@@ -231,7 +258,8 @@ pub(crate) fn write(pages: &[Page]) -> Result<Vec<u8>, Error> {
             ),
             &p.data,
         );
-        let content = file.add_text(&content(page, &codes))?;
+        file.objects.push(text_stream(&content(page, &codes))?);
+        let content = file.objects.len();
         let (w, h) = page.size;
         let page = file.add(format!(
             "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 {w} {h}] /Contents {content} 0 R \
@@ -250,7 +278,7 @@ pub(crate) fn write(pages: &[Page]) -> Result<Vec<u8>, Error> {
 
 /// A page's drawing instructions, in pixels from the bottom left: the picture, then each word, invisible, stretched
 /// along its baseline.
-fn content(page: &Page, codes: &BTreeMap<char, u16>) -> String {
+fn content(page: &Page, codes: &Codes) -> String {
     let (width, height) = (page.picture.width, page.picture.height);
     let (sx, sy) = (
         f64::from(page.size.0) / f64::from(width),
@@ -270,11 +298,7 @@ fn content(page: &Page, codes: &BTreeMap<char, u16>) -> String {
             (dx / length, dy / length)
         };
         let natural = f64::from(word.size) * word.text.chars().count() as f64;
-        let text: String = word
-            .text
-            .chars()
-            .map(|c| format!("{:04X}", codes[&c]))
-            .collect();
+        let text = coded(&word.text, codes);
         out += &format!(
             "/F {} Tf {:.4} Tz {cos:.5} {sin:.5} {:.5} {cos:.5} {} {} Tm <{text}> Tj\n",
             word.size,
@@ -309,7 +333,7 @@ fn content(page: &Page, codes: &BTreeMap<char, u16>) -> String {
     out
 }
 
-fn to_unicode(codes: &BTreeMap<char, u16>) -> String {
+fn to_unicode(codes: &Codes) -> String {
     let mut map = String::from(
         "/CIDInit /ProcSet findresource begin 12 dict begin begincmap\n\
          /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
@@ -334,7 +358,9 @@ fn to_unicode(codes: &BTreeMap<char, u16>) -> String {
     map + "endcmap CMapName currentdict /CMap defineresource pop end end\n"
 }
 
-/// The smallest TrueType font a PDF can embed: one glyph, blank and an em (1000 units) wide.
+/// The smallest TrueType font a PDF can embed: the glyph for a missing one, and one more that shows nothing, both an em
+/// (1000 units) wide. That one is a line there and back from corner to corner, with no area to fill: PDFium takes how high
+/// a letter is from its outline, to mark it when it is selected, and leaves out a vertical line of letters without one.
 fn blank_font() -> Vec<u8> {
     let words = |all: &[u16]| -> Vec<u8> { all.iter().flat_map(|n| n.to_be_bytes()).collect() };
     let (up, down) = (800, (-200i16) as u16);
@@ -347,8 +373,11 @@ fn blank_font() -> Vec<u8> {
                 0, 1, 3, 1, 0, 12, 4, 24, 0, 2, 2, 0, 0, 0xFFFF, 0, 0xFFFF, 1, 0,
             ]),
         ),
-        // No outlines, but a table of no length is an error to some readers.
-        (b"glyf", vec![0; 4]),
+        // One contour of two points: their number, the box, the last point, no instructions, both on the curve.
+        (
+            b"glyf",
+            words(&[1, 0, down, 1000, up, 1, 0, 0x0101, 0, 1000, down, 1000]),
+        ),
         (
             b"head",
             words(&[
@@ -360,11 +389,11 @@ fn blank_font() -> Vec<u8> {
             b"hhea",
             words(&[1, 0, up, down, 0, 1000, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1]),
         ),
-        (b"hmtx", words(&[1000, 0])),
-        (b"loca", words(&[0, 0])),
+        (b"hmtx", words(&[1000, 0, 0])),
+        (b"loca", words(&[0, 0, 12])),
         (
             b"maxp",
-            words(&[1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]),
+            words(&[1, 0, 2, 2, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]),
         ),
     ];
     let count = tables.len() as u16;

@@ -1,9 +1,11 @@
-//! pdfworks: the text of each page of a PDF, page thumbnails, redaction, shrinking and comparing, natively and in WebAssembly.
+//! pdfworks: the text of each page of a PDF, page thumbnails, redaction, shrinking, comparing and searchable scans, natively
+//! and in WebAssembly.
 //!
 //! [`open`] reads a PDF once (decrypting it when it opens without a password); a [`Document`] then gives its page
 //! count, each page's [`Document::text`], a PNG [`Document::thumbnail`] that fits a box, a new PDF with boxes or
-//! phrases really gone ([`Document::redact`]), the same PDF in fewer bytes ([`Document::shrink`]), and what is different
-//! in another one ([`Document::compare`]). Parsing, fonts and rendering are
+//! phrases really gone ([`Document::redact`]), the same PDF in fewer bytes ([`Document::shrink`]), what is different in
+//! another one ([`Document::compare`]), and a scan with its words under it, to search and copy
+//! ([`Document::searchable`]). Parsing, fonts and rendering are
 //! [hayro](https://github.com/LaurenzV/hayro), pure Rust with the 14 standard PDF fonts built in.
 //!
 //! ```no_run
@@ -17,9 +19,11 @@
 //! ```
 
 mod compare;
+mod graph;
 mod output;
 mod pixels;
 mod redact;
+mod searchable;
 mod shrink;
 #[cfg(test)]
 mod tests;
@@ -33,9 +37,13 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
 pub use jw_device::{Choice, Ran};
 pub use redact::{Area, DPI, PageReport, Redacted, Redaction, Report};
+pub use searchable::{
+    Outcome, PageWords, ReadLine, ReadWord, Scan, Searchable, SearchablePage, SearchableReport,
+};
 pub use shrink::{Options as Shrinking, Report as ShrinkReport, Shrunk};
 use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::OnceLock;
 pub use text::Unsearchable;
 
 /// The largest thumbnail side, in pixels.
@@ -83,6 +91,16 @@ pub fn comparing_device(choice: Choice) -> Result<Ran, String> {
     every_core(choice, COMPARE_CPU_WHY)
 }
 
+/// Why adding words runs on the CPU (see [`searching_device`]).
+pub const SEARCH_CPU_WHY: &str =
+    "hayro reads and draws pages on the CPU; they are checked on every core at once";
+
+/// What runs [`Document::searchable`] for a [`Choice`]: every CPU core. `gpu` is refused with the reason. What reads
+/// the pages is a program of its own, with a choice of its own.
+pub fn searching_device(choice: Choice) -> Result<Ran, String> {
+    every_core(choice, SEARCH_CPU_WHY)
+}
+
 /// A target for [`Shrinking`] by its name (medium, high, very-high or visually-lossless) or as a score from 0 to 100.
 pub fn target(name: &str) -> Result<f64, String> {
     match imageworks::Quality::target(name)? {
@@ -101,7 +119,7 @@ fn every_core(choice: Choice, why: &str) -> Result<Ran, String> {
 }
 
 /// Why a PDF or a page can't be read, redacted or shrunk.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
     /// The bytes don't start like a PDF (`%PDF-` in the first 1024 bytes).
     NotPdf,
@@ -145,6 +163,10 @@ pub enum Error {
     Unsure,
     /// Something in the PDF unpacks to more than shrinking allows.
     Unpacks,
+    /// The PDF's own list of its objects isn't where the end of the file says, so nothing can be added to it.
+    NoIndex,
+    /// The words read on page `index` (0-based) can't be used, and why.
+    Words { index: usize, why: &'static str },
     /// A shrinking option out of range, and what it can be.
     Shrinking(&'static str),
     /// The new PDF, read back, isn't what it should be. It is not returned.
@@ -199,7 +221,7 @@ impl fmt::Display for Error {
             }
             Error::Protected => write!(
                 f,
-                "the PDF is protected against changes, and a smaller copy would lose that: save an unprotected copy first"
+                "the PDF is protected against changes, and a new copy would lose that: save an unprotected copy first"
             ),
             Error::Signed => write!(f, "the PDF is signed, and any change breaks a signature"),
             Error::PdfA1 => write!(
@@ -214,6 +236,17 @@ impl fmt::Display for Error {
                 f,
                 "the PDF unpacks to far more than its size: it may be made to fill memory"
             ),
+            Error::NoIndex => write!(
+                f,
+                "the PDF is damaged: its list of what is in it isn't where it says. Open it in another program and save it anew first"
+            ),
+            Error::Words { index, why } => {
+                write!(
+                    f,
+                    "the words read on page {} can't be used: {why}",
+                    index + 1
+                )
+            }
             Error::Shrinking(why) => write!(f, "{why}"),
             Error::Unproven => write!(
                 f,
@@ -228,6 +261,8 @@ impl std::error::Error for Error {}
 /// A PDF, read once.
 pub struct Document {
     pdf: Pdf,
+    /// What [`shrink::drawn_together`] says, once it was asked: it goes through the whole file.
+    together: OnceLock<Result<Option<usize>, Error>>,
 }
 
 /// A page rendered to fit a box: a PNG of `width`×`height` pixels, on white.
@@ -249,7 +284,10 @@ pub fn open(bytes: Vec<u8>) -> Result<Document, Error> {
         return Err(Error::NotPdf);
     }
     match Pdf::new(bytes) {
-        Ok(pdf) => Ok(Document { pdf }),
+        Ok(pdf) => Ok(Document {
+            pdf,
+            together: OnceLock::new(),
+        }),
         Err(LoadPdfError::Decryption(DecryptionError::PasswordProtected)) => Err(Error::Encrypted),
         Err(LoadPdfError::Decryption(e)) => Err(Error::Encryption(e.to_string())),
         Err(LoadPdfError::Invalid) => Err(Error::Broken),

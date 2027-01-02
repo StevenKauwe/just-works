@@ -77,8 +77,8 @@ a turn in another lane.
 
 ## How it works
 
-A lane is a folder, `queue/<lane>/`. A ticket is two files, `<n>.json` (the job, its process, when it joined and
-started) and `<n>.lock`, which its process holds an exclusive lock on (`flock` on Unix, `LockFileEx` on Windows)
-until it gives the ticket back. Numbers come from `queue/<lane>/next` and are never reused, so they order the lane.
-Every change to a lane is made holding `queue/<lane>/lane.lock`. A waiting ticket blocks on the lock of the ticket
+A lane is a folder, `queue/<lane>/`. A ticket is two files, `<n>.json` (the job, its process and folder, when it
+joined and started) and `<n>.lock`, which its process holds an exclusive lock on (`flock` on Unix, `LockFileEx` on
+Windows) until it gives the ticket back. Numbers come from `queue/<lane>/next` and are never reused, so they order the
+lane. Every change to a lane is made holding `queue/<lane>/lane.lock`. A waiting ticket blocks on the lock of the ticket
 just ahead of it, so it wakes the moment that one is given back or its process dies, without polling.

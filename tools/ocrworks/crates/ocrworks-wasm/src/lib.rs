@@ -49,8 +49,9 @@ impl Engine {
         Ok(Engine(ocrworks::Engine::new(detection, recognition)?))
     }
 
-    /// Read a PNG, JPEG or WebP file's bytes: `{width, height, text, lines: [{text, bbox, words: [{text, bbox}]}],
-    /// device}`, each bbox `{x, y, width, height}` in the upright image's pixels. `device` is "auto" (the default),
+    /// Read a PNG, JPEG or WebP file's bytes: `{width, height, turned, text, lines: [{text, confidence, bbox, corners,
+    /// words: [{text, confidence, bbox, corners}]}], device}`, each bbox `{x, y, width, height}` and the corners `[x, y]`
+    /// in the upright image's pixels (see ocrworks::Page). `device` is "auto" (the default),
     /// "cpu" or "gpu". An image it can't read throws an Error whose `kind` says why: "not-image" (not one of those
     /// formats), "damaged", "bytes" or "size" (over `limits()`), or "ocr".
     pub fn read(&self, bytes: &[u8], device: Option<String>) -> Result<JsValue, JsValue> {

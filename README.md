@@ -55,7 +55,7 @@ twice at once. `jw queue` shows it, and `jw queue run gpu -- <command>` puts any
 | [LatticeWorks](tools/latticeworks) | Solve integer and Boolean models with ranked objectives and named conflicts. Independent LPs run in parallel on CPU cores natively and in WebAssembly. |
 | [MeshWorks](tools/meshworks) | Will this 3D model print, and where won't it? STL and 3MF checked layer by layer for what starts in mid-air, hangs too far, bridges too long a gap or is too thin, natively or in the browser. |
 | [OCRWorks](tools/ocrworks) | The text in photos and scans (OCR), in lines and words with their boxes, natively or in the browser. |
-| [PDFWorks](tools/pdfworks) | PDFs read, shrunk, redacted and compared on the device: each page's text in words and lines, page thumbnails as PNG, smaller PDFs that look the same, new PDFs without the words or areas you black out, and what is different between two versions, natively or in the browser. |
+| [PDFWorks](tools/pdfworks) | PDFs read, made searchable, shrunk, redacted and compared on the device: each page's text in words and lines, page thumbnails as PNG, scans whose words can be searched and copied, smaller PDFs that look the same, new PDFs without the words or areas you black out, and what is different between two versions, natively or in the browser. |
 | [PhotoWorks](tools/photoworks) | Photos safe to share: strips location, camera and editing details from JPEG, PNG and WebP without re-encoding a pixel, natively or in the browser (50 KB of WebAssembly). |
 | [PriorWorks](tools/priorworks) | TabICL v2 tabular prediction in safe Rust: fit and predict natively or entirely in the browser ([try it](https://stevenkauwe.github.io/tabicl-anywhere/)) |
 | [ProcessWorks](tools/processworks) | Chemical processes worked out on the device: phase equilibrium, distillation, reactors and whole flowsheets with recycles, with sweeps and optimisation, natively or in the browser. |
@@ -101,6 +101,10 @@ its worktrees; deleting that folder forgets them.
 
 Runs in several worktrees take turns by themselves ([docs/queue.md](docs/queue.md)), so just run `just ci`: don't look
 for other jobs or wait for them first.
+
+`just worktrees` lists the clone's worktrees with what their builds take on disk, and says which are finished and why
+each of the others is kept (`--json` for scripts). `just worktrees --apply` removes the finished ones and their local
+branches: those whose last commit was made there and is in `main` on GitHub, with no other work, lock or queued job.
 
 A new worktree compiles everything once. [sccache](https://github.com/mozilla/sccache), if cargo is set up to use it
 (`rustc-wrapper` in your own `~/.cargo/config.toml`), brings the dependencies over from other worktrees; nothing here

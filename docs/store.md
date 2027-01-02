@@ -53,6 +53,7 @@ and manages only its own kinds; it makes another tool's kind only through that t
 | CutoutWorks | `cut` | `cutoutworks.cutout` (cutout.png, .webp or .jpg), `cutoutworks.mask` (mask.png) |
 | InverseDesignWorks | `run` | `inversedesignworks.run` (result.json, workbook.xlsx), with a `priorworks.model` per outcome |
 | MeshWorks | `check` | `meshworks.report` (report.json) |
+| PDFWorks | `thumbnail`, `searchable`, `redact`, `shrink`, `compare` | `pdfworks.thumbnail` (the PNG), `pdfworks.searchable`, `pdfworks.redacted`, `pdfworks.shrunk` (the PDF), `pdfworks.comparison` (report.json, marked.pdf) |
 | PriorWorks | `convert`, `fit` | `priorworks.weights` (weights.tirs), `priorworks.model` (model.tirs) |
 | ProcessWorks | `run`, `sweep`, `optimize`, `simulate` | `processworks.run`, `processworks.sweep`, `processworks.optimum`, `processworks.simulation` (result.json) |
 | SpeechWorks | `transcribe` | `speechworks.transcript` (transcript.json) |
