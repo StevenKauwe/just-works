@@ -1,12 +1,14 @@
 name: pages
+# Builds every tool's page, opens them all as GitHub Pages will serve them, and publishes them only if that passes.
 on:
   push:
     branches: [main]
   workflow_dispatch:
 
+# A run under way finishes and publishes; of those pushed meanwhile only the newest waits.
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -16,6 +18,8 @@ jobs:
     # Pages for a private repository need a paid plan; the site goes live when the repository goes public.
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
+    # Every tool is built from nothing when the cache is cold, threaded engines and model weights included.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -28,6 +32,8 @@ jobs:
         with:
           tool: just${{ steps.wb.outputs.version && format(',wasm-bindgen-cli@{0}', steps.wb.outputs.version) || '' }}
       - run: just site
+      # With the runner image's own Node and Chrome.
+      - run: just site-check
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site

@@ -57,12 +57,12 @@ export async function serve(folder, answer) {
 }
 
 /** Starts the browser. `folder` is a new one for the test's own files, deleted by `close`. */
-export async function launch() {
+export async function launch({ args = [] } = {}) {
   const chrome = process.env.CHROME || usual.find(existsSync);
   assert.ok(chrome, "no Chrome or Chromium found: say where it is in CHROME");
   const folder = mkdtempSync(join(tmpdir(), "cutoutworks-browser-"));
   const browser = spawn(chrome, [
-    "--headless=new", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${join(folder, "profile")}`, "about:blank",
+    "--headless=new", "--no-first-run", "--remote-debugging-port=0", `--user-data-dir=${join(folder, "profile")}`, ...args, "about:blank",
   ], { stdio: ["ignore", "ignore", "pipe"] });
   const closed = new Promise((done) => browser.once("exit", done));
   const address = await new Promise((done, fail) => {
@@ -93,15 +93,30 @@ export async function launch() {
     socket.send(JSON.stringify({ id: last, method, params, sessionId }));
   });
 
-  /** A page at `url`, with storage of its own unless given another's `context`. `before` runs in it first. */
-  async function open(url, { context, before = "" } = {}) {
+  /**
+   * A page at `url`, with storage of its own unless given another's `context`. `before` runs in it first. `watch` is told
+   * what the browser reports about the page and about every worker it starts, errors in the console among it.
+   */
+  async function open(url, { context, before = "", watch } = {}) {
     context ??= (await send("Target.createBrowserContext")).browserContextId;
     const { targetId } = await send("Target.createTarget", { url: "about:blank", browserContextId: context });
     const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
     const crashes = [];
-    heard.set(sessionId, (method, params) => {
+    // Each worker is held until it is watched, so that nothing it does is missed.
+    const follow = (session) => send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, session);
+    const hear = (method, params) => {
       if (method === "Runtime.exceptionThrown") crashes.push(params.exceptionDetails);
-    });
+      watch?.(method, params);
+      if (method !== "Target.attachedToTarget") return;
+      const worker = params.sessionId;
+      heard.set(worker, hear);
+      // A worker can end before it has answered: then there is nothing left to watch.
+      Promise.all([
+        send("Runtime.enable", {}, worker), send("Log.enable", {}, worker), follow(worker),
+        send("Runtime.runIfWaitingForDebugger", {}, worker),
+      ]).catch(() => {});
+    };
+    heard.set(sessionId, hear);
     const page = (method, params) => send(method, params, sessionId);
     const run = async (expression) => {
       const { result, exceptionDetails } = await page("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
@@ -109,6 +124,10 @@ export async function launch() {
       return result.value;
     };
     await page("Runtime.enable");
+    if (watch) {
+      await page("Log.enable");
+      await follow(sessionId);
+    }
     await page("Page.enable");
     await page("Page.addScriptToEvaluateOnNewDocument", { source: before });
     await page("Page.navigate", { url }); // Answered once the new page has taken the old one's place.
@@ -129,9 +148,9 @@ export async function launch() {
         const { nodeId } = await page("DOM.querySelector", { nodeId: root.nodeId, selector: "input[type=file]" });
         await page("DOM.setFileInputFiles", { nodeId, files });
       },
-      /** Closes the page, which must never have thrown. */
-      close: async () => {
-        assert.deepEqual(crashes, []);
+      /** Closes the page, which must never have thrown unless the caller has seen to that itself. */
+      close: async ({ crashes: checked = true } = {}) => {
+        if (checked) assert.deepEqual(crashes, []);
         heard.delete(sessionId);
         await send("Target.closeTarget", { targetId });
       },

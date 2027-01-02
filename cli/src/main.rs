@@ -81,8 +81,8 @@ enum Cmd {
         #[arg(long)]
         check: bool,
     },
-    /// Say how the repository's GitHub settings differ from those declared in .github/rulesets/main.json and
-    /// .github/repository.json. Fails when they do, or when one can't be read (some need admin).
+    /// Say how the repository's GitHub settings differ from those declared in .github/rulesets/main.json,
+    /// .github/repository.json and .github/pages.json. Fails when they do, or when one can't be read (some need admin).
     Settings {
         /// Change GitHub to what is declared (needs admin). Only the declared ruleset and settings are touched.
         #[arg(long)]

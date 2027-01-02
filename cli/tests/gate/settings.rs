@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 const RULESET: &str = include_str!("../../../.github/rulesets/main.json");
 const REPOSITORY: &str = include_str!("../../../.github/repository.json");
+const PAGES: &str = include_str!("../../../.github/pages.json");
 const LIST: &str = "rulesets?includes_parents=false&per_page=100";
 
 fn scene(name: &str) -> Scene {
@@ -12,7 +13,14 @@ fn scene(name: &str) -> Scene {
     std::fs::create_dir_all(s.repo.join(".github/rulesets")).unwrap();
     std::fs::write(s.repo.join(".github/rulesets/main.json"), RULESET).unwrap();
     std::fs::write(s.repo.join(".github/repository.json"), REPOSITORY).unwrap();
+    std::fs::write(s.repo.join(".github/pages.json"), PAGES).unwrap();
     s
+}
+
+/// `just settings --apply`, with no time between its reads.
+fn apply(s: &Scene) -> std::process::Output {
+    let mut run = s.jw(&super::with_stubs(), &["settings", "--apply"]);
+    run.env("JW_SETTINGS_PAUSE", "0").output().unwrap()
 }
 
 /// The declared ruleset as GitHub gives it back: with what it adds, in its own order.
@@ -45,6 +53,8 @@ fn github(s: &Scene, ruleset: Option<&Value>, repository: &Value) {
     // The repository itself has no path after its name.
     let file = s.gh.join("GET_repos_someone_things");
     std::fs::write(file, repository.to_string()).unwrap();
+    // What GitHub adds beside what we declare is not ours.
+    s.answer("GET", "pages", r#"{"build_type":"workflow","status":null}"#);
 }
 
 fn writes(s: &Scene) -> Vec<String> {
@@ -69,8 +79,7 @@ fn differs(s: &Scene, parts: &[&str]) {
 fn settings_as_declared_pass_and_nothing_is_written_even_when_asked() {
     let s = scene("settings-same");
     github(&s, Some(&live_ruleset()), &live_repository("enabled"));
-    for args in [&["settings"][..], &["settings", "--apply"]] {
-        let out = s.run(args);
+    for out in [s.run(&["settings"]), apply(&s)] {
         assert!(out.status.success(), "{}", said(&out));
         assert!(said(&out).contains("as declared"), "{}", said(&out));
     }
@@ -161,7 +170,7 @@ fn apply_writes_the_declarations_and_looks_again() {
         std::fs::write(s.gh.join("PATCH_repos_someone_things"), "{}").unwrap();
 
         // GitHub takes it and still says otherwise: that is a failure.
-        let out = s.run(&["settings", "--apply"]);
+        let out = apply(&s);
         assert!(!out.status.success(), "{}", said(&out));
         assert!(
             said(&out).contains("still, after applying"),
@@ -201,7 +210,81 @@ fn apply_writes_the_declarations_and_looks_again() {
             live_repository("enabled").to_string(),
         )
         .unwrap();
-        let out = s.run(&["settings", "--apply"]);
+        let out = apply(&s);
         assert!(out.status.success(), "{}", said(&out));
     }
+}
+
+#[test]
+fn a_pages_site_is_made_or_changed_as_declared() {
+    for (name, live, method) in [
+        ("settings-no-site", None, "POST"),
+        (
+            "settings-branch-site",
+            Some(r#"{"build_type":"legacy"}"#),
+            "PUT",
+        ),
+    ] {
+        let s = scene(name);
+        github(&s, Some(&live_ruleset()), &live_repository("enabled"));
+        let site = s.gh.join("GET_repos_someone_things_pages");
+        let said_first = match live {
+            Some(live) => {
+                std::fs::write(&site, live).unwrap();
+                "pages: build_type: declared \"workflow\", live \"legacy\""
+            }
+            None => {
+                std::fs::remove_file(&site).unwrap();
+                "pages: GitHub has no Pages site"
+            }
+        };
+        differs(&s, &[said_first]);
+        // Making one is answered with the site, changing one with nothing.
+        s.answer("POST", "pages", "{}");
+        s.answer("PUT", "pages", "");
+        let after = s.gh.join("after");
+        std::fs::create_dir_all(&after).unwrap();
+        std::fs::write(after.join("GET_repos_someone_things_pages"), PAGES).unwrap();
+        let out = apply(&s);
+        assert!(out.status.success(), "{}", said(&out));
+        let written = writes(&s);
+        let call = format!("{method} repos/someone/things/pages ");
+        assert!(
+            written.len() == 1 && written[0].contains(&call),
+            "{written:?}"
+        );
+    }
+}
+
+#[test]
+fn security_settings_github_is_slow_to_show_are_read_again() {
+    // Shown as before once after the write, then as written.
+    let s = scene("settings-slow");
+    github(&s, Some(&live_ruleset()), &live_repository("disabled"));
+    std::fs::write(s.gh.join("PATCH_repos_someone_things"), "{}").unwrap();
+    let after = s.gh.join("after");
+    std::fs::create_dir_all(&after).unwrap();
+    let repository = "GET_repos_someone_things";
+    let old = live_repository("disabled").to_string();
+    std::fs::write(after.join(format!("{repository}.once")), &old).unwrap();
+    std::fs::write(
+        after.join(repository),
+        live_repository("enabled").to_string(),
+    )
+    .unwrap();
+    let out = apply(&s);
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(said(&out).contains("(1 of 12)"), "{}", said(&out));
+    assert!(!said(&out).contains("(2 of 12)"), "{}", said(&out));
+
+    // Never shown as written: it gives up, having written once.
+    std::fs::remove_dir_all(&after).unwrap();
+    std::fs::write(s.gh.join(repository), &old).unwrap();
+    std::fs::remove_file(s.gh.join("calls")).unwrap();
+    let out = apply(&s);
+    assert!(!out.status.success(), "{}", said(&out));
+    for part in ["(12 of 12)", "still, after applying"] {
+        assert!(said(&out).contains(part), "{part:?} not in {}", said(&out));
+    }
+    assert_eq!(writes(&s).len(), 1, "{}", s.calls());
 }

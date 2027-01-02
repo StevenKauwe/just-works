@@ -1,10 +1,17 @@
 #!/bin/sh
 # Stands in for gh in cli/tests/gate.rs. `gh api -X METHOD PATH ...` prints the file in $GH_STUB named for METHOD and
 # PATH; without one it fails as gh does, with the message in $GH_STUB/error and the exit code in $GH_STUB/code. A body
-# given with `--input -` is kept in $GH_STUB/bodies, and what is in $GH_STUB/after then replaces the answers.
+# given with `--input -` is kept in $GH_STUB/bodies, and what is in $GH_STUB/after then replaces the answers. A file
+# named like an answer with `.once` after it is given instead of it, one time.
 echo "$*" >>"$GH_STUB/calls"
 answer="$GH_STUB/$(printf '%s %s' "$3" "$4" | tr '/?&= ' '_____')"
 if [ -f "$answer" ]; then
+    case " $* " in *" --input - "*) ;; *)
+        if [ -f "$answer.once" ]; then
+            cat "$answer.once"
+            exec rm "$answer.once"
+        fi
+    esac
     case " $* " in *" --input - "*)
         { cat; echo; } >>"$GH_STUB/bodies"
         [ -d "$GH_STUB/after" ] && cp "$GH_STUB"/after/* "$GH_STUB"/
