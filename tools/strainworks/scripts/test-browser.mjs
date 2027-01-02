@@ -32,7 +32,8 @@ const browser = await chromium.launch({ executablePath: process.env.CHROME_EXECU
 try {
   const problems = [];
   const solved = (page) => page.getByText(/boxes solved on/).waitFor({ timeout: 120_000 });
-  const open = async (viewport, colorScheme) => {
+  // `arrange` is done to the page before it is opened; `ready` says when it has started.
+  const open = async (viewport, colorScheme, { arrange, ready = solved } = {}) => {
     // Without motion, so that a picture is of the part fully bent.
     const page = await browser.newPage({ viewport, colorScheme, deviceScaleFactor: 2, reducedMotion: "reduce", acceptDownloads: true });
     page.on("pageerror", (error) => problems.push(error.message));
@@ -41,8 +42,9 @@ try {
       if (!request.url().startsWith("blob:")) assert.ok(request.url().startsWith(origin), request.url());
       assert.equal(request.method(), "GET", "nothing is uploaded");
     });
+    await arrange?.(page);
     await page.goto(origin);
-    await solved(page);
+    await ready(page);
     return page;
   };
   const shot = async (page, name) => {
@@ -167,28 +169,163 @@ try {
   }
   assert.ok(Math.abs(high - low - 60 / 0.996) < 0.001, `60 mm became ${high - low}`);
 
-  // Your own plastic, stiffer than most PLA: used everywhere, and still there after a reload.
+  // A file that can't be read, dropped here, leaves nothing to scale.
+  await page.evaluate(() => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(["hello"], "notes.stl"));
+    document.dispatchEvent(new DragEvent("drop", { dataTransfer, cancelable: true }));
+  });
+  await page.getByText("Open a model under “Push on a part” first.").waitFor();
+  assert.ok(await page.getByRole("button", { name: "Download the model, scaled" }).isDisabled());
+
+  // Your own plastic, stiffer than most PLA. What is half filled in is named, and none of it is used.
+  const KEY = "strainworks-plastic";
+  const kept = (on) => on.evaluate((key) => localStorage.getItem(key), KEY);
+  const press = (on, name) => on.getByRole("button", { name, exact: true }).click();
+  const fill = async (on, figures) => { for (const [id, value] of Object.entries(figures)) await on.locator(`#${id}`).fill(value); };
+  const told = (on, text) => on.locator("#own-status", { hasText: text }).waitFor();
+  const shown = (on) => on.locator("#own-facts dt").count();
+  const removes = (on) => on.getByRole("button", { name: "Remove my figures" });
   await page.getByRole("tab", { name: "Your plastic" }).click();
   const bars = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download the bars" }).click();
   assert.equal((await bars).suggestedFilename(), "test-bars.stl");
-  await page.getByRole("button", { name: "Use my figures" }).click();
-  await page.getByText("Fill in a weight").waitFor();
-  for (const [id, value] of [["lying-kg", "0.5"], ["lying-sag", "4"], ["lying-breaks", "2.6"]]) await page.locator(`#${id}`).fill(value);
-  await page.getByRole("button", { name: "Use my figures" }).click();
-  await page.getByText("In use as “PLA (measured)”").waitFor();
+  assert.ok(!(await removes(page).isVisible()), "nothing to remove yet");
+  await press(page, "Use my figures");
+  await told(page, "Fill in a weight");
+  for (const [figures, text] of [
+    [{ "lying-kg": "0.5", rises: "0.4" }, "Lying bar: fill in how far it sinks too, or clear its other figures."],
+    [{ "lying-sag": "4", "standing-breaks": "2" }, "Standing bar: fill in the weight and how far it sinks too, or clear its other figures."],
+    [{ "lying-kg": "", "standing-sag": "5" }, "Lying bar: fill in the weight too, or clear its other figures. Standing bar: fill in the weight too, or clear its other figures."],
+    [{ "lying-kg": "-1" }, "One of the figures is not a number, or is less than 0."],
+  ]) {
+    await fill(page, figures);
+    await press(page, "Use my figures");
+    await told(page, text);
+    assert.equal(await page.locator("#own-status").textContent(), text);
+  }
+  assert.deepEqual([await shown(page), await kept(page), await page.locator("#material option[value=own]").count()], [0, null, 0], "half a bar is not used");
+  await fill(page, { "lying-kg": "0.5", "lying-breaks": "2.6", "standing-sag": "", "standing-breaks": "", rises: "" });
+  await press(page, "Use my figures");
+  await told(page, "In use as “PLA (measured)”, and kept in this browser.");
   await shot(page, "own");
-  assert.equal(await page.locator("#material").inputValue(), "own");
+  const figures = await page.locator("#own-facts").textContent();
+  const mine = await kept(page);
+  assert.equal(await shown(page), 4);
+  assert.deepEqual([await page.locator("#material").inputValue(), await page.locator("#clip-material").inputValue()], ["own", "own"]);
+  // Figures that are refused leave it as it was, and shown.
+  await fill(page, { "lying-kg": "500", "lying-breaks": "" });
+  await press(page, "Use my figures");
+  await told(page, /MPa stiff.* “PLA \(measured\)” stays as it was\.$/);
+  assert.equal(await page.locator("#own-facts").textContent(), figures);
+
+  // It is still there after a reload: used for a clip, and shown.
   await page.reload();
+  await solved(page);
   await page.getByRole("tab", { name: "Check a clip" }).click();
   await page.locator("#clip-verdict.verdict:not(:empty)").waitFor();
   assert.equal(await page.locator("#clip-material").inputValue(), "own");
+  const strain = await fact(page, "clip-facts", "Strain");
+  await page.getByRole("tab", { name: "Your plastic" }).click();
+  await told(page, "In use as “PLA (measured)”, and kept in this browser.");
+  assert.equal(await page.locator("#own-facts").textContent(), figures);
+  await shot(page, "own-kept");
+
+  // Removed, by keyboard: gone from the lists and the browser. The clip is checked with the plastic it starts on; what
+  // was bent with another plastic stays.
+  const started = (on) => on.locator("#clip-verdict:not(:empty)").waitFor({ state: "attached" });
+  const without = await open({ width: 1240, height: 900 }, "light", { ready: started });
+  const usual = await fact(without, "clip-facts", "Strain");
+  await without.close();
+  assert.notEqual(usual, strain);
+  await removes(page).press("Enter");
+  await told(page, "Removed.");
+  await shot(page, "own-removed");
+  assert.deepEqual([await shown(page), await kept(page), await removes(page).isVisible()], [0, null, false]);
+  assert.equal(await page.evaluate(() => document.activeElement.id), "own-material", "the keyboard is not sent back to the top");
+  assert.equal(await page.locator("option[value=own]").count(), 0);
+  assert.deepEqual([await page.locator("#material").inputValue(), await page.locator("#clip-material").inputValue()], ["petg", "petg"]);
+  await page.locator("#clip-facts dd", { hasText: usual }).waitFor({ state: "attached" });
+  await page.getByRole("tab", { name: "Push on a part" }).click();
+  assert.ok(await page.locator("#result").isVisible(), "what was bent with another plastic stays");
+  // What was bent with it goes.
+  await page.getByRole("tab", { name: "Your plastic" }).click();
+  await fill(page, { rises: "0.4" });
+  await press(page, "Use my figures");
+  await told(page, "In use as");
+  await page.getByRole("tab", { name: "Push on a part" }).click();
+  await press(page, "Push it");
+  await solved(page);
+  await page.getByRole("tab", { name: "Your plastic" }).click();
+  await removes(page).click();
+  await page.getByRole("tab", { name: "Push on a part" }).click();
+  assert.ok(!(await page.locator("#result").isVisible()), "what was bent with it is taken away");
+  assert.equal(await page.locator("#material").inputValue(), "pla");
+
+  // What is kept but no longer fits is dropped, and that is said: also when only the engine can tell.
+  const { friction, ...older } = JSON.parse(mine);
+  for (const damaged of ["not JSON", "null", '{"name":"Older","young":2000}', JSON.stringify(older), JSON.stringify({ friction, ...older, poisson: 2 })]) {
+    const old = await open({ width: 1240, height: 900 }, "light", { arrange: (on) => on.addInitScript(([key, value]) => localStorage.setItem(key, value), [KEY, damaged]), ready: started });
+    await old.getByRole("tab", { name: "Your plastic" }).click();
+    await told(old, "The plastic kept in this browser could not be used any more, so it was removed.");
+    assert.deepEqual([await shown(old), await kept(old), await old.locator("option[value=own]").count()], [0, null, 0], damaged);
+    await old.locator("#clip-verdict.springs-back").waitFor({ state: "attached" });
+    await old.close();
+  }
+
+  // Where nothing may be kept, it is used all the same, and not said to be kept.
+  const closed = await open({ width: 1240, height: 900 }, "light", {
+    arrange: (on) => on.addInitScript(() => Object.defineProperty(window, "localStorage", { get() { throw new DOMException("no", "SecurityError"); } })),
+    ready: started,
+  });
+  await closed.getByRole("tab", { name: "Your plastic" }).click();
+  await fill(closed, { rises: "0.4" });
+  await press(closed, "Use my figures");
+  await told(closed, "In use as “PLA (measured)” until this page is closed or reloaded: this browser would not keep it.");
+  await removes(closed).click();
+  await told(closed, "Removed.");
+  await closed.close();
+
+  // An engine that stops says so wherever something is asked of it, and what is kept stays.
+  const silent = problems.length;
+  const stopped = await open({ width: 1240, height: 900 }, "light", {
+    arrange: async (on) => {
+      await on.addInitScript((key) => localStorage.setItem(key, "{}"), KEY);
+      await on.route("**/*.wasm", (route) => route.abort());
+    },
+    ready: (on) => on.locator("#status", { hasText: "The solver stopped" }).waitFor(),
+  });
+  await stopped.locator("#clip-verdict", { hasText: "The solver stopped" }).waitFor({ state: "attached" });
+  await stopped.getByRole("tab", { name: "Your plastic" }).click();
+  await press(stopped, "Download the bars");
+  await told(stopped, "The solver stopped");
+  assert.equal(await kept(stopped), "{}");
+  await stopped.close();
+  // The same when it stops while it looks at what is kept.
+  const halted = await open({ width: 1240, height: 900 }, "light", {
+    arrange: async (on) => {
+      await on.addInitScript(([key, value]) => localStorage.setItem(key, value), [KEY, mine]);
+      const worker = readFileSync(join(root, "worker.js"), "utf8").replace("[material(asked.material)]", "{ throw new WebAssembly.RuntimeError('unreachable'); }");
+      await on.route("**/worker.js", (route) => route.fulfill({ contentType: "text/javascript", body: worker }));
+    },
+    ready: started,
+  });
+  await halted.getByRole("tab", { name: "Your plastic" }).click();
+  await told(halted, "The solver stopped: unreachable. Reload the page to start again.");
+  assert.equal(await kept(halted), mine);
+  await halted.close();
+  for (const problem of problems.splice(silent)) assert.match(problem, /Failed to load resource/);
 
   const phone = await open({ width: 390, height: 844 }, "dark");
   await shot(phone, "phone");
   await phone.getByRole("tab", { name: "Check a clip" }).click();
   await phone.locator("#clip-verdict.springs-back").waitFor();
   await shot(phone, "phone-clip");
+  await phone.getByRole("tab", { name: "Your plastic" }).click();
+  await fill(phone, { "lying-kg": "0.5", "lying-sag": "4", rises: "0.4" });
+  await press(phone, "Use my figures");
+  await told(phone, "In use as");
+  await shot(phone, "phone-own");
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "it fits a phone");
   assert.deepEqual(problems, []);
 } finally {
