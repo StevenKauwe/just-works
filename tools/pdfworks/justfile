@@ -1,4 +1,4 @@
-# pdfworks: PDF page text, thumbnails, shrinking and redaction, natively and in the browser. Recipes run in tools/pdfworks.
+# pdfworks: PDF page text, thumbnails, shrinking, redaction and searchable scans, natively and in the browser. Recipes run in tools/pdfworks.
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 crates := "-p pdfworks -p pdfworks-cli -p pdfworks-wasm"
@@ -54,11 +54,26 @@ threads:
 browser: web threads
     node scripts/test-browser.mjs
 
-# The page in dist/: site/ with the engine beside it. Serve dist/ from any static host.
-web: wasm
+# OCRWorks' engine for the page (pkg/reader), which reads the scans: built as its own recipe does, apart from that one's
+# folders so that both can run at once.
+reader:
+    RUSTFLAGS="-C target-feature=+simd128" cargo build --locked --release -p ocrworks-wasm --target wasm32-unknown-unknown --target-dir "{{target}}/wasm-simd"
+    rm -rf pkg/reader
+    wasm-bindgen --target web --remove-name-section --out-dir pkg/reader "{{target}}/wasm-simd/wasm32-unknown-unknown/release/ocrworks_wasm.wasm"
+
+# The page in dist/: site/ with the engine beside it, and OCRWorks with its pinned weights in dist/reader/, which the page
+# only loads to read a scan. Serve dist/ from any static host.
+web: wasm reader
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build -p ocrworks-cli --release --locked
     rm -rf dist
-    mkdir -p dist/pkg
-    cp site/index.html site/app.js site/worker.js dist/
+    mkdir -p dist/pkg dist/reader
+    cp site/index.html site/app.js site/worker.js site/reader.js dist/
     cp pkg/web/pdfworks_wasm.js pkg/web/pdfworks_wasm_bg.wasm dist/pkg/
     cp LICENSE-third-party dist/pkg/
+    cp pkg/reader/ocrworks_wasm.js pkg/reader/ocrworks_wasm_bg.wasm ../ocrworks/LICENSE-weights dist/reader/
+    { read -r detection; read -r recognition; } < <("{{target}}/release/ocrworks" weights)
+    cp "$detection" dist/reader/text-detection.onnx
+    cp "$recognition" dist/reader/text-recognition.onnx
     du -ah dist

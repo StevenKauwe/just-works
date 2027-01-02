@@ -1,6 +1,6 @@
 //! One picture: whether it can be coded again surely, and the smallest way to do so that looks the same.
-use super::graph::New;
 use super::{Filter, Options, WORTHWHILE, filters};
+use crate::graph::New;
 use hayro::hayro_syntax::object::stream::ImageDecodeParams;
 use hayro::hayro_syntax::object::{Dict, Name, Object, Stream};
 use imageworks::{Pixels, Quality};

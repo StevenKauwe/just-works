@@ -2,25 +2,24 @@
 //! each to the smallest that still looks the same at the size it is shown, or that is the same if it has one bit to the
 //! pixel.
 //!
-//! [`graph`] reads and writes the objects, [`placed`] finds how large each picture is shown, [`picture`] codes one
+//! [`graph`](crate::graph) reads and writes the objects, [`placed`] finds how large each picture is shown, [`picture`] codes one
 //! again, [`bits`] one of one bit to the pixel (with [`jbig2`]), and [`check`] compares the new file with the old before
 //! anyone gets it.
 mod bits;
-mod check;
-mod graph;
+pub(crate) mod check;
 mod jbig2;
 mod picture;
 mod placed;
 #[cfg(test)]
 mod tests;
 
+use crate::graph::{self, Graph, New};
 use crate::{Document, Error};
 use flate2::{
     Compression,
     read::{DeflateDecoder, ZlibDecoder},
     write::ZlibEncoder,
 };
-use graph::{Graph, New};
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::object::{Dict, Name, Object, ObjectIdentifier as Id, Stream};
 use placed::Placed;
@@ -117,6 +116,9 @@ impl Document {
         }
         let bytes = self.pdf.data().as_ref();
         let graph = Graph::read(&self.pdf)?;
+        if graph.unsure {
+            return Err(Error::Unsure);
+        }
         let pdf_a = pdf_a(&graph);
         if pdf_a.as_deref() == Some("1") {
             return Err(Error::PdfA1);
@@ -660,7 +662,7 @@ fn lzw_length(data: &[u8], early: bool) -> u64 {
     size
 }
 
-fn deflate(data: &[u8]) -> Vec<u8> {
+pub(crate) fn deflate(data: &[u8]) -> Vec<u8> {
     let mut zlib = ZlibEncoder::new(Vec::new(), Compression::best());
     zlib.write_all(data)
         .and_then(|()| zlib.finish())

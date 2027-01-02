@@ -1,5 +1,6 @@
 //! The new file against the old, before anyone gets it.
-use super::{bits, graph::Graph};
+use super::bits;
+use crate::graph::Graph;
 use crate::{Document, Error};
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::object::{Dict, MaybeRef, Name, Object, ObjectIdentifier as Id, Stream};
@@ -9,8 +10,8 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 
 /// Pages are compared at this many pixels to the inch, or fewer if a side would be over [`LONGEST`].
-const DPI: f32 = 96.0;
-const LONGEST: f32 = 2000.0;
+pub(crate) const DPI: f32 = 96.0;
+pub(crate) const LONGEST: f32 = 2000.0;
 /// Squares of this many pixels are compared by their mean colour.
 const SQUARE: usize = 16;
 /// How far the mean of a square may be off, of 255.
@@ -34,7 +35,7 @@ pub(super) fn check(
         return Err(Error::Unproven);
     }
     let read = Graph::read(&new.pdf).map_err(|_| Error::Unproven)?;
-    if !same_objects(graph, &read, !drawable) {
+    if read.unsure || !same_objects(graph, &read, !drawable) {
         return Err(Error::Unproven);
     }
     let compare = |&i: &usize| {
@@ -64,12 +65,12 @@ pub(super) fn check(
     Ok(worst)
 }
 
-struct Drawn {
+pub(crate) struct Drawn {
     width: usize,
-    rgba: Vec<u8>,
+    pub rgba: Vec<u8>,
 }
 
-fn draw(doc: &Document, page: usize, scale: f32) -> Result<Drawn, Error> {
+pub(crate) fn draw(doc: &Document, page: usize, scale: f32) -> Result<Drawn, Error> {
     let pixmap = hayro::render(
         doc.page(page)?,
         &RenderCache::new(),
