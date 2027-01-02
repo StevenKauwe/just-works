@@ -9,8 +9,8 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-ocrs = { version = "0.14.0", default-features = false, features = ["onnx"] }
 rten = { version = "0.28.0", default-features = false, features = ["onnx_format"] }
+rten-tensor = "0.28.0"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
 sha2 = { workspace = true }
 rayon = "1.12"

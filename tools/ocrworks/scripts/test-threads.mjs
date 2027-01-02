@@ -21,7 +21,7 @@ try {
   await threaded.default();
   await threaded.initThreadPool(THREADS);
   const engines = [new single.Engine(...weights), new threaded.Engine(...weights)];
-  for (const name of ["straight.png", "tilted.jpg", "large.png"]) {
+  for (const name of ["straight.png", "tilted.jpg", "large.png", "sideways.png"]) {
     const image = readFileSync(resolve(import.meta.dirname, "../crates/ocrworks/tests/data", name));
     const [one, many] = engines.map((engine) => {
       const started = performance.now();
@@ -30,10 +30,8 @@ try {
     });
     assert.equal(one.page.device.threads, 1);
     assert.equal(many.page.device.threads, THREADS);
-    // Only the lines that are there: what the networks see in noise sits at their threshold, where rounding decides.
-    const real = ({ page }) => page.lines.filter((line) => LINES.includes(line.text));
-    assert.deepEqual(real(many).map((line) => line.text), LINES, many.page.text);
-    const boxes = (read) => real(read).flatMap((line) => [line, ...line.words])
+    assert.deepEqual(many.page.lines.map((line) => line.text), LINES);
+    const boxes = ({ page }) => page.lines.flatMap((line) => [line, ...line.words])
       .flatMap(({ bbox: b }) => [b.x, b.y, b.width, b.height]);
     const [a, b] = [boxes(one), boxes(many)];
     assert.equal(a.length, b.length);

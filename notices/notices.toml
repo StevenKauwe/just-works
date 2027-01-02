@@ -44,10 +44,6 @@ crates = [
 ]
 
 [[text]]
-file = "LICENSE-ocrs"
-crates = ["ocrs"]
-
-[[text]]
 file = "LICENSE-profiling"
 crates = ["profiling"]
 

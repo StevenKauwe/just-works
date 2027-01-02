@@ -14,10 +14,9 @@ hayro(-ccitt|-jbig2)?
 https://github\.com/agl/jbig2enc
 https://crates\.io/crates/jbig2enc-rust
 jbig2enc(-rust)?
-# ocrs and rten, the public OCR engine and network runtime OCRWorks is built on: their repositories and model files.
-https://github\.com/robertknight/(ocrs|rten|ocrs-models)
-https://huggingface\.co/robertknight/ocrs\S*
-ocrs
+# rten, the public network runtime, and PaddleOCR's networks, which OCRWorks is built on: their repositories and model files.
+https://github\.com/robertknight/rten
+https://(huggingface\.co|github\.com)/PaddlePaddle/\S*
 rten
 # BM25, the public formula search results are ranked by, which reads as a name.
 BM25

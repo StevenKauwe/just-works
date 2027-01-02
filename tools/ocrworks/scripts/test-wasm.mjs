@@ -1,4 +1,4 @@
-// The WebAssembly build against the native command line on the three samples: the same lines, words and text, with
+// The WebAssembly build against the native command line on the samples: the same lines, words and text, with
 // boxes that agree within a measured tolerance (the two builds' SIMD rounds differently).
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -20,7 +20,8 @@ assert.throws(() => new Engine(new Uint8Array(3), recognition), /detection weigh
 
 const engine = new Engine(detection, recognition);
 const LINES = ["Open daily 9 am to 5 pm", "Fresh bread and coffee", "Call 555-0142 for orders", "12 Harbor Street, Suite 4"];
-for (const name of ["straight.png", "tilted.jpg", "large.png"]) {
+const ACCENTS = ["Crème brûlée à la carte", "Größe über Höhe, 12 €", "El niño comió jalapeños", "Łódź, święto, żółw"];
+for (const name of ["straight.png", "tilted.jpg", "large.png", "sideways.png", "accents.png"]) {
   const sample = resolve(import.meta.dirname, "../crates/ocrworks/tests/data", name);
   const native = run("read", sample, "--json");
   const started = performance.now();
@@ -30,10 +31,8 @@ for (const name of ["straight.png", "tilted.jpg", "large.png"]) {
   const { load_ms, read_ms, ...shape } = native;
   assert.deepEqual(Object.keys(page).sort(), Object.keys(shape).sort());
   assert.deepEqual([page.width, page.height], [native.width, native.height]);
-  // Only the lines that are there: what the networks see in noise sits at their threshold, where rounding decides.
-  const real = (p) => p.lines.filter((line) => LINES.includes(line.text));
-  assert.deepEqual(real(page).map((line) => line.text), LINES, page.text);
-  const boxes = (p) => real(p).flatMap((line) => [line, ...line.words]).flatMap(({ bbox: b }) => [b.x, b.y, b.width, b.height]);
+  assert.deepEqual(page.lines.map((line) => line.text), name === "accents.png" ? ACCENTS : LINES);
+  const boxes = (p) => p.lines.flatMap((line) => [line, ...line.words]).flatMap(({ bbox: b }) => [b.x, b.y, b.width, b.height]);
   const [a, b] = [boxes(page), boxes(native)];
   assert.equal(a.length, b.length);
   const worst = Math.max(...a.map((v, i) => Math.abs(v - b[i])));
@@ -41,7 +40,7 @@ for (const name of ["straight.png", "tilted.jpg", "large.png"]) {
   assert.ok(worst <= 2, `${name}: boxes differ by ${worst} px`);
 }
 
-// A blank image, smaller or larger than the detection network's input, reads as nothing.
+// A blank image, of any size, reads as nothing.
 for (const [width, height] of [[64, 32], [500, 700], [1000, 900]]) {
   const white = engine.readRgba(width, height, new Uint8Array(width * height * 4).fill(255));
   assert.deepEqual([white.lines, white.text], [[], ""], `a blank ${width}×${height} image`);

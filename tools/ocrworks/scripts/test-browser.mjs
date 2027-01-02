@@ -14,7 +14,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
 const dist = resolve(import.meta.dirname, "../dist");
 const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm" };
-const LOADING = "Loading the text reader (about 14 MB, once)…";
+const LOADING = "Loading the text reader (about 10 MB, once)…";
 const DOWN = "The text reader could not load. Check your connection and reload the page to try again.";
 const LINES = "Open daily 9 am to 5 pm\nFresh bread and coffee\nCall 555-0142 for orders\n12 Harbor Street, Suite 4";
 

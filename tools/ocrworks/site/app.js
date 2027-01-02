@@ -108,7 +108,7 @@ function load(files) {
   copy.hidden = true;
   summary.textContent = '';
   if (most) reading();
-  else say('Loading the text reader (about 14 MB, once)…');
+  else say('Loading the text reader (about 10 MB, once)…');
   worker.postMessage({ id: ++run, file });
 }
 
