@@ -1,6 +1,8 @@
 //! pdfworks on the command line: a PDF's text, page thumbnails saved as `pdfworks.thumbnail`, redacted PDFs saved as
-//! `pdfworks.redacted`, smaller ones as `pdfworks.shrunk`, and what two PDFs differ in as `pdfworks.comparison`.
+//! `pdfworks.redacted`, smaller ones as `pdfworks.shrunk`, what two PDFs differ in as `pdfworks.comparison`, and scans with
+//! their words as `pdfworks.searchable`.
 mod compare;
+mod searchable;
 
 use clap::{Parser, Subcommand};
 use jw_store::cli::Save;
@@ -104,6 +106,20 @@ enum Command {
         old: String,
         /// The newer one.
         new: String,
+        /// Print the report as JSON.
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        device: jw_device::cli::Device,
+        #[command(flatten)]
+        save: Save,
+    },
+    /// Read the scanned pages of a PDF (OCR, on this machine) and add their words where they are printed, invisible, to
+    /// search, select and copy. Nothing of the original changes: the words are added at its end. Pages with real text
+    /// and pages that are searchable already are left alone.
+    Searchable {
+        /// PDF path, store id or @name.
+        input: String,
         /// Print the report as JSON.
         #[arg(long)]
         json: bool,
@@ -307,6 +323,12 @@ fn run(cli: Cli) -> Result<(), String> {
             device,
             save,
         } => compare::run(&old, &new, json, device.device, &save),
+        Command::Searchable {
+            input,
+            json,
+            device,
+            save,
+        } => searchable::run(&input, json, device.device, &save),
     }
 }
 

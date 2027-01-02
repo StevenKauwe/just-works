@@ -44,10 +44,6 @@ crates = [
 ]
 
 [[text]]
-file = "LICENSE-ocrs"
-crates = ["ocrs"]
-
-[[text]]
 file = "LICENSE-profiling"
 crates = ["profiling"]
 
@@ -65,10 +61,8 @@ crates = [
     "rten",
     "rten-base",
     "rten-gemm",
-    "rten-imageproc",
     "rten-onnx",
     "rten-parallel",
-    "rten-sequence",
     "rten-shape-inference",
     "rten-simd",
     "rten-tensor",

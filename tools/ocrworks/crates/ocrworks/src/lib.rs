@@ -1,8 +1,8 @@
 //! ocrworks: the text in a photo or scan (OCR), with a box for every line and word, natively and in WebAssembly.
 //!
-//! Detection and recognition are [ocrs](https://github.com/robertknight/ocrs) (MIT OR Apache-2.0), two small neural
-//! networks run by [rten](https://github.com/robertknight/rten), pure Rust. The networks' weights are not part of the
-//! crate: fetch them pinned by URL, size and SHA-256 ([`DETECTION`], [`RECOGNITION`]) and hand their bytes to
+//! Two small neural networks find and read the text: PaddleOCR's PP-OCRv6 tiny detector and PP-OCRv5 Latin
+//! recogniser (Apache-2.0), run by [rten](https://github.com/robertknight/rten), pure Rust. Their weights are not part
+//! of the crate: fetch them pinned by URL, size and SHA-256 ([`DETECTION`], [`RECOGNITION`]) and hand their bytes to
 //! [`Engine::new`], which checks them against the pins.
 //!
 //! ```no_run
@@ -14,23 +14,28 @@
 //! let page = engine.read(&image)?;
 //! println!("{}", page.text());
 //! for line in &page.lines {
-//!     println!("{:?} {}", line.bbox, line.text);
+//!     println!("{:?} {:.2} {}", line.bbox, line.confidence, line.text);
 //! }
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+mod find;
+mod order;
+mod read;
 #[cfg(test)]
 mod tests;
 
-use ocrs::{ImageSource, OcrEngine, OcrEngineParams, TextItem};
-use rten::Dimension;
+use find::{Point, Slab};
+use read::Piece;
+use rten_tensor::{NdTensor, Tensor};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::borrow::Cow;
 use std::fmt;
-use std::ops::Range;
 
 pub use jw_device::{Choice, Ran};
+
+/// This crate's version: what it reads can change with it, so keep it beside what was read.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The largest encoded image [`Image::decode`] reads: 64 MiB.
 pub const MAX_BYTES: usize = 64 << 20;
@@ -50,24 +55,20 @@ pub struct Weights {
     pub sha256: &'static str,
 }
 
-/// The text detection network (ONNX), which finds the pixels that are text. CC BY-SA 4.0, trained on HierText.
-///
-/// This is the file ocrs itself downloads. The detection network in ocrs' Hugging Face repository
-/// (`text-detection-ssfbcj81`, an immutable URL) is not a substitute: with ocrs 0.14 it finds fragments of lines.
+/// The text detection network (ONNX), which marks the lines of text in an image: PP-OCRv6 tiny, Apache-2.0.
 pub const DETECTION: Weights = Weights {
     file: "text-detection.onnx",
-    url: "https://ocrs-models.s3-accelerate.amazonaws.com/text-detection.onnx",
-    bytes: 2_499_479,
-    sha256: "a917b23dbd9524b465df7e922641b3ff2981623df4ded5a0234004ef2fee7cfe",
+    url: "https://huggingface.co/PaddlePaddle/PP-OCRv6_tiny_det_onnx/resolve/2ba1506c0380b8f0b03dd142459aac66d4421f6c/inference.onnx",
+    bytes: 1_780_590,
+    sha256: "193bab7a04fca699a6c82e6abb5b81bdb28177f0abd4062552b04908dafb19f8",
 };
 
-/// The text recognition network (ONNX), which reads a line of text. CC BY-SA 4.0, trained on HierText and synthetic
-/// text.
+/// The text recognition network (ONNX), which reads a line of text in the Latin alphabet: PP-OCRv5 mobile, Apache-2.0.
 pub const RECOGNITION: Weights = Weights {
     file: "text-recognition.onnx",
-    url: "https://huggingface.co/robertknight/ocrs/resolve/df0edd170279ab971b53e094c627255a87e1a503/text-rec-checkpoint-s52qdbqt.onnx",
-    bytes: 9_713_787,
-    sha256: "3774cdfe8ba082a17c181d5ab0698f3ff2fd0def07cd2b9134faec9b1a191919",
+    url: "https://huggingface.co/PaddlePaddle/latin_PP-OCRv5_mobile_rec_onnx/resolve/89d3a50e2c27e2e7cceeab0e944c25c807d5db4f/inference.onnx",
+    bytes: 8_042_023,
+    sha256: "7888113072263cb471b93f66dd5e2ad70548dc526fa1ace760d0d973dd121498",
 };
 
 /// Why the networks run on the CPU (see [`device`]).
@@ -103,7 +104,7 @@ pub enum Error {
     Damaged(String),
     /// RGBA pixels whose length is not width × height × 4.
     Pixels { len: usize, width: u32, height: u32 },
-    /// ocrs failed while reading.
+    /// A network failed while reading.
     Ocr(String),
 }
 
@@ -247,29 +248,51 @@ impl Image {
         Ok(Image { width, height, rgb })
     }
 
-    /// This image grown to at least `width` × `height`, to the right and below, in the average colour of its last
-    /// column and row.
-    fn extended(&self, width: u32, height: u32) -> Image {
-        let (width, height) = (width.max(self.width), height.max(self.height));
-        let stride = self.width as usize * 3;
-        let rows = self.rgb.chunks_exact(stride);
-        let column = rows.clone().filter_map(|row| row.last_chunk::<3>());
-        let (bottom, _) = self.rgb[self.rgb.len() - stride..].as_chunks::<3>();
-        let mut sum = [0u64; 3];
-        for pixel in column.chain(bottom) {
-            for (total, &c) in sum.iter_mut().zip(pixel) {
-                *total += c as u64;
+    /// The mean colour of the parallelogram from `at` with the sides `along` and `down`, from 0 to 255: red, green, blue.
+    /// What lies outside the image has the colour of its edge.
+    fn mean(&self, at: Point, along: Point, down: Point) -> [f32; 3] {
+        // As many points each way as it is pixels long, so that none is skipped and a smaller one is interpolated.
+        let many = |side: Point| (side.0.hypot(side.1) - 0.01).ceil().max(1.0);
+        let (nx, ny) = (many(along), many(down));
+        let mut sum = [0f32; 3];
+        for j in 0..ny as usize {
+            for i in 0..nx as usize {
+                let (s, t) = ((i as f64 + 0.5) / nx, (j as f64 + 0.5) / ny);
+                let pixel = self.between(
+                    at.0 + s * along.0 + t * down.0,
+                    at.1 + s * along.1 + t * down.1,
+                );
+                for (sum, c) in sum.iter_mut().zip(pixel) {
+                    *sum += c;
+                }
             }
         }
-        let border = sum.map(|total| (total / (self.width as u64 + self.height as u64)) as u8);
-        let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
-        for row in rows {
-            rgb.extend_from_slice(row);
-            rgb.extend(border.iter().cycle().take(width as usize * 3 - stride));
-        }
-        let below = width as usize * 3 * (height - self.height) as usize;
-        rgb.extend(border.iter().cycle().take(below));
-        Image { width, height, rgb }
+        sum.map(|c| c / (nx * ny) as f32)
+    }
+
+    /// The colour at a point, between the four pixels whose middles are around it.
+    fn between(&self, x: f64, y: f64) -> [f32; 3] {
+        let split = |at: f64, side: u32| {
+            let at = (at - 0.5).clamp(0.0, f64::from(side - 1));
+            let first = at as usize;
+            (
+                first,
+                (first + 1).min(side as usize - 1),
+                (at - first as f64) as f32,
+            )
+        };
+        let (x0, x1, fx) = split(x, self.width);
+        let (y0, y1, fy) = split(y, self.height);
+        let pixels = self.rgb.as_chunks::<3>().0;
+        let row = |y: usize| {
+            let (a, b) = (
+                pixels[y * self.width as usize + x0],
+                pixels[y * self.width as usize + x1],
+            );
+            [0, 1, 2].map(|c| f32::from(a[c]) * (1.0 - fx) + f32::from(b[c]) * fx)
+        };
+        let (a, b) = (row(y0), row(y1));
+        [0, 1, 2].map(|c| a[c] * (1.0 - fy) + b[c] * fy)
     }
 
     pub fn width(&self) -> u32 {
@@ -290,42 +313,58 @@ pub struct Bbox {
     pub height: i32,
 }
 
-impl Bbox {
-    /// The part of `item`'s box inside `image`; None when nothing of it is.
-    fn of(item: &impl TextItem, image: &Image) -> Option<Bbox> {
-        let r = item.bounding_rect();
-        let (x, y) = (r.left().max(0), r.top().max(0));
-        let width = r.right().min(image.width as i32) - x;
-        let height = r.bottom().min(image.height as i32) - y;
-        (width > 0 && height > 0).then_some(Bbox {
-            x,
-            y,
-            width,
-            height,
-        })
-    }
+/// The corners of a piece of text in image pixels, as it reads: top left, top right, bottom right, bottom left. For
+/// text turned on its side or upside down the first corner isn't the one at the image's top left.
+pub type Corners = [[f32; 2]; 4];
+
+/// The box around `corners`, as far as it is inside `image`; None when nothing of it is.
+fn around(corners: &[Point; 4], image: &Image) -> Option<Bbox> {
+    let low = |f: fn(&Point) -> f64| corners.iter().map(f).fold(f64::MAX, f64::min);
+    let high = |f: fn(&Point) -> f64| corners.iter().map(f).fold(f64::MIN, f64::max);
+    let (x, y) = (low(|c| c.0).floor().max(0.0), low(|c| c.1).floor().max(0.0));
+    let width = high(|c| c.0).ceil().min(image.width.into()) - x;
+    let height = high(|c| c.1).ceil().min(image.height.into()) - y;
+    (width > 0.0 && height > 0.0).then_some(Bbox {
+        x: x as i32,
+        y: y as i32,
+        width: width as i32,
+        height: height as i32,
+    })
+}
+
+fn rounded(corners: &[Point; 4]) -> Corners {
+    // Hundredths of a pixel: no more than is known, and the same on every machine.
+    corners.map(|(x, y)| [x, y].map(|n| ((n * 100.0).round() / 100.0) as f32))
 }
 
 /// A word: characters between spaces.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Word {
     pub text: String,
+    /// How sure the network is of its letters, on average, from 0 to 1.
+    pub confidence: f32,
     pub bbox: Bbox,
+    pub corners: Corners,
 }
 
 /// A line of text, its words in reading order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Line {
     pub text: String,
+    /// How sure the network is of its letters, on average, from 0 to 1. Lines under [`SURE`] are left out.
+    pub confidence: f32,
     pub bbox: Bbox,
+    pub corners: Corners,
     pub words: Vec<Word>,
 }
 
 /// What [`Engine::read`] found: the lines in reading order.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Page {
     pub width: u32,
     pub height: u32,
+    /// How far most of the text is turned clockwise from upright, in degrees: 0, 90, 180 or 270.
+    pub turned: u32,
     pub lines: Vec<Line>,
 }
 
@@ -340,146 +379,234 @@ impl Page {
     }
 }
 
-/// How far to widen a line of text beyond what ocrs does, on every side, in pixels of the detection network's input
-/// for each time the image is larger than it. Measured on made-up pages in four fonts, 18 to 80 px: 1.5 to 2.5 read
-/// about as well, less clips letters and more takes in the lines next to it.
-const LINE_MARGIN: f32 = 2.0;
+/// A line the network is less sure of than this is left out: noise, or a pattern that isn't text.
+pub const SURE: f32 = 0.5;
 
-/// The most line width handed to ocrs at once, in pixels of the recognition network's input. ocrs reads the lines it
-/// is given in batches that run side by side, so its memory grows with them: given a whole page of 1,500 words at
-/// once it takes 1.8 GB. A page of up to about 500 words is still read in one go.
-const WIDTH_AT_ONCE: u32 = 64_000;
-
-/// How wide ocrs draws a line for the recognition network, given its box on the page: scaled to the network's height
-/// of 64 px, 10 to 2400 px wide, padded to the next 50.
-fn drawn_width(width: f32, height: f32) -> u32 {
-    ((64.0 * width / height).clamp(10.0, 2400.0) as u32).next_multiple_of(50)
-}
-
-/// Split lines of these drawn widths, in order, into runs of at most [`WIDTH_AT_ONCE`].
-fn runs(widths: impl IntoIterator<Item = u32>) -> Vec<Range<usize>> {
-    let mut runs: Vec<Range<usize>> = Vec::new();
-    let mut total = 0;
-    for (i, width) in widths.into_iter().enumerate() {
-        total += width;
-        match runs.last_mut() {
-            Some(run) if total <= WIDTH_AT_ONCE => run.end = i + 1,
-            _ => {
-                runs.push(i..i + 1);
-                total = width;
-            }
-        }
-    }
-    runs
-}
+/// Pieces read both ways up to tell which way a page stands, and how much of each, in heights.
+const ASKED: usize = 8;
+const ASKED_LONG: f64 = 8.0;
+/// A piece this many times as long as high lies clearly one way.
+const LIES: f64 = 1.5;
+/// One up to this many times as high as wide can also be a single upright letter.
+const LETTER: f64 = 3.0;
 
 /// The two networks, loaded once; read as many images as you like with it.
 pub struct Engine {
-    ocr: OcrEngine,
-    /// The detection network's input: width, height.
-    input: (u32, u32),
+    detection: rten::Model,
+    recognition: rten::Model,
 }
 
 fn load(which: &'static str, weights: &Weights, data: Vec<u8>) -> Result<rten::Model, Error> {
     check(weights, &data).map_err(|why| Error::Weights { which, why })?;
-    rten::Model::load(data).map_err(|e| Error::Model(e.to_string()))
+    // Only what the two networks are made of: the rest of rten would be 1 MB more WebAssembly.
+    let ops = rten::op_registry!(
+        Add,
+        AveragePool,
+        BatchNormalization,
+        Concat,
+        Conv,
+        ConvTranspose,
+        Div,
+        Erf,
+        GlobalAveragePool,
+        HardSigmoid,
+        Identity,
+        MatMul,
+        MaxPool,
+        Mul,
+        Pow,
+        ReduceMean,
+        Relu,
+        Reshape,
+        Resize,
+        Shape,
+        Sigmoid,
+        Slice,
+        Softmax,
+        Sqrt,
+        Squeeze,
+        Sub,
+        Transpose,
+        Unsqueeze
+    );
+    rten::ModelOptions::with_ops(ops)
+        .prepack_weights(true)
+        .load(data)
+        .map_err(|e| Error::Model(e.to_string()))
+}
+
+/// Run a network with one input and one output of `N` dimensions.
+fn run<const N: usize>(
+    network: &rten::Model,
+    input: Tensor<f32>,
+) -> Result<NdTensor<f32, N>, Error> {
+    let failed = |e: &dyn fmt::Display| Error::Ocr(e.to_string());
+    let out = network
+        .run_one(input.into(), None)
+        .map_err(|e| failed(&e))?;
+    let out: Tensor<f32> = out
+        .try_into()
+        .map_err(|e: rten::TryFromValueError| failed(&e))?;
+    out.try_into()
+        .map_err(|_| Error::Ocr("a network's answer has another shape".into()))
+}
+
+/// `slab` read in the direction that is this many quarter turns clockwise from upright, or the nearest to it.
+fn facing(slab: Slab, quarters: usize) -> Slab {
+    let want = [(1.0, 0.0), (0.0, 1.0), (-1.0, 0.0), (0.0, -1.0)][quarters % 4];
+    let toward = |s: &Slab| s.along.0 * want.0 + s.along.1 * want.1;
+    (0..4)
+        .map(|turn| slab.turned(turn))
+        .max_by(|a, b| toward(a).total_cmp(&toward(b)))
+        .unwrap_or(slab)
 }
 
 impl Engine {
     /// Load the detection and recognition networks from their bytes, checked against [`DETECTION`] and
     /// [`RECOGNITION`].
     pub fn new(detection: Vec<u8>, recognition: Vec<u8>) -> Result<Engine, Error> {
-        let detection = load("detection", &DETECTION, detection)?;
-        let input = match detection.input_shape(0).as_deref() {
-            Some(&[_, _, Dimension::Fixed(height), Dimension::Fixed(width)]) => {
-                (width as u32, height as u32)
-            }
-            other => {
-                return Err(Error::Model(format!(
-                    "the detection network's input has no fixed size: {other:?}"
-                )));
-            }
-        };
-        let ocr = OcrEngine::new(OcrEngineParams {
-            detection_model: Some(detection),
-            recognition_model: Some(load("recognition", &RECOGNITION, recognition)?),
-            ..Default::default()
+        Ok(Engine {
+            detection: load("detection", &DETECTION, detection)?,
+            recognition: load("recognition", &RECOGNITION, recognition)?,
         })
-        .map_err(|e| Error::Ocr(e.to_string()))?;
-        Ok(Engine { ocr, input })
     }
 
-    /// Find the text in `image`: lines in reading order, each with its words and boxes. A line that is
-    /// nothing but spaces, or wholly outside the image, is left out.
+    /// Find the text in `image`: lines in reading order, each with its words and boxes, whichever way up the page is.
     pub fn read(&self, image: &Image) -> Result<Page, Error> {
-        let ocr = |e: ocrs::OcrError| Error::Ocr(e.to_string());
-        // ocrs pads an image smaller than the detection network's input with black, and the network reads the edge
-        // that makes as letters: extend the image in its border's colour instead.
-        let full = if image.width < self.input.0 || image.height < self.input.1 {
-            Cow::Owned(image.extended(self.input.0, self.input.1))
-        } else {
-            Cow::Borrowed(image)
-        };
-        let source = ImageSource::from_bytes(&full.rgb, (full.width, full.height))
-            .map_err(|e| Error::Ocr(e.to_string()))?;
-        let input = self.ocr.prepare_input(source).map_err(ocr)?;
-        let words = self.ocr.detect_words(&input).map_err(ocr)?;
-        let mut rects = self.ocr.find_text_lines(&input, &words);
-        // The network marks the middle of each letter on an image scaled to its input, and ocrs widens each word by 3
-        // pixels to take in the rest. Those are pixels of the full image, too few on a large one: a "p" loses its
-        // tail and reads as an "o". Widen the lines with the image.
-        let scale =
-            (full.width as f32 / self.input.0 as f32).max(full.height as f32 / self.input.1 as f32);
-        let margin = 2.0 * LINE_MARGIN * (scale - 1.0);
-        for rect in rects.iter_mut().flatten() {
-            rect.resize(rect.width() + margin, rect.height() + margin);
-        }
-        let widths = rects.iter().map(|line| {
-            let corners = line.iter().flat_map(|word| word.corners());
-            let (mut left, mut top) = (f32::MAX, f32::MAX);
-            let (mut right, mut bottom) = (f32::MIN, f32::MIN);
-            for c in corners {
-                (left, right) = (left.min(c.x), right.max(c.x));
-                (top, bottom) = (top.min(c.y), bottom.max(c.y));
-            }
-            drawn_width(right - left, bottom - top)
+        // On rten's own threads, one for each full-speed core; what it runs inside shares them.
+        rten::thread_pool().run(|| self.read_page(image))
+    }
+
+    fn read_page(&self, image: &Image) -> Result<Page, Error> {
+        let slabs = find::find(&self.detection, image)?;
+        let quarters = self.stands(image, &slabs)?;
+        let pieces = self.pieces(image, slabs, quarters)?;
+
+        // The page's own direction, tilt and all: that of its text taken together.
+        let along = pieces.iter().filter(|p| p.slab == facing(p.slab, quarters));
+        let sum = along.fold((0.0, 0.0), |sum, p| {
+            let (slab, long) = (p.slab, p.slab.width);
+            (sum.0 + slab.along.0 * long, sum.1 + slab.along.1 * long)
         });
-        let mut recognised = Vec::with_capacity(rects.len());
-        for run in runs(widths) {
-            recognised.extend(self.ocr.recognize_text(&input, &rects[run]).map_err(ocr)?);
-        }
-        let lines = recognised
-            .into_iter()
-            .flatten()
-            .filter_map(|line| {
-                let words: Vec<Word> = line
-                    .words()
-                    .filter_map(|w| {
-                        Some(Word {
-                            text: w.to_string(),
-                            bbox: Bbox::of(&w, image)?,
-                        })
-                    })
-                    .collect();
-                if words.is_empty() {
-                    return None;
-                }
-                let text = words
-                    .iter()
-                    .map(|w| w.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                Some(Line {
-                    text,
-                    bbox: Bbox::of(&line, image)?,
-                    words,
-                })
-            })
-            .collect();
+        let long = f64::hypot(sum.0, sum.1);
+        let along = if long > 0.0 {
+            (sum.0 / long, sum.1 / long)
+        } else {
+            (1.0, 0.0)
+        };
+        let lines = order::order(pieces, along);
         Ok(Page {
             width: image.width,
             height: image.height,
-            lines,
+            turned: 90 * quarters as u32,
+            lines: lines.iter().filter_map(|l| line(l, image)).collect(),
         })
     }
+
+    /// How many quarter turns clockwise most of the text is from upright. Which way its lines lie says half of it; the
+    /// other half is which way up some of them can be read.
+    fn stands(&self, image: &Image, slabs: &[Slab]) -> Result<usize, Error> {
+        let upright = |s: &Slab| s.along.0.abs() >= s.along.1.abs();
+        let clear = |s: &&Slab| s.width > LIES * s.height;
+        let (mut flat, mut side): (Vec<Slab>, Vec<Slab>) =
+            slabs.iter().filter(clear).partition(|s| upright(s));
+        let long = |all: &[Slab]| all.iter().map(|s| s.width).sum::<f64>();
+        let sideways = long(&side) > long(&flat);
+        let asked = if sideways { &mut side } else { &mut flat };
+        asked.sort_by(|a, b| (b.width / b.height).total_cmp(&(a.width / a.height)));
+        asked.truncate(ASKED);
+        for slab in asked.iter_mut() {
+            slab.width = slab.width.min(ASKED_LONG * slab.height);
+        }
+        let first = usize::from(sideways);
+        let sure = |quarters: usize| -> Result<f32, Error> {
+            let slabs: Vec<Slab> = asked.iter().map(|&s| facing(s, quarters)).collect();
+            let read = read::read(&self.recognition, image, &slabs)?;
+            Ok(read.iter().map(Piece::sure).sum())
+        };
+        Ok(if sure(first + 2)? > sure(first)? {
+            first + 2
+        } else {
+            first
+        })
+    }
+
+    /// Every piece read the way the page stands, or whichever way it can be read best if it lies across that.
+    fn pieces(
+        &self,
+        image: &Image,
+        slabs: Vec<Slab>,
+        quarters: usize,
+    ) -> Result<Vec<Piece>, Error> {
+        let mut ways: Vec<(usize, Slab)> = Vec::new();
+        for (i, &slab) in slabs.iter().enumerate() {
+            let with = facing(slab, quarters);
+            let high = with.height / with.width;
+            if high < LETTER {
+                ways.push((i, with));
+            }
+            if high > LIES {
+                ways.extend([1, 3].map(|turn| (i, facing(slab, quarters + turn))));
+            }
+        }
+        let asked: Vec<Slab> = ways.iter().map(|w| w.1).collect();
+        let read = read::read(&self.recognition, image, &asked)?;
+        let mut best: Vec<Option<Piece>> = vec![None; slabs.len()];
+        for ((i, _), piece) in ways.into_iter().zip(read) {
+            if best[i].as_ref().is_none_or(|b| b.sure() < piece.sure()) {
+                best[i] = Some(piece);
+            }
+        }
+        Ok(best
+            .into_iter()
+            .flatten()
+            .filter(|p| !p.words.is_empty() && p.sure() >= SURE)
+            .collect())
+    }
+}
+
+/// Pieces next to each other as one line. None if it is wholly outside the image.
+fn line(pieces: &[Piece], image: &Image) -> Option<Line> {
+    let all = || pieces.iter().flat_map(|p| &p.words);
+    let words: Vec<Word> = all()
+        .filter_map(|w| {
+            Some(Word {
+                text: w.text.clone(),
+                confidence: w.sure / w.letters as f32,
+                bbox: around(&w.corners, image)?,
+                corners: rounded(&w.corners),
+            })
+        })
+        .collect();
+    let (first, last) = (words.first()?, words.last()?);
+    // As high as its highest word and as deep as its deepest, in the direction it reads.
+    let slab = pieces[0].slab;
+    let (ax, ay) = slab.along;
+    let down = |c: &Point| c.1 * ax - c.0 * ay;
+    let top = all().map(|w| down(&w.corners[0])).fold(f64::MAX, f64::min);
+    let bottom = all().map(|w| down(&w.corners[3])).fold(f64::MIN, f64::max);
+    let to = |[x, y]: [f32; 2], depth: f64| {
+        let (x, y) = (f64::from(x), f64::from(y));
+        let by = depth - down(&(x, y));
+        (x - by * ay, y + by * ax)
+    };
+    let (left, right) = (first.corners[0], last.corners[1]);
+    let corners = [
+        to(left, top),
+        to(right, top),
+        to(right, bottom),
+        to(left, bottom),
+    ];
+    let (sure, letters) = all().fold((0.0, 0), |sum, w| (sum.0 + w.sure, sum.1 + w.letters));
+    Some(Line {
+        text: words
+            .iter()
+            .map(|w| w.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" "),
+        confidence: sure / letters as f32,
+        bbox: around(&corners, image)?,
+        corners: rounded(&corners),
+        words,
+    })
 }

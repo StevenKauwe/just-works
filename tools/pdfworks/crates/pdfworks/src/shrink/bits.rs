@@ -2,8 +2,8 @@
 //!
 //! The bits are taken as the filters give them, before a `Decode` array, a colour table or a stencil's paint make
 //! colours of them. So none of those have to change, nor be understood.
-use super::graph::New;
 use super::{Filter, deflate, filters, jbig2, picture};
+use crate::graph::New;
 use hayro::hayro_syntax::object::stream::ImageDecodeParams;
 use hayro::hayro_syntax::object::{Array, Dict, Object, ObjectIdentifier as Id, Stream};
 use hayro_ccitt::EncodingMode;

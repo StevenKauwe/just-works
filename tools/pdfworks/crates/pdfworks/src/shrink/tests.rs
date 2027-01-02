@@ -1,6 +1,7 @@
 //! What the tests from outside can't reach: the check against files that are wrong, what happens when it refuses new
 //! pictures, and the sum LZW data comes to.
-use super::{New, Report, Shrunk, check, graph::Graph, largest, lzw_length, repack};
+use super::{New, Report, Shrunk, check, largest, lzw_length, repack};
+use crate::graph::Graph;
 use crate::{Error, open};
 use std::collections::HashMap;
 
