@@ -198,7 +198,7 @@ several runs, µs. `cargo run --release -p processworks --example speed` measure
 | GERG-2008: bubble point | 258 | | 374 | |
 
 The others are called from Python, which costs them a few µs a call. Two distillation columns with 66 stages take
-23 ms; a plant of ten units with two recycles 14 ms. The browser's file is 4.2 MB, 1.5 MB compressed, a third of it
+20 ms; a plant of ten units with two recycles 14 ms. The browser's file is 4.2 MB, 1.5 MB compressed, a third of it
 compounds.
 
 ## What it leaves out
