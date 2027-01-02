@@ -471,12 +471,17 @@ fn combine(main: &str, pulls: &[Pull]) -> Result<String> {
     Ok(on)
 }
 
-/// Check out `commit` in the worktree kept for this beside the clone, `<clone>-merge`, and say where that is. It stays,
-/// so the next run finds what this one built.
-fn checkout(commit: &str) -> Result<String> {
+/// The worktree kept for merging several, beside the clone: `<clone>-merge`.
+pub(crate) fn merge_folder() -> Result<String> {
     let common = common_dir()?;
     let clone = Path::new(&common).parent().unwrap_or(Path::new(&common));
-    let dir = format!("{}-merge", clone.display());
+    Ok(format!("{}-merge", clone.display()))
+}
+
+/// Check out `commit` in the worktree kept for this, and say where that is. It stays, so the next run finds what this
+/// one built.
+fn checkout(commit: &str) -> Result<String> {
+    let (common, dir) = (common_dir()?, merge_folder()?);
     if !Path::new(&dir).exists() {
         // --force: also where git still lists one that was deleted by hand.
         git(&[

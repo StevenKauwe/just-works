@@ -67,6 +67,13 @@ merge +prs:
 settings *args:
     @cargo run -q -p jw -- settings "$@"
 
+# List this clone's worktrees with what their builds take on disk, and say which are finished (merged, with nothing else
+# in them) and why the others are kept. `just worktrees --apply` removes the finished ones and their local branches;
+# `--json` is for scripts (cli/src/worktrees.rs).
+[positional-arguments]
+worktrees *args:
+    @cargo run -q -p jw -- worktrees "$@"
+
 # Licences, sources and bans of the crates in Cargo.lock (deny.toml), and a license text for every crate we ship
 # (notices/): what `just ci` runs when they can have changed.
 deps:

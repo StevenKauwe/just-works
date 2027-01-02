@@ -1,7 +1,7 @@
 //! `jw doctor`: what this machine and this clone need to work on the tools, and how to fix what is missing.
 
 use crate::tools::{self, Tool};
-use crate::{CARGO_DENY, Result, has_version, locked_wasm_bindgen, output};
+use crate::{CARGO_DENY, Result, has_version, locked_wasm_bindgen, output, worktrees};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -131,6 +131,25 @@ fn checks(root: &Path, tools: &[Tool]) -> Vec<Check> {
         "gh, signed in (records `just ci` and runs `just merge`)",
         "brew install gh, then gh auth login",
     ));
+    if let Some(free) = free_space(root) {
+        checks.push(Check::new(
+            free >= ENOUGH_SPACE,
+            State::Optional,
+            format!("{} free on this disk", jw_store::human(free)),
+            "just worktrees (shows which are finished and what their builds take)",
+        ));
+    }
+    if let Some((main, behind)) = old_recipes(root) {
+        checks.push(Check::new(
+            behind == 0,
+            State::Optional,
+            "the main checkout's recipes and `jw` are those of origin/main, as last fetched",
+            format!(
+                "git -C {} merge origin/main (it lacks {behind} commits to them)",
+                main.display()
+            ),
+        ));
+    }
     checks.extend(programs(tools).into_iter().map(|(program, users)| {
         Check::new(
             installed(program),
@@ -140,6 +159,28 @@ fn checks(root: &Path, tools: &[Tool]) -> Vec<Check> {
         )
     }));
     checks
+}
+
+/// A worktree's first build takes several GB.
+const ENOUGH_SPACE: u64 = 10_000_000_000;
+
+/// The bytes free on the disk `root` is on. None where there is no `df`.
+fn free_space(root: &Path) -> Option<u64> {
+    let df = output("df", &["-Pk", root.to_str()?])?;
+    // The number before the capacity, since the names around them may contain spaces.
+    let words: Vec<_> = df.lines().nth(1)?.split_whitespace().collect();
+    let capacity = words.iter().position(|w| w.ends_with('%'))?;
+    let free: u64 = words.get(capacity.checked_sub(1)?)?.parse().ok()?;
+    Some(free * 1024)
+}
+
+/// The clone's main checkout, and how many of origin/main's commits to the recipes and this program it lacks.
+fn old_recipes(root: &Path) -> Option<(PathBuf, u32)> {
+    let main = worktrees::all(root).ok()?.into_iter().next()?.path;
+    let range = "HEAD..origin/main";
+    let args = ["-C", main.to_str()?, "rev-list", "--count", range, "--"];
+    let behind = output("git", &[&args[..], &["justfile", "cli"]].concat())?;
+    Some((main, behind.parse().ok()?))
 }
 
 /// Whether a command can be started. How it answers `--version` doesn't matter: not every one knows it.
@@ -224,6 +265,34 @@ mod tests {
         assert!(!names_private_terms(&root));
         std::fs::write(&terms, "# a made-up name\nexample term\n").unwrap();
         assert!(names_private_terms(&root));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn free_space_is_read_and_old_recipes_are_counted() {
+        #[cfg(unix)]
+        assert!(free_space(&std::env::temp_dir()).is_some());
+        let root = std::env::temp_dir().join(format!("jw-doctor-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        git(&root, &["init", "--quiet"]);
+        let commit = |file: &str| {
+            std::fs::write(root.join(file), file).unwrap();
+            git(&root, &["add", "-A"]);
+            let me = ["-c", "user.name=a", "-c", "user.email=a"];
+            git(
+                &root,
+                &[&me[..], &["commit", "--quiet", "-m", "x"]].concat(),
+            );
+        };
+        commit("other");
+        assert!(old_recipes(&root).is_none(), "there is no origin/main");
+        commit("justfile");
+        commit("docs");
+        git(&root, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        assert_eq!(old_recipes(&root).unwrap().1, 0);
+        git(&root, &["reset", "--quiet", "--hard", "HEAD~2"]);
+        assert_eq!(old_recipes(&root).unwrap().1, 1);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

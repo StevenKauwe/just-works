@@ -102,6 +102,10 @@ its worktrees; deleting that folder forgets them.
 Runs in several worktrees take turns by themselves ([docs/queue.md](docs/queue.md)), so just run `just ci`: don't look
 for other jobs or wait for them first.
 
+`just worktrees` lists the clone's worktrees with what their builds take on disk, and says which are finished and why
+each of the others is kept (`--json` for scripts). `just worktrees --apply` removes the finished ones and their local
+branches: those whose last commit was made there and is in `main` on GitHub, with no other work, lock or queued job.
+
 A new worktree compiles everything once. [sccache](https://github.com/mozilla/sccache), if cargo is set up to use it
 (`rustc-wrapper` in your own `~/.cargo/config.toml`), brings the dependencies over from other worktrees; nothing here
 needs it. It counts every `CARGO_` variable, so a recipe gives cargo a folder with `--target-dir`, never
