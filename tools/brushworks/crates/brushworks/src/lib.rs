@@ -299,20 +299,70 @@ fn hf(a: u32, b: u32) -> f32 {
     (h32(a.wrapping_mul(0x9E37_79B1) ^ h32(b.wrapping_add(0x85EB_CA6B))) >> 8) as f32 / 16_777_216.0
 }
 
+/// The exact procedural variation of the ground, independent of the medium.
+fn ground_tone(x: usize, y: usize) -> f32 {
+    noise(x as f32 / 140.0, y as f32 / 140.0, 7) * 0.06 - 0.03
+}
+
+fn ground_colour(n: f32, paper: bool) -> [f32; 3] {
+    if paper {
+        [0.955 + n * 0.3, 0.93 + n * 0.3, 0.875 + n * 0.3]
+    } else {
+        [0.60 + n, 0.50 + n, 0.37 + n]
+    }
+}
+
 /// A warm toned ground for a canvas of this size, row by row: the pale paper of watercolour and mixed media if `paper`.
 fn toned_ground([width, height]: [usize; 2], paper: bool) -> Vec<[f32; 3]> {
     let mut col = vec![[0.0; 3]; width * height];
     for (y, row) in col.chunks_exact_mut(width).enumerate() {
         for (x, c) in row.iter_mut().enumerate() {
-            let n = noise(x as f32 / 140.0, y as f32 / 140.0, 7) * 0.06 - 0.03;
-            *c = if paper {
-                [0.955 + n * 0.3, 0.93 + n * 0.3, 0.875 + n * 0.3]
-            } else {
-                [0.60 + n, 0.50 + n, 0.37 + n]
-            };
+            *c = ground_colour(ground_tone(x, y), paper);
         }
     }
     col
+}
+
+/// Cache horizontal interpolation along the original noise lattice rows, not a full image. Each band
+/// stores the two terms of the original vertical interpolation; the per-pixel arithmetic stays exact.
+/// At 1920 x 1080 this is eight bands of 1920 pairs of f32s (120 KiB), shared by both media.
+fn film_ground(paper: bool) -> Vec<[f32; 3]> {
+    static BANDS: std::sync::OnceLock<Box<[[f32; 2]]>> = std::sync::OnceLock::new();
+    let bands = BANDS.get_or_init(|| {
+        let cells = (((HI - 1) as f32 / 140.0).floor() as usize) + 1;
+        let mut horizontal = Vec::with_capacity((cells + 1) * WI);
+        for iy in 0..=cells {
+            // At an integer y the original noise value is exactly its interpolated lattice row.
+            horizontal.extend((0..WI).map(|x| noise(x as f32 / 140.0, iy as f32, 7)));
+        }
+        let mut bands = Vec::with_capacity(cells * WI);
+        for iy in 0..cells {
+            let a = &horizontal[iy * WI..(iy + 1) * WI];
+            let b = &horizontal[(iy + 1) * WI..(iy + 2) * WI];
+            bands.extend(a.iter().zip(b).map(|(&a, &b)| [a, b - a]));
+        }
+        bands.into_boxed_slice()
+    });
+    fn expand<const PAPER: bool>(bands: &[[f32; 2]]) -> Vec<[f32; 3]> {
+        let mut col = Vec::with_capacity(WI * HI);
+        for y in 0..HI {
+            let y = y as f32 / 140.0;
+            let iy = y.floor();
+            let ty = y - iy;
+            let sy = ty * ty * (3.0 - 2.0 * ty);
+            let row = &bands[iy as usize * WI..(iy as usize + 1) * WI];
+            col.extend(
+                row.iter()
+                    .map(|&[a, delta]| ground_colour((a + delta * sy) * 0.06 - 0.03, PAPER)),
+            );
+        }
+        col
+    }
+    if paper {
+        expand::<true>(bands)
+    } else {
+        expand::<false>(bands)
+    }
 }
 
 /// Smooth noise in [0, 1).
@@ -612,12 +662,8 @@ impl Painting {
     }
     /// A fresh canvas on the toned ground.
     pub fn new() -> Painting {
-        // The same for every frame of a film, so each of the two is made once.
-        static GROUNDS: [std::sync::OnceLock<Vec<[f32; 3]>>; 2] =
-            [const { std::sync::OnceLock::new() }; 2];
         let paper = MIXED.load(Ordering::Relaxed) || WATER.load(Ordering::Relaxed);
-        let ground = GROUNDS[usize::from(paper)].get_or_init(|| toned_ground([WI, HI], paper));
-        Painting::on_ground(ground.clone())
+        Painting::on_ground(film_ground(paper))
     }
 
     fn on_ground(col: Vec<[f32; 3]>) -> Painting {
@@ -9575,6 +9621,40 @@ mod tests {
             ..base
         });
         out
+    }
+
+    #[test]
+    fn the_ground_cache_keeps_every_old_pixel_for_both_media() {
+        // Independent, original per-pixel formula. Compare the float bits before lighting, not just 8-bit output.
+        fn original(x: usize, y: usize, paper: bool) -> [u32; 3] {
+            let n = noise(x as f32 / 140.0, y as f32 / 140.0, 7) * 0.06 - 0.03;
+            let col = if paper {
+                [0.955 + n * 0.3, 0.93 + n * 0.3, 0.875 + n * 0.3]
+            } else {
+                [0.60 + n, 0.50 + n, 0.37 + n]
+            };
+            col.map(f32::to_bits)
+        }
+        // Switching paper on and off must not reuse the first medium's colours. Mutation must not affect the cache.
+        for paper in [false, true, false] {
+            let mut film = film_ground(paper);
+            assert_eq!(film.len(), WI * HI);
+            for (i, pixel) in film.iter().enumerate() {
+                assert_eq!(pixel.map(f32::to_bits), original(i % WI, i / WI, paper));
+            }
+            film[0] = [0.; 3];
+            assert_eq!(
+                film_ground(paper)[0].map(f32::to_bits),
+                original(0, 0, paper)
+            );
+        }
+        // The photo path still calculates a fresh ground of its own size before caching its RGB.
+        for [w, h] in [[480, 270], [960, 540], [1280, 720], [1920, 1080]] {
+            let ground = toned_ground([w, h], false);
+            for (i, pixel) in ground.iter().enumerate() {
+                assert_eq!(pixel.map(f32::to_bits), original(i % w, i / w, false));
+            }
+        }
     }
 
     #[test]
