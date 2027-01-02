@@ -343,12 +343,35 @@ const CATALOGUE = "catalogue.json";
 
 /** `{ weights: { kind: { id, bytes, saved } }, models: [ ... ] }` */
 export async function readCatalogue(store) {
+  const blob = await store.get(CATALOGUE);
+  const c = blob ? JSON.parse(await blob.text()) : {};
+  const record = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  if (!record(c) || (c.weights !== undefined && !record(c.weights)) || (c.models !== undefined && !Array.isArray(c.models))) {
+    throw new Error("the saved model catalogue is not valid");
+  }
+  // A missing catalogue or a legacy catalogue without a model list may be new, but if model pieces
+  // already exist, their ownership is unknown. Do not treat them as orphans.
+  if (c.models === undefined && (await store.keys()).some((key) => key.startsWith("model-"))) {
+    throw new Error("the saved model catalogue is missing its model list");
+  }
+  const models = c.models || [], ids = new Set();
+  for (const m of models) {
+    // Sweep needs trustworthy identifiers, member counts and expiry dates before it can delete anything.
+    if (!record(m) || typeof m.id !== "string" || !m.id || ids.has(m.id) || !Number.isSafeInteger(m.members) || m.members < 1 ||
+        (m.expires !== undefined && !Number.isFinite(m.expires))) {
+      throw new Error("the saved model catalogue has an invalid model entry");
+    }
+    ids.add(m.id);
+  }
+  return { weights: c.weights || {}, models };
+}
+
+/** If ownership cannot be read, keep the affected persistent store untouched for this visit. */
+export async function openCatalogue(store) {
   try {
-    const blob = await store.get(CATALOGUE);
-    const c = blob ? JSON.parse(await blob.text()) : {};
-    return { weights: c.weights || {}, models: Array.isArray(c.models) ? c.models : [] };
+    return { store, catalogue: await readCatalogue(store), catalogueUnreadable: false };
   } catch {
-    return { weights: {}, models: [] };
+    return { store: memoryStore(), catalogue: { weights: {}, models: [] }, catalogueUnreadable: true };
   }
 }
 
@@ -883,6 +906,10 @@ function startPage() {
   // ---- storage ------------------------------------------------------------------------------------------
 
   async function showStorage() {
+    if (state.catalogueUnreadable) {
+      state.quotaLeft = null;
+      return say($("storage-line"), "The saved model catalogue could not be read. Existing browser files were left untouched. New models are kept in memory only until this tab closes. Reload to try reading the saved models again.", "warn");
+    }
     const kinds = { files: "this browser's private file storage", database: "this browser's database storage", memory: "memory only: this browser offers this page no storage, so everything is lost when the tab closes" };
     let text = `Kept in ${kinds[state.store.kind]}.`;
     try {
@@ -898,6 +925,7 @@ function startPage() {
   }
 
   async function askPersist() {
+    if (state.catalogueUnreadable) return showStorage();
     try {
       if (navigator.storage && navigator.storage.persist) state.persisted = (await navigator.storage.persisted()) || (await navigator.storage.persist());
     } catch { /* not available */ }
@@ -1397,8 +1425,7 @@ function startPage() {
   }
 
   (async () => {
-    state.store = await openStore();
-    state.catalogue = await readCatalogue(state.store);
+    Object.assign(state, await openCatalogue(await openStore()));
     const removed = await sweep(state.store, state.catalogue).catch(() => []);
     if (removed.length) say($("expired-note"), `Deleted because ${removed.length === 1 ? "its" : "their"} time was up: ${removed.join(", ")}.`);
     try { state.persisted = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : undefined; } catch { /* not available */ }

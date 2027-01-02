@@ -18,6 +18,7 @@ check: web
     for b in simd relaxed scalar; do node scripts/test-wasm.cjs $b; done
     for b in simd relaxed scalar fallback; do node scripts/test-wasm-loader.mjs $b; done
     cargo build -p priorworks-cli --profile release-test --locked
+    node --test scripts/test-catalogue-protection.mjs
     node scripts/test-site.mjs
 
 # The command line, run where you are: `just priorworks cli predict @model new.csv --json`.
