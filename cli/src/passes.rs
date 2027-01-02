@@ -36,12 +36,17 @@ pub struct Pass {
 
 impl Pass {
     pub fn ago(&self) -> String {
-        let minutes = self.at.elapsed().unwrap_or_default().as_secs() / 60;
-        match minutes {
-            0..60 => format!("{minutes}m"),
-            60..1440 => format!("{}h{:02}m", minutes / 60, minutes % 60),
-            _ => format!("{}d", minutes / 1440),
-        }
+        ago(self.at)
+    }
+}
+
+/// How long ago that was, for people: `5m`, `2h05m`, `3d`.
+pub fn ago(at: SystemTime) -> String {
+    let minutes = at.elapsed().unwrap_or_default().as_secs() / 60;
+    match minutes {
+        0..60 => format!("{minutes}m"),
+        60..1440 => format!("{}h{:02}m", minutes / 60, minutes % 60),
+        _ => format!("{}d", minutes / 1440),
     }
 }
 

@@ -1,12 +1,13 @@
-//! `jw merge` (cli/src/gate.rs), of several in several.rs, and `jw ci` in ci.rs and turns.rs, on made-up repositories,
-//! with the stand-ins in tests/stub. No network. The stand-ins are committed scripts, so no test writes a file it then
-//! runs.
+//! `jw merge` (cli/src/gate.rs), of several in several.rs, `jw ci` in ci.rs and turns.rs, and `jw worktrees` in
+//! worktrees.rs, on made-up repositories, with the stand-ins in tests/stub. No network. The stand-ins are committed
+//! scripts, so no test writes a file it then runs.
 #![cfg(unix)]
 
 mod ci;
 mod settings;
 mod several;
 mod turns;
+mod worktrees;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};

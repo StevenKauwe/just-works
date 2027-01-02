@@ -89,6 +89,9 @@ pub struct Entry {
     #[serde(flatten)]
     pub job: Job,
     pub pid: u32,
+    /// The folder its process was in when it joined; none in a ticket from before this was written down.
+    #[serde(default)]
+    pub folder: Option<PathBuf>,
     pub queued: String,
     /// When it started running; none while it waits.
     #[serde(default)]
@@ -265,6 +268,7 @@ impl Queue {
             ticket: n,
             job,
             pid: std::process::id(),
+            folder: std::env::current_dir().ok(),
             queued: stamp(),
             started: None,
         };

@@ -1,0 +1,5 @@
+#!/bin/sh
+# A git hook: once the branch `first` changes, make the file that TOUCH names.
+if [ -n "$TOUCH" ] && grep -q ' refs/heads/first$'; then
+    touch "$TOUCH"
+fi

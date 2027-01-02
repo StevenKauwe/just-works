@@ -47,7 +47,9 @@ fn first_come_first_served_and_lanes_are_separate() {
     a.wait(|_, _| panic!("a is first")).expect("a runs");
     e.wait(|_, _| panic!("e is first in its own lane"))
         .expect("e runs");
-    assert!(q.lane(Lane::Gpu).expect("gpu")[0].started.is_some());
+    let first = &q.lane(Lane::Gpu).expect("gpu")[0];
+    assert!(first.started.is_some());
+    assert_eq!(first.folder, std::env::current_dir().ok());
     assert!(q.lane(Lane::Gpu).expect("gpu")[1].started.is_none());
     drop(a);
     assert_eq!(tickets(&q, Lane::Gpu), [2]);
