@@ -4,6 +4,12 @@ Versions before 0.6.0 are described in their `brushwork 0.X.Y:` commits.
 
 ## Unreleased
 
+- The film ground keeps 120 KiB of exact noise-lattice interpolation bands instead of a 23.73 MiB RGB cache per
+  medium. The original float bits and rendered frames are unchanged. In seven paired Node/CPU WASM Pulse runs on
+  Apple silicon (96 x 54 output, 1920 x 1080 internal), linear-memory high water fell from 137.125 to 113.625 MiB;
+  warmed median frame time changed from 273.37 to 277.72 ms (1.6% slower), cold from 362.39 to 356.95 ms. Five paired
+  native runs on CPU and Metal had unchanged output and lower measured peak RSS.
+
 - The film canvas's toned ground is worked out once, not for every frame, with the same pixels: CueWorks' `pulse`
   at 1080p on the GPU with one frame at a time goes from 37 to 29 ms a frame on an M2 Max, for about 24 MB kept.
 
