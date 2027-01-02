@@ -92,6 +92,7 @@ let larger = 1; // How much larger than life the bend is drawn.
 let asked = 0;
 let known = []; // The plastics that come with the page, each with the `value` it has in the lists.
 let own = null; // Your own, when there is one: `own` in the lists.
+let setAside = null; // The plastic chosen for the part, while the example is open with its own.
 /** The one chosen in a list, as the engine takes it: a name, or your own figures. */
 const plastic = (id) => ($(id).value === 'own' ? own : $(id).value);
 /** The figures of the one chosen for the part. */
@@ -202,9 +203,13 @@ async function open(blob, name, start) {
   $('toward').value = start ? String(start.toward) : 'into';
   $('radius').value = start?.radius ?? round(Math.max(Math.hypot(...size) * 0.05, 0.5), 2);
   if (start) {
+    setAside ??= $('material').value;
     $('material').value = start.material;
     $('much').value = start.newtons;
     $('unit').value = 'newtons';
+  } else if (setAside) {
+    $('material').value = setAside;
+    setAside = null;
   }
   viewer?.open(answer.positions, file.bounds);
   changed();
@@ -374,6 +379,7 @@ $('whole').addEventListener('click', () => viewer?.whole());
 $('click-hold').addEventListener('click', () => clicks('hold'));
 $('click-push').addEventListener('click', () => clicks('push'));
 for (const id of ['material', 'hold', 'push', 'toward', 'much', 'unit', 'radius', 'infill', 'pattern', 'walls', 'skins', 'layer']) $(id).addEventListener('input', changed);
+$('material').addEventListener('input', () => { setAside = null; });
 for (const id of ['hold', 'push']) $(id).addEventListener('input', () => { if ($(id).value === 'spots') clicks(id); });
 $('amount').addEventListener('input', () => { stop(); pose(); });
 $('true-size').addEventListener('input', pose);
@@ -575,6 +581,7 @@ async function useOwn() {
     if (!Number.isNaN(rises)) material = await sums('curled', { material, rises });
     if (id !== ownAsked) return;
     setOwn(material);
+    setAside = null;
     $('material').value = $('clip-material').value = 'own';
     changed();
     checkClip();
@@ -590,6 +597,7 @@ function removeOwn() {
   const [part, clip] = ['material', 'clip-material'].map((id) => $(id).value === 'own');
   keep(null);
   setOwn(null);
+  if (setAside === 'own') setAside = USUAL.material;
   if (part) changed();
   if (clip) checkClip();
   tellOwn('Removed. The lists have only the plastics that come with the page.');

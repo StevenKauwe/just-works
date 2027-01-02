@@ -230,6 +230,23 @@ try {
   await told(page, "In use as “PLA (measured)”, and kept in this browser.");
   assert.equal(await page.locator("#own-facts").textContent(), figures);
   await shot(page, "own-kept");
+  // The example keeps a plastic of its own; a model of yours is bent with the one you chose, here also after the
+  // example was opened again.
+  const beams = async (on) => {
+    await on.setInputFiles("#file", file("beam.stl", stl(box([0, 0, 0], [60, 10, 5]))));
+    await on.getByText("beam.stl: 60.0 × 10.0 × 5.0 mm").waitFor({ state: "attached" });
+    return on.locator("#material").inputValue();
+  };
+  assert.equal(await page.locator("#material").inputValue(), "petg");
+  assert.equal(await beams(page), "own", "your model, your plastic");
+  await page.getByRole("tab", { name: "Push on a part" }).click();
+  await press(page, "Example hook");
+  await solved(page);
+  assert.equal(await page.locator("#material").inputValue(), "petg");
+  assert.equal(await beams(page), "own", "and after the example again");
+  await press(page, "Example hook");
+  await solved(page);
+  await page.getByRole("tab", { name: "Your plastic" }).click();
 
   // Removed, by keyboard: gone from the lists and the browser. The clip is checked with the plastic it starts on; what
   // was bent with another plastic stays.
@@ -248,6 +265,7 @@ try {
   await page.locator("#clip-facts dd", { hasText: usual }).waitFor({ state: "attached" });
   await page.getByRole("tab", { name: "Push on a part" }).click();
   assert.ok(await page.locator("#result").isVisible(), "what was bent with another plastic stays");
+  assert.equal(await beams(page), "pla", "the removed one does not come back");
   // What was bent with it goes.
   await page.getByRole("tab", { name: "Your plastic" }).click();
   await fill(page, { rises: "0.4" });
@@ -318,6 +336,11 @@ try {
 
   const phone = await open({ width: 390, height: 844 }, "dark");
   await shot(phone, "phone");
+  // A plastic chosen while the example is open is a choice too.
+  await phone.locator("#material").selectOption("abs");
+  assert.equal(await beams(phone), "abs");
+  await press(phone, "Example hook");
+  await phone.getByText("Example hook: ").waitFor();
   await phone.getByRole("tab", { name: "Check a clip" }).click();
   await phone.locator("#clip-verdict.springs-back").waitFor();
   await shot(phone, "phone-clip");
@@ -326,6 +349,7 @@ try {
   await press(phone, "Use my figures");
   await told(phone, "In use as");
   await shot(phone, "phone-own");
+  assert.equal(await beams(phone), "own", "so are your figures, when they are put to use");
   assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "it fits a phone");
   assert.deepEqual(problems, []);
 } finally {
