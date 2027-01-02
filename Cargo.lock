@@ -2530,36 +2530,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "ocrs"
-version = "0.14.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b9bb55cfe654ffee0f47641ae839dd4ba3117f47d5240378607af7cce2113fe"
-dependencies = [
- "rayon",
- "rten",
- "rten-imageproc",
- "rten-sequence",
- "rten-tensor",
- "thiserror 2.0.21",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "ocrworks"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "image",
  "jw-device",
- "ocrs",
  "rayon",
  "rten",
+ "rten-tensor",
  "serde",
  "sha2",
 ]
 
 [[package]]
 name = "ocrworks-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "jw-device",
@@ -2570,7 +2555,7 @@ dependencies = [
 
 [[package]]
 name = "ocrworks-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "ocrworks",
@@ -2704,11 +2689,12 @@ dependencies = [
 
 [[package]]
 name = "pdfworks-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "jw-device",
  "jw-store",
+ "ocrworks",
  "pdfworks",
  "serde",
  "serde_json",
@@ -3388,15 +3374,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rten-imageproc"
-version = "0.28.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2e56f4369df60d21e0de84f5828bbca487c651487e1a86517eb844c33d2105e"
-dependencies = [
- "rten-tensor",
-]
-
-[[package]]
 name = "rten-onnx"
 version = "0.28.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3410,16 +3387,6 @@ checksum = "fa535561ed1dc9e878aed0ff50280d588a4f91996873978c9f64532450386e08"
 dependencies = [
  "rayon",
  "rten-base",
-]
-
-[[package]]
-name = "rten-sequence"
-version = "0.28.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9cea4f0a53a2c927ba904bd4ddc490713f886512b5819d9f77f20126db30a99d"
-dependencies = [
- "rten-base",
- "rten-tensor",
 ]
 
 [[package]]

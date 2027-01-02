@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>PDFWorks</title>
-<meta name="description" content="Read the text of a PDF, see its pages, make it smaller, redact it for real, and compare two versions. Runs in your browser.">
+<meta name="description" content="Read the text of a PDF, see its pages, make scans searchable, make it smaller, redact it for real, and compare two versions. Runs in your browser.">
 <link rel="icon" href="data:,">
 <style>
   :root {
@@ -192,7 +192,7 @@
 <div class="page">
   <header>
     <h1>PDFWorks</h1>
-    <p>Read the text of each page of a PDF, see its pages, make it smaller, take words and places out of it for good, and see what is different in a newer version. It all runs in your browser, in WebAssembly: your PDF never leaves this device.</p>
+    <p>Read the text of each page of a PDF, see its pages, make a scan searchable, make it smaller, take words and places out of it for good, and see what is different in a newer version. It all runs in your browser, in WebAssembly: your PDF never leaves this device.</p>
   </header>
 
   <main>
@@ -213,6 +213,16 @@
       <p id="summary"></p>
       <button class="button" id="download" type="button" hidden>Download all text</button>
     </div>
+
+    <form id="search" class="job" hidden>
+      <h2>Make a scan searchable</h2>
+      <p>The words in scanned pages are read on this device (OCR) and put where they are printed, invisible, so that you can search, select and copy them. Nothing else changes: the new PDF is your file, byte for byte, with the words added at its end. Pages with real text are left alone. It reads languages written in the Latin alphabet, and can misread a word. The first time, your browser fetches the reader, about 11 MB.</p>
+      <div class="bar">
+        <button class="button" id="read" type="submit">Make it searchable</button>
+        <a class="button" id="found" hidden>Download the searchable PDF</a>
+      </div>
+      <p id="reading" role="status" aria-live="polite"></p>
+    </form>
 
     <form id="shrink" class="job" hidden>
       <h2>Make it smaller</h2>

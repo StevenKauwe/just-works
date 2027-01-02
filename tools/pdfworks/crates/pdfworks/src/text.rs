@@ -130,7 +130,20 @@ impl fmt::Display for Unsearchable {
 pub(crate) struct Drawn {
     pub glyphs: Vec<Placed>,
     pub unsearchable: BTreeSet<Unsearchable>,
+    pub pictures: Vec<Shown>,
     shapes: bool,
+}
+
+/// A picture on a page.
+pub(crate) struct Shown {
+    /// How many glyphs were drawn before it.
+    pub after: usize,
+    /// From its own pixels to the page's coordinates.
+    pub at: Affine,
+    pub width: u32,
+    pub height: u32,
+    /// Whether it hides what was drawn before it.
+    pub covers: bool,
 }
 
 impl Drawn {
@@ -169,8 +182,23 @@ impl<'a> Device<'a> for Drawn {
             self.unsearchable.insert(Unsearchable::Patterns);
         }
     }
-    fn draw_image(&mut self, _: Image<'a, '_>, _: ImageDrawProps<'a>) {
+    fn draw_image(&mut self, image: Image<'a, '_>, props: ImageDrawProps<'a>) {
         self.unsearchable.insert(Unsearchable::Pictures);
+        let covers = match &image {
+            Image::Stencil(_) => false,
+            Image::Raster(picture) => {
+                let dict = picture.stream().dict();
+                let whole = !dict.contains_key("SMask") && !dict.contains_key("Mask");
+                whole && props.soft_mask.is_none() && matches!(props.blend_mode, BlendMode::Normal)
+            }
+        };
+        self.pictures.push(Shown {
+            after: self.glyphs.len(),
+            at: props.transform,
+            width: image.width(),
+            height: image.height(),
+            covers,
+        });
     }
     fn pop_clip(&mut self) {}
     fn pop_transparency_group(&mut self) {}

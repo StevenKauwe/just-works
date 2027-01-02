@@ -125,27 +125,29 @@ fn transparency_is_laid_on_white() {
 }
 
 #[test]
-fn a_small_image_grows_in_its_border_colour() {
+fn a_mean_covers_every_pixel_and_goes_on_past_the_edge() {
     let img = Image {
         width: 2,
-        height: 1,
-        rgb: vec![10, 20, 30, 40, 50, 60],
+        height: 2,
+        rgb: [0, 100, 50, 150].iter().flat_map(|&v| [v, v, 7]).collect(),
     };
-    // The border is the last column (40, 50, 60) and the last row (both pixels).
-    let border = [30, 40, 50];
-    let grown = img.extended(3, 2);
-    assert_eq!((grown.width, grown.height), (3, 2));
-    assert_eq!(grown.rgb[..6], img.rgb);
-    assert_eq!(grown.rgb[6..], border.repeat(4));
-    let taller = img.extended(1, 2);
-    assert_eq!((taller.width, taller.height), (2, 2));
-    assert_eq!(taller.rgb[6..], border.repeat(2));
+    // The whole image, one pixel of it, half way between two, and far outside.
+    assert_eq!(
+        img.mean((0.0, 0.0), (2.0, 0.0), (0.0, 2.0)),
+        [75.0, 75.0, 7.0]
+    );
+    assert_eq!(
+        img.mean((1.0, 0.0), (1.0, 0.0), (0.0, 1.0)),
+        [100.0, 100.0, 7.0]
+    );
+    assert_eq!(img.mean((0.5, 0.0), (1.0, 0.0), (0.0, 1.0))[0], 50.0);
+    assert_eq!(img.mean((9.0, 9.0), (1.0, 0.0), (0.0, 1.0))[0], 150.0);
 }
 
 #[test]
 fn weights_are_checked_against_the_pins() {
     let err = check(&DETECTION, b"not the weights").unwrap_err();
-    assert!(err.contains("15 bytes, not the pinned 2499479"), "{err}");
+    assert!(err.contains("15 bytes, not the pinned 1780590"), "{err}");
     let fake = Weights {
         file: "w",
         url: "",
@@ -178,12 +180,93 @@ fn the_gpu_is_refused_with_the_reason() {
 }
 
 #[test]
-fn lines_go_to_recognition_in_bounded_runs() {
-    assert_eq!(drawn_width(500.0, 40.0), 800);
-    assert_eq!(drawn_width(501.0, 40.0), 850);
-    assert_eq!(drawn_width(9000.0, 10.0), 2400);
-    assert_eq!(runs([]), []);
-    // Every line, in order, and a run takes another while it stays within the bound.
-    let half = WIDTH_AT_ONCE / 2;
-    assert_eq!(runs([half, half, 50, half, half]), [0..2, 2..4, 4..5]);
+fn a_slab_faces_the_way_asked_or_the_nearest_to_it() {
+    let slab = Slab {
+        centre: (50.0, 20.0),
+        along: (0.999, 0.044),
+        width: 40.0,
+        height: 10.0,
+    };
+    assert_eq!(facing(slab, 0), slab);
+    assert_eq!(facing(slab, 2).along, (-0.999, -0.044));
+    let down = facing(slab, 1);
+    assert_eq!((down.along, down.width), ((-0.044, 0.999), 10.0));
+    assert_eq!(facing(facing(slab, 3), 0), slab);
+}
+
+#[test]
+fn a_line_is_as_high_as_its_highest_word_whichever_way_it_reads() {
+    let image = Image::from_rgba(200, 200, vec![255; 200 * 200 * 4]).unwrap();
+    // Two words in a piece that reads upwards: x is how high a letter stands, y goes down as it reads.
+    let slab = Slab {
+        centre: (50.0, 100.0),
+        along: (0.0, -1.0),
+        width: 120.0,
+        height: 20.0,
+    };
+    let word = |text: &str, from: f64, to: f64, top: f64, sure: f32| read::Word {
+        text: text.into(),
+        sure: sure * text.len() as f32,
+        letters: text.len(),
+        corners: [
+            slab.at(from, top),
+            slab.at(to, top),
+            slab.at(to, 15.0),
+            slab.at(from, 15.0),
+        ],
+    };
+    let words = vec![
+        word("one", 0.0, 40.0, 8.0, 1.0),
+        word("T", 50.0, 120.0, 4.0, 0.5),
+    ];
+    let found = line(&[Piece { slab, words }], &image).unwrap();
+    assert_eq!(found.text, "one T");
+    assert_eq!(found.confidence, 3.5 / 4.0);
+    assert_eq!(
+        found.corners,
+        [[44.0, 160.0], [44.0, 40.0], [55.0, 40.0], [55.0, 160.0]]
+    );
+    assert_eq!(
+        found.bbox,
+        Bbox {
+            x: 44,
+            y: 40,
+            width: 11,
+            height: 120
+        }
+    );
+    assert_eq!(
+        found.words[0].bbox,
+        Bbox {
+            x: 48,
+            y: 120,
+            width: 7,
+            height: 40
+        }
+    );
+    let outside = Slab {
+        centre: (-500.0, 0.0),
+        ..slab
+    };
+    let word = |w: &read::Word| read::Word {
+        corners: w.corners.map(|(x, y)| (x - 550.0, y)),
+        ..w.clone()
+    };
+    let words = [word(&read::Word {
+        text: "x".into(),
+        sure: 1.0,
+        letters: 1,
+        corners: [slab.at(0.0, 0.0); 4],
+    })]
+    .to_vec();
+    assert_eq!(
+        line(
+            &[Piece {
+                slab: outside,
+                words
+            }],
+            &image
+        ),
+        None
+    );
 }
