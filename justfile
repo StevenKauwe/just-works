@@ -61,8 +61,8 @@ ci *args:
 merge +prs:
     @cargo run -q -p jw -- merge "$@"
 
-# Where the repository's GitHub settings differ from those declared in .github/ (rulesets/main.json, repository.json);
-# `just settings --apply` sets them (needs admin).
+# Where the repository's GitHub settings differ from those declared in .github/ (rulesets/main.json, repository.json,
+# pages.json); `just settings --apply` sets them (needs admin).
 [positional-arguments]
 settings *args:
     @cargo run -q -p jw -- settings "$@"
@@ -104,6 +104,11 @@ check-all:
 # Build every tool's web page into _site/, as GitHub Pages serves it.
 site:
     cargo run -q -p jw -- site
+
+# Serve _site/ as GitHub Pages will and open every page in a real Chrome or Chromium (cli/site/check.mjs): run `just
+# site` first. The pages workflow runs it before it uploads.
+site-check:
+    node cli/site/check.mjs
 
 # Check the jw CLI itself and the crates every tool shares (shared/): what CI's plan job runs.
 check-cli:

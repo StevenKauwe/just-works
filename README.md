@@ -107,8 +107,8 @@ A new worktree compiles everything once. [sccache](https://github.com/mozilla/sc
 needs it. It counts every `CARGO_` variable, so a recipe gives cargo a folder with `--target-dir`, never
 `CARGO_TARGET_DIR`. Don't share a target folder between worktrees: cargo can take one's build for the other's.
 
-For now the checks run locally: the GitHub Actions workflows (`ci`, with a nightly full run, and `pages`, which
-publishes each tool's web page at `/<tool>/`) are in `.github/workflows/` but disabled. A passing `just ci` records
+For now the checks run locally: GitHub Actions is turned off for the repository, so neither workflow in
+`.github/workflows/` (`ci`, with a nightly full run, and `pages`) runs. A passing `just ci` records
 itself on GitHub as the commit status `ci/local`, which tells the checks that ran from those that had passed before,
 only when the working tree was exactly HEAD from start to end, HEAD is pushed and the base was `origin/main`;
 otherwise it passes and says why it was not recorded. So commit and push first. `just merge <pr>` merges only an open,
@@ -118,8 +118,9 @@ in.
 
 The repository's settings that hold `main` to this are declared in `.github/`: a
 [ruleset](.github/rulesets/main.json) (no deletion, no force push, `ci/local` required on a head that is up to date, no
-bypass) and [secret scanning with push protection](.github/repository.json). `just settings` shows where GitHub differs
-and `just settings --apply` sets them (needs admin). If Actions takes over from `ci/local`, change the ruleset's
+bypass), [secret scanning with push protection](.github/repository.json) and a
+[Pages site built by a workflow](.github/pages.json). `just settings` shows where GitHub differs and
+`just settings --apply` sets them (needs admin). If Actions takes over from `ci/local`, change the ruleset's
 required check to `ci`.
 
 This is a record among collaborators, not a security boundary: anyone with write access can post a status or merge
@@ -136,6 +137,19 @@ ordinary push that GitHub refuses if `main` has moved, and GitHub marks each pul
 A conflict, a failed check, a head that moved or a `main` that moved merges nothing and says what to do next. A second
 run in the same clone waits for the first. `--check` says whether they are ready and merge without conflicts; it runs no
 checks and changes no branch or file.
+
+## The web pages
+
+`just site` builds every tool's page into `_site/`, each with its third-party notices, and an index. `just site-check`
+then serves that folder as GitHub Pages will (under `/just-works/`, without cross-origin isolation, names matched case
+by case) and opens every page in a real Chrome or Chromium: an error on a page, a missing file, a request outside the
+site or to another host, or more than the 1 GB Pages allows fails it. Large models are asked for but not loaded.
+
+To put the site online:
+
+1. Allow Actions in the repository's settings (this turns `ci` and its nightly run on too).
+2. `just settings --apply` (creates the Pages site).
+3. `gh workflow run pages`. From then on every push to `main` builds, checks and publishes.
 
 ## Licence
 

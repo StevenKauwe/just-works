@@ -51,7 +51,8 @@ A tool is a folder `tools/<tool>/` (lower-case, hyphens) with:
     Any other recipe that takes the user's files or free arguments passes them on the same way: `{{args}}` would be
     split and expanded again by the shell. `cli/tests/recipes.rs` runs every tool's `cli` to check it.
   - `web`, when `tool.toml` has `web`: builds the static page into that folder. Pages serve it under `/<tool>/`,
-    so every URL in it is relative.
+    so every URL in it is relative. Say in [cli/site/check.mjs](../cli/site/check.mjs) how each of its pages shows it
+    works, and run `just site` and `just site-check`.
   - A tool with a threaded WebAssembly build adds a `threads` recipe. CI builds it.
   - Anything else the tool needs (`serve`, `bench`, `models` ...). Keep the names plain.
 - `crates/<crate>/` for every Rust crate. The workspace picks them up by glob; use
