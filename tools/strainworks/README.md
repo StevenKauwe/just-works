@@ -128,7 +128,7 @@ just strainworks cli calibrate --material pla --lying 0.5:4.9:3.1 --standing 0.5
 Clamp a bar flat to a table with its single ridge at the edge, hang a weight in the groove 80 mm out, and measure how
 far the groove sinks: that is `KG:SAG`. Add weight until it breaks for `KG:SAG:BREAKS`. A bent bar breaks under about
 twice the stress that a pulled one does (1.9 times, in a data sheet that gives both), and that is taken off. On the page
-it is under "Your plastic".
+it is under "Your plastic", which keeps the figures in your browser, shows them and removes them.
 
 For `warp`, lay the lying bar on a flat table, ridges up, before you hang anything on it. How far its ends rise, in mm,
 is `--rises` (0.42 for the PLA above). It can be given with the others or alone, and it is the one that differs most

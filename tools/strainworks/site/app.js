@@ -18,13 +18,16 @@ const VERDICTS = {
   'too-much': 'Too much: it is likely to stay bent or crack.',
 };
 
-/** The engine in a Worker of its own: `ask(question, details)` gives a promise of the answer. */
-function engine(onfatal) {
+/** The engine in a Worker of its own: `ask(question, details)` gives a promise of the answer. Once it has stopped, every
+ *  question still open and every later one fails with an error that says so, and has `stopped`. */
+function engine() {
   const worker = new Worker('./worker.js', { type: 'module' });
   const waiting = new Map();
   let last = 0;
+  let stopped = null;
   const fail = (text) => {
-    onfatal(text);
+    stopped ??= Object.assign(new Error(`The solver stopped: ${text}. Reload the page to start again`), { stopped: true });
+    for (const { no } of waiting.values()) no(stopped);
     waiting.clear();
   };
   worker.addEventListener('message', ({ data }) => {
@@ -36,20 +39,16 @@ function engine(onfatal) {
   });
   worker.addEventListener('error', (e) => fail(e.message || 'it did not start'));
   return (ask, details = {}) => new Promise((done, no) => {
+    if (stopped) return no(stopped);
     waiting.set(++last, { done, no });
     worker.postMessage({ id: last, ask, ...details });
   });
 }
 
 const say = (text) => { $('status').textContent = text; };
-const dead = (text) => {
-  busy(false);
-  $('go').disabled = $('warp').disabled = true;
-  say(`The solver stopped: ${text}. Reload the page to start again.`);
-};
 // Two of them, so that a clip is checked at once while a part is still bending.
-const parts = engine(dead);
-const sums = engine(dead);
+const parts = engine();
+const sums = engine();
 
 const element = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
 const list = (id, facts) => $(id).replaceChildren(...facts.filter(Boolean).flatMap(([what, value]) => [element('dt', what), element('dd', value)]));
@@ -67,6 +66,14 @@ const save = (bytes, name) => {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
 };
+/** Save what the engine makes, or say in `id` why it can't. */
+const download = async (ask, name, id) => {
+  try {
+    save(await sums(ask), name);
+  } catch (error) {
+    $(id).textContent = `${error.message}.`;
+  }
+};
 
 // ---- Push on a part
 
@@ -83,12 +90,13 @@ let spots = { hold: [], push: null, facing: [0, 0, 1] }; // The places clicked.
 let clicking = 'push';
 let larger = 1; // How much larger than life the bend is drawn.
 let asked = 0;
-let known = []; // The materials, each with the `value` it has in the lists.
-/** The one chosen in a list: a name, or your own figures. */
-const plastic = (id) => {
-  const { value, ...own } = known.find((m) => m.value === $(id).value);
-  return value === 'own' ? own : value;
-};
+let known = []; // The plastics that come with the page, each with the `value` it has in the lists.
+let own = null; // Your own, when there is one: `own` in the lists.
+let setAside = null; // The plastic chosen for the part, while the example is open with its own.
+/** The one chosen in a list, as the engine takes it: a name, or your own figures. */
+const plastic = (id) => ($(id).value === 'own' ? own : $(id).value);
+/** The figures of the one chosen for the part. */
+const figures = () => ($('material').value === 'own' ? own : known.find((m) => m.value === $('material').value));
 
 const options = (id, all) => $(id).replaceChildren(...Object.entries(all).map(([value, text]) => Object.assign(element('option', text), { value })));
 options('hold', { ...ENDS, spots: 'where I click' });
@@ -142,6 +150,7 @@ function changed() {
   list('ways-facts', []);
   $('ways-status').textContent = '';
   mark();
+  scaling();
   if (file?.bounds) say('Press “Push it” to see what happens.');
 }
 
@@ -179,6 +188,7 @@ async function open(blob, name, start) {
   } catch (error) {
     if (file === mine) {
       file = null;
+      scaling();
       say(`${name}: ${error.message}.`);
     }
     return;
@@ -193,13 +203,16 @@ async function open(blob, name, start) {
   $('toward').value = start ? String(start.toward) : 'into';
   $('radius').value = start?.radius ?? round(Math.max(Math.hypot(...size) * 0.05, 0.5), 2);
   if (start) {
+    setAside ??= $('material').value;
     $('material').value = start.material;
     $('much').value = start.newtons;
     $('unit').value = 'newtons';
+  } else if (setAside) {
+    $('material').value = setAside;
+    setAside = null;
   }
   viewer?.open(answer.positions, file.bounds);
   changed();
-  scaling();
   if (start) await go();
 }
 
@@ -366,6 +379,7 @@ $('whole').addEventListener('click', () => viewer?.whole());
 $('click-hold').addEventListener('click', () => clicks('hold'));
 $('click-push').addEventListener('click', () => clicks('push'));
 for (const id of ['material', 'hold', 'push', 'toward', 'much', 'unit', 'radius', 'infill', 'pattern', 'walls', 'skins', 'layer']) $(id).addEventListener('input', changed);
+$('material').addEventListener('input', () => { setAside = null; });
 for (const id of ['hold', 'push']) $(id).addEventListener('input', () => { if ($(id).value === 'spots') clicks(id); });
 $('amount').addEventListener('input', () => { stop(); pose(); });
 $('true-size').addEventListener('input', pose);
@@ -456,13 +470,13 @@ let measured = null; // The shrinkage worked out from the ring, if it was.
 
 function shrink() {
   if (measured?.along != null) return { along: measured.along, across: measured.across ?? 0 };
-  return known.find((m) => m.value === $('material').value)?.shrink ?? { along: 0, across: 0 };
+  return figures()?.shrink ?? { along: 0, across: 0 };
 }
 
 function scaling() {
   $('scaled').disabled = !file?.bounds;
   const { along, across } = shrink();
-  const from = measured?.along != null ? 'from your measurements' : `an estimate for ${known.find((m) => m.value === $('material').value)?.name}; measure for a better one`;
+  const from = measured?.along != null ? 'from your measurements' : `an estimate for ${figures()?.name}; measure for a better one`;
   $('scaled-by').textContent = file?.bounds
     ? `${file.name}, larger by ${percent(1 / (1 - along) - 1)} along the bed and ${percent(1 / (1 - across) - 1)} in height (${from}).`
     : 'Open a model under “Push on a part” first.';
@@ -495,7 +509,7 @@ async function measure() {
   }
 }
 for (const id of ['outside', 'inside', 'height']) $(id).addEventListener('input', soon(measure));
-$('gauge').addEventListener('click', async () => save(await sums('gauge'), 'test-ring.stl'));
+$('gauge').addEventListener('click', () => download('gauge', 'test-ring.stl', 'size-status'));
 $('scaled').addEventListener('click', async () => {
   try {
     save(await sums('scaled', { file, ...shrink() }), `${file.name.replace(/\.\w+$/, '')}-scaled.stl`);
@@ -507,52 +521,108 @@ $('scaled').addEventListener('click', async () => {
 // ---- Your plastic
 
 const OWN = 'strainworks-plastic';
+const USUAL = { material: 'pla', 'clip-material': 'petg', 'own-material': 'pla' }; // What each list starts on.
 
-/** The plastics to choose from, your own first when there is one. */
-function plastics(own) {
-  known = [...(own ? [{ ...own, value: 'own' }] : []), ...known.filter((m) => m.value !== 'own')];
-  for (const select of document.querySelectorAll('.materials')) {
-    const { value } = select;
-    const all = select.id === 'own-material' ? known.filter((m) => m.value !== 'own') : known;
-    select.replaceChildren(...all.map((m) => Object.assign(element('option', m.name), { value: m.value, title: m.source })));
-    if (value) select.value = value;
+/** Keep your own plastic in this browser, or with null nothing. Whether it could be: storage may be full or blocked. */
+function keep(plastic) {
+  try {
+    localStorage.removeItem(OWN); // First, so that an older one never comes back in its place.
+    if (plastic) localStorage.setItem(OWN, JSON.stringify(plastic));
+    return true;
+  } catch {
+    return false;
   }
 }
 
-async function useOwn() {
-  const bar = (which) => {
-    const [kg, sag, breaks] = ['kg', 'sag', 'breaks'].map((what) => $(`${which}-${what}`).valueAsNumber);
-    return Number.isNaN(kg) || Number.isNaN(sag) ? null : { kg, sag, breaks: Number.isNaN(breaks) ? null : breaks };
-  };
-  const [lying, standing] = [bar('lying'), bar('standing')];
-  const rises = $('rises').valueAsNumber;
-  if (!lying && !standing && Number.isNaN(rises)) {
-    $('own-status').textContent = 'Fill in a weight and how far a bar sinks, for one bar at least, or how far the ends rise.';
-    return;
+/** Put `plastic`, or with null none, in the lists as your own, and show its figures. */
+function setOwn(plastic) {
+  own = plastic;
+  for (const select of document.querySelectorAll('.materials')) {
+    const { value } = select;
+    const all = own && select.id !== 'own-material' ? [{ ...own, value: 'own' }, ...known] : known;
+    select.replaceChildren(...all.map((m) => Object.assign(element('option', m.name), { value: m.value, title: m.source })));
+    select.value = all.some((m) => m.value === value) ? value : USUAL[select.id];
   }
+  list('own-facts', !own ? [] : [
+    ['Stiffness', `${round(own.young.along)} MPa along the layers, ${round(own.young.across)} across`],
+    ['Springs back to', `${percent(own.strain_often.along)} along, ${percent(own.strain_often.across)} across`],
+    own.curl != null && ['Curl', `each layer shrinks ${round(own.curl * 100, 2)}% more per mm up`],
+    ['Takes once', `${percent(own.strain_once.along)} along, ${percent(own.strain_once.across)} across`],
+  ]);
+  $('own-remove').hidden = !own;
+}
+
+const tellOwn = (text) => { $('own-status').textContent = text; };
+const inUse = (kept) => tellOwn(`In use as “${own.name}”${kept ? ', and kept in this browser.' : ' until this page is closed or reloaded: this browser would not keep it.'}`);
+
+/** What was measured on a bar, or null; `missing` is told of one that is only half filled in. */
+function bar(which, missing) {
+  const [kg, sag, breaks] = ['kg', 'sag', 'breaks'].map((what) => $(`${which}-${what}`).valueAsNumber);
+  const no = Number.isNaN;
+  if (no(kg) && no(sag) && no(breaks)) return null;
+  const left = [no(kg) && 'the weight', no(sag) && 'how far it sinks'].filter(Boolean);
+  if (left.length) missing.push(`${which === 'lying' ? 'Lying' : 'Standing'} bar: fill in ${left.join(' and ')} too, or clear its other figures.`);
+  return { kg, sag, breaks: no(breaks) ? null : breaks };
+}
+
+let ownAsked = 0;
+async function useOwn() {
+  const id = ++ownAsked;
+  const refuse = (text) => tellOwn(own ? `${text} “${own.name}” stays as it was.` : text);
+  if (document.querySelector('#own input:invalid')) return refuse('One of the figures is not a number, or is less than 0.');
+  const missing = [];
+  const [lying, standing] = [bar('lying', missing), bar('standing', missing)];
+  const rises = $('rises').valueAsNumber;
+  if (missing.length) return refuse(missing.join(' '));
+  if (!lying && !standing && Number.isNaN(rises)) return refuse('Fill in a weight and how far a bar sinks, for one bar at least, or how far the ends rise.');
   try {
-    let own = $('own-material').value;
-    if (lying || standing) own = await sums('measured', { material: own, lying, standing });
-    if (!Number.isNaN(rises)) own = await sums('curled', { material: own, rises });
-    try { localStorage.setItem(OWN, JSON.stringify(own)); } catch { /* It is used until the page is closed. */ }
-    plastics(own);
+    let material = $('own-material').value;
+    if (lying || standing) material = await sums('measured', { material, lying, standing });
+    if (!Number.isNaN(rises)) material = await sums('curled', { material, rises });
+    if (id !== ownAsked) return;
+    setOwn(material);
+    setAside = null;
     $('material').value = $('clip-material').value = 'own';
     changed();
     checkClip();
-    list('own-facts', [
-      ['Stiffness', `${round(own.young.along)} MPa along the layers, ${round(own.young.across)} across`],
-      ['Springs back to', `${percent(own.strain_often.along)} along, ${percent(own.strain_often.across)} across`],
-      own.curl != null && ['Curl', `each layer shrinks ${round(own.curl * 100, 2)}% more per mm up`],
-      ['Takes once', `${percent(own.strain_once.along)} along, ${percent(own.strain_once.across)} across`],
-    ]);
-    $('own-status').textContent = `In use as “${own.name}”, and kept in this browser.`;
+    inUse(keep(material));
   } catch (error) {
-    list('own-facts', []);
-    $('own-status').textContent = `${error.message}.`;
+    if (id === ownAsked) refuse(`${error.message}.`);
   }
 }
-$('bars').addEventListener('click', async () => save(await sums('bars'), 'test-bars.stl'));
+
+/** Forget your own plastic. What was worked out with it goes too; what was worked out with another stays. */
+function removeOwn() {
+  ownAsked++;
+  const [part, clip] = ['material', 'clip-material'].map((id) => $(id).value === 'own');
+  keep(null);
+  setOwn(null);
+  if (setAside === 'own') setAside = USUAL.material;
+  if (part) changed();
+  if (clip) checkClip();
+  tellOwn('Removed. The lists have only the plastics that come with the page.');
+  $('own-material').focus(); // The button that had it is gone.
+}
+
+/** Start with the plastic kept in this browser, if the engine still takes it. */
+async function findOwn() {
+  let kept = null;
+  try { kept = localStorage.getItem(OWN); } catch { /* Nothing may be kept here. */ }
+  if (kept === null) return setOwn(null);
+  try {
+    setOwn(await sums('material', { material: JSON.parse(kept) }));
+    $('material').value = $('clip-material').value = 'own';
+    inUse(true);
+  } catch (error) {
+    setOwn(null);
+    if (error.stopped) return tellOwn(`${error.message}.`); // That says nothing about what is kept.
+    keep(null);
+    tellOwn('The plastic kept in this browser could not be used any more, so it was removed.');
+  }
+}
+$('bars').addEventListener('click', () => download('bars', 'test-bars.stl', 'own-status'));
 $('own-use').addEventListener('click', useOwn);
+$('own-remove').addEventListener('click', removeOwn);
 
 // ---- The page
 
@@ -563,7 +633,6 @@ function tab(name) {
     $(`tab-${each}`).setAttribute('aria-selected', String(each === name));
     $(`tab-${each}`).tabIndex = each === name ? 0 : -1;
   }
-  if (name === 'size') scaling();
 }
 TABS.forEach((name, i) => {
   $(`tab-${name}`).addEventListener('click', () => tab(name));
@@ -576,11 +645,11 @@ TABS.forEach((name, i) => {
   });
 });
 
-known = (await sums('materials')).map((m) => ({ ...m, value: m.name.toLowerCase() }));
-let kept = null;
-try { kept = JSON.parse(localStorage.getItem(OWN)); } catch { /* Nothing kept, or nothing may be. */ }
-plastics(kept);
-$('material').value = known[0].value;
-$('clip-material').value = kept ? 'own' : 'petg';
+try {
+  known = (await sums('materials')).map((m) => ({ ...m, value: m.name.toLowerCase() }));
+  await findOwn();
+} catch (error) {
+  say(`${error.message}.`);
+}
 checkClip();
 if (!file) openExample();

@@ -1,5 +1,5 @@
 // StrainWorks worker: the engine, off the page's thread. One question in, one answer out, in turn.
-import init, { Model, bars, curled, gauge, materials, measured, shrinkage, snap } from './pkg/strainworks_wasm.js';
+import init, { Model, bars, curled, gauge, material, materials, measured, shrinkage, snap } from './pkg/strainworks_wasm.js';
 
 const words = (error) => error?.message || String(error);
 let model = null;
@@ -25,6 +25,7 @@ async function read({ number, blob }) {
 
 const answers = {
   materials: () => [materials()],
+  material: (asked) => [material(asked.material)],
   snap: ({ clip, material }) => [snap(clip, material)],
   shrinkage: ({ sizes }) => [shrinkage(sizes)],
   gauge: () => [gauge()],

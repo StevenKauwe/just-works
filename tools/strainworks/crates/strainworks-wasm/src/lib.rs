@@ -256,6 +256,13 @@ pub fn materials() -> Result<JsValue, JsError> {
     to_js(&all.collect::<Vec<_>>())
 }
 
+/// A material's figures, by its name or from an object that was kept: throws an Error when they are not (or no longer)
+/// ones the rest of this takes.
+#[wasm_bindgen]
+pub fn material(given: JsValue) -> Result<JsValue, JsError> {
+    to_js(&plastic(Some(serde_wasm_bindgen::from_value(given)?))?)
+}
+
 fn plastic(given: Option<Plastic>) -> Result<Material, JsError> {
     let name = match given {
         Some(Plastic::Own(material)) => {

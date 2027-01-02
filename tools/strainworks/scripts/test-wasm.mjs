@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { example } from "../site/example.js";
 
-const { Model, bars, curled: ownCurl, gauge, materials, measured, shrinkage, snap } = createRequire(import.meta.url)("../pkg/node/strainworks_wasm.js");
+const { Model, bars, curled: ownCurl, gauge, material, materials, measured, shrinkage, snap } = createRequire(import.meta.url)("../pkg/node/strainworks_wasm.js");
 const target = process.env.CARGO_TARGET_DIR || resolve(import.meta.dirname, "../../../target");
 const dir = mkdtempSync(join(tmpdir(), "strainworks-"));
 
@@ -86,6 +86,11 @@ try {
   const mine = measured("pla", { kg: 0.5, sag: 4, breaks: 2.6 }, { kg: 0.5, sag: 5 });
   alike(mine, JSON.parse(await native("calibrate", "--lying", "0.5:4:2.6", "--standing", "0.5:5")), "measured");
   alike(snap(clip, mine).aside / snap(clip, "pla").aside, mine.young.along / 2680, "own figures", 1e-6);
+  // A plastic that was kept as JSON is the same again, and one that is damaged is refused.
+  assert.deepEqual(material(JSON.parse(JSON.stringify(mine))), mine);
+  assert.deepEqual(material("petg"), materials()[1]);
+  const { friction, ...less } = mine;
+  for (const damaged of [less, { ...mine, older: 1 }, { ...mine, young: { along: -1, across: 2000 } }, "wood", null]) assert.throws(() => material(damaged));
   const ways = await model.ways({ ...at, newtons: 10, cells: 2000 }, "cpu");
   assert.deepEqual(ways.map((w) => w.up).sort(), ["x", "y", "z"]);
   assert.ok(ways[0].report.margin >= ways[1].report.margin && ways[1].report.margin >= ways[2].report.margin);
