@@ -289,17 +289,19 @@ impl Cascade<'_> {
             x,
             ..Leaving::default()
         };
-        let step = 1e-5 * t;
-        let mut enthalpies = |t: f64| -> Result<Vec<f64>> {
-            self.model.props(t, p, &whole, phase, Want::Slopes, props)?;
+        // The slopes at `t` came with the Hessian: only the warmer state, for the heat capacity, is asked for anew.
+        let enthalpies = |t: f64, dt: &[f64]| -> Result<Vec<f64>> {
             let mut h = self.ideal(t, p)?;
             for (h, &i) in h.iter_mut().zip(&self.used) {
-                *h -= R * t * t * props.dt[i];
+                *h -= R * t * t * dt[i];
             }
             Ok(h)
         };
-        let warm = enthalpies(t + step)?;
-        out.h = enthalpies(t)?;
+        out.h = enthalpies(t, &props.dt)?;
+        let step = 1e-5 * t;
+        self.model
+            .props(t + step, p, &whole, phase, Want::Slopes, props)?;
+        let warm = enthalpies(t + step, &props.dt)?;
         out.heat = dot(&out.h, amounts);
         out.cap = (dot(&warm, amounts) - out.heat) / step;
         Ok(out)
