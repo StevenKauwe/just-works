@@ -1,6 +1,7 @@
 // One-page PDFs for the scripts here. photoPdf: a photograph-like picture of 800 × 800 pixels shown 2 inches wide, a grey
 // one with a soft mask, and some words. scanPdf: a black and white page of 1241 × 1754 pixels, with a few shapes that come
-// back like letters do, and specks. pagePdf: one line of text.
+// back like letters do, and specks. pagePdf: one line of text. textPdf: a PNG on a whole page, words
+// and all, and a second page with nothing but a grey picture.
 import { deflateSync } from "node:zlib";
 
 const SIDE = 800;
@@ -60,6 +61,28 @@ export function scanPdf() {
     ["/Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /XObject << /A 5 0 R >> >>"],
     ["", Buffer.from("q 595 0 0 842 0 0 cm /A Do Q")],
     [`/Type /XObject /Subtype /Image /Width ${width} /Height ${height} /BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /FlateDecode`, deflateSync(rows)],
+  ]);
+}
+
+export function textPdf(png) {
+  // A PNG's own rows are what a PDF calls a predictor.
+  const data = [];
+  for (let at = 8; at < png.length; at += 12 + png.readUInt32BE(at)) {
+    if (png.toString("latin1", at + 4, at + 8) === "IDAT") data.push(png.subarray(at + 8, at + 8 + png.readUInt32BE(at)));
+  }
+  const [width, height, colours] = [png.readUInt32BE(16), png.readUInt32BE(20), png[25] === 2 ? 3 : 1];
+  const space = colours === 3 ? "DeviceRGB" : "DeviceGray";
+  const page = (contents) => `/Type /Page /Parent 2 0 R /MediaBox [0 0 ${width / 2} ${height / 2}] /Contents ${contents} 0 R /Resources << /XObject << /A 7 0 R /B 8 0 R >> >>`;
+  const draw = (name) => ["", Buffer.from(`q ${width / 2} 0 0 ${height / 2} 0 0 cm /${name} Do Q`)];
+  return file([
+    ["/Type /Catalog /Pages 2 0 R"],
+    ["/Type /Pages /Kids [3 0 R 4 0 R] /Count 2"],
+    [page(5)],
+    [page(6)],
+    draw("A"),
+    draw("B"),
+    [`/Type /XObject /Subtype /Image /Width ${width} /Height ${height} /BitsPerComponent 8 /ColorSpace /${space} /Filter /FlateDecode /DecodeParms << /Predictor 15 /Colors ${colours} /Columns ${width} >>`, Buffer.concat(data)],
+    ["/Type /XObject /Subtype /Image /Width 300 /Height 400 /BitsPerComponent 8 /ColorSpace /DeviceGray", Buffer.alloc(300 * 400, 220)],
   ]);
 }
 

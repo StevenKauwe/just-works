@@ -1,6 +1,7 @@
 // The WebAssembly build against the native command line on the sample PDF: the same text, byte for byte, and
 // thumbnails of the same size whose pixels agree within a measured tolerance (the two builds round differently). Then
-// redaction, on a PDF a browser printed, shrinking, on one with pictures, and comparing.
+// redaction, on a PDF a browser printed, shrinking, on one with pictures, comparing, and a scan made searchable, with
+// OCRWorks reading it in both.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -8,7 +9,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
-import { pagePdf, photoPdf, scanPdf } from "./photo-pdf.mjs";
+import { pagePdf, photoPdf, scanPdf, textPdf } from "./photo-pdf.mjs";
 
 const require = createRequire(import.meta.url);
 const { Pdf } = require("../pkg/node/pdfworks_wasm.js");
@@ -179,6 +180,48 @@ try {
     rmSync(out, { recursive: true, force: true });
     for (const each of [found, old, newer]) each.free();
   }
+
+  // A scan, read by OCRWorks' own WebAssembly here and by the command line there.
+  const data = (name) => readFileSync(resolve(import.meta.dirname, "../../ocrworks/crates/ocrworks/tests/data", name));
+  const reader = await import("../pkg/reader/ocrworks_wasm.js");
+  await reader.default({ module_or_path: readFileSync(resolve(import.meta.dirname, "../pkg/reader/ocrworks_wasm_bg.wasm")) });
+  const weights = ["detection", "recognition"].map((name) => readFileSync(resolve(import.meta.dirname, `../dist/reader/text-${name}.onnx`)));
+  const engine = new reader.Engine(...weights);
+  for (const [name, lines] of [
+    ["straight.png", "Open daily 9 am to 5 pm\nFresh bread and coffee\nCall 555-0142 for orders\n12 Harbor Street, Suite 4"],
+    ["accents.png", "Crème brûlée à la carte\nGröße über Höhe, 12 €\nEl niño comió jalapeños\nŁódź, święto, żółw"],
+  ]) {
+    const before = textPdf(data(name)), file = new Pdf(before);
+    assert.deepEqual([...file.unread()], [0, 1]);
+    const read = [...file.unread()].map((page) => {
+      const scan = file.scan(page);
+      const { width, height } = scan;
+      const found = { page, ...engine.readRgba(width, height, scan.rgba) };
+      scan.free();
+      return found;
+    });
+    const made = file.searchable(read), after = new Pdf(made.pdf);
+    assert.ok(Buffer.from(made.pdf.subarray(0, before.length)).equals(before), "every old byte stays");
+    assert.deepEqual(made.report.pages.map((page) => page.outcome), ["added", "nothing"]);
+    assert.deepEqual([after.text(0), after.text(1)], [lines, ""]);
+    assert.deepEqual([...after.unread()], [1]);
+    writeFileSync(large, before);
+    const there = JSON.parse(execFileSync(cli, ["searchable", large, "--no-store", "--out", small, "--json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }));
+    assert.deepEqual(there.pages.map(({ outcome, words }) => [outcome, words]), made.report.pages.map(({ outcome, words }) => [outcome, words]));
+    const native = new Pdf(readFileSync(small));
+    assert.equal(native.text(0), lines);
+    console.log(`${name} made searchable: ${made.report.pages[0].words} words in ${made.pdf.length - before.length} bytes`);
+    // Nothing handed over: the same file, and it says that nobody read it.
+    const none = file.searchable([]);
+    assert.ok(none.report.unchanged && Buffer.from(none.pdf).equals(before));
+    assert.deepEqual(none.report.pages.map((page) => page.outcome), ["unread", "unread"]);
+    assert.throws(() => file.searchable([{ page: 9, width: 1, height: 1, lines: [] }]), /no page 10/);
+    assert.throws(() => file.searchable([{ page: 0 }]), /missing field `width`/);
+    assert.throws(() => file.searchable([], "gpu"), /no GPU path/);
+    for (const each of [none, native, after, made, file]) each.free();
+  }
+  engine.free();
+
   const [kite, other] = [new Pdf(pairs[0][0]), new Pdf(pairs[0][1])];
   assert.throws(() => kite.compare(other, "gpu"), /no GPU path/);
   for (const each of [kite, other]) each.free();

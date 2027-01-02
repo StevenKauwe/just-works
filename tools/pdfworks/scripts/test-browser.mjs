@@ -1,5 +1,6 @@
 // The demo page in a real browser: open a PDF, refuse a phrase it doesn't have, find one, draw a box, download the
-// redacted PDF and look inside it, make one with pictures smaller, compare two. Then the threaded engine in a
+// redacted PDF and look inside it, make one with pictures smaller, compare two, make a
+// scan searchable. Then the threaded engine in a
 // cross-origin-isolated page's Worker.
 // Needs Playwright: PLAYWRIGHT_MODULE points at one that isn't installed here, CHROME_EXECUTABLE at a browser.
 import assert from "node:assert/strict";
@@ -8,7 +9,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { extname, resolve, sep } from "node:path";
 import { inflateSync } from "node:zlib";
-import { pagePdf, photoPdf, scanPdf } from "./photo-pdf.mjs";
+import { pagePdf, photoPdf, scanPdf, textPdf } from "./photo-pdf.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
@@ -171,6 +172,40 @@ try {
   await page.setInputFiles("#picker", await shows.path());
   await page.waitForSelector("#compare:not([hidden])");
   assert.equal(await page.getByLabel("Text of page 1", { exact: true }).textContent(), "Old, page 1 of 1 New, page 1 of 1");
+
+  // A scan, read in the page, and a page with nothing to read on it. The networks are fetched only now.
+  const fetched = [];
+  page.on("request", (request) => fetched.push(new URL(request.url()).pathname));
+  const sheetOf = (name) => textPdf(readFileSync(resolve(tool, "../ocrworks/crates/ocrworks/tests/data", name)));
+  const notice = sheetOf("straight.png");
+  await page.setInputFiles("#picker", { name: "notice.pdf", mimeType: "application/pdf", buffer: notice });
+  await page.waitForSelector("#search:not([hidden])");
+  assert.ok(!fetched.some((path) => path.includes("/reader/")));
+  const search = page.getByRole("button", { name: "Make it searchable" });
+  const found = page.getByRole("link", { name: "Download the searchable PDF" });
+  await search.click();
+  await found.waitFor();
+  assert.ok(fetched.some((path) => path.endsWith("/reader/text-recognition.onnx")));
+  assert.match(await page.locator("#reading").textContent(), /^Done: 20 words added on 1 page, in \d KB\. Page 2: NOT searchable, as no words were found\.$/);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace(".png", "-search.png") });
+  const [read] = await Promise.all([page.waitForEvent("download"), found.click()]);
+  assert.equal(read.suggestedFilename(), "notice-searchable.pdf");
+  const readable = readFileSync(await read.path());
+  assert.ok(readable.subarray(0, notice.length).equals(notice), "every old byte stays");
+  // Chosen while another is being read: that one is given up, and this one gets its own words.
+  await search.click();
+  await page.locator("#reading", { hasText: "Reading the scanned pages" }).waitFor();
+  await page.setInputFiles("#picker", { name: "menu.pdf", mimeType: "application/pdf", buffer: sheetOf("accents.png") });
+  await page.waitForSelector("#search:not([hidden])");
+  await search.click();
+  await found.waitFor();
+  const [menu] = await Promise.all([page.waitForEvent("download"), found.click()]);
+  await page.setInputFiles("#picker", await menu.path());
+  await page.waitForSelector("#search:not([hidden])");
+  assert.match(await page.getByLabel("Text of page 1", { exact: true }).textContent(), /^Crème brûlée à la carte\nGröße über Höhe, 12 €\n/);
+  await page.setInputFiles("#picker", { name: "notice-searchable.pdf", mimeType: "application/pdf", buffer: readable });
+  await page.waitForSelector("#search:not([hidden])");
+  assert.match(await page.getByLabel("Text of page 1", { exact: true }).textContent(), /^Open daily 9 am to 5 pm\n/);
 
   // A phone.
   await page.setViewportSize({ width: 375, height: 800 });

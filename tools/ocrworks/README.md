@@ -107,7 +107,7 @@ println!("{}", page.text());
 ## How it compares
 
 Against [tesseract.js](https://github.com/naptha/tesseract.js) 7.0.0, which was told each page's language, and the networks
-OCRWorks had before, on 69 pages made up for this, about 52,000 words: 150, 200 and 300 dpi, grey and 1-bit, 8 to 12 pt,
+OCRWorks had before, on 69 pages made up for this, 61,414 words: 150, 200 and 300 dpi, grey and 1-bit, 8 to 12 pt,
 five typefaces. The share of the words that were found, letter for letter:
 
 | | OCRWorks | tesseract.js | before |

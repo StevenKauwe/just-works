@@ -1,4 +1,4 @@
-// PDFWorks demo page: reads, shrinks, redacts and compares PDFs in the browser. The wasm engine runs in worker.js. Nothing is uploaded.
+// PDFWorks demo page: reads, shrinks, redacts and compares PDFs, and makes scans searchable, in the browser. The wasm engine runs in worker.js. Nothing is uploaded.
 
 const DOWN = 'The PDF reader could not start in this browser. Reload the page to try again.';
 
@@ -18,6 +18,11 @@ const reviewed = document.getElementById('reviewed');
 const make = document.getElementById('make');
 const save = document.getElementById('save');
 const outcome = document.getElementById('outcome');
+
+const searchForm = document.getElementById('search');
+const read = document.getElementById('read');
+const found = document.getElementById('found');
+const reading = document.getElementById('reading');
 
 const shrinkForm = document.getElementById('shrink');
 const pictures = document.getElementById('pictures');
@@ -112,7 +117,16 @@ function withdraw(link, button, where) {
 }
 
 const changed = () => withdraw(save, make, outcome);
+const unsearched = () => withdraw(found, read, reading);
 const resized = () => withdraw(smaller, pack, saving);
+
+searchForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  unsearched();
+  read.disabled = true;
+  told(reading, 'Looking for scanned pages…');
+  worker.postMessage({ id: run, search: true });
+});
 
 shrinkForm.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -223,6 +237,51 @@ function shrunk({ shrunk: bytes, report }) {
   offer(smaller, bytes, `${name}-smaller.pdf`);
   const share = Math.max(1, Math.round((100 * report.bytes_out) / report.bytes_in));
   told(saving, `Done: ${bytesLine(report.bytes_in)} is now ${bytesLine(report.bytes_out)}, ${share}% of what it was.${kept}`);
+}
+
+const counted = (n, one, many) => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
+
+// What became of the pages that got no words, and whether their words can be found now.
+const LEFT = {
+  text: 'left alone, as the text is real',
+  hidden: 'left alone, with hidden text from before (how good it is wasn\'t checked)',
+  empty: 'empty',
+  already: 'with nothing to add',
+  nothing: 'NOT searchable, as no words were found',
+  unread: 'NOT searchable, as they could not be drawn to be read',
+  too_large: 'NOT searchable, as drawing them takes too much memory',
+};
+
+// 1-based pages in short: "1 to 4, 7".
+function pageList(pages) {
+  const runs = [];
+  for (const page of pages) {
+    const last = runs.at(-1);
+    if (last && last[1] === page - 1) last[1] = page;
+    else runs.push([page, page]);
+  }
+  return runs.map(([a, b]) => (a === b ? a : `${a} to ${b}`)).join(', ');
+}
+
+function searchable({ searchable: bytes, report }) {
+  read.disabled = false;
+  const on = (outcome) => report.pages.flatMap((page, i) => (page.outcome === outcome ? [i + 1] : []));
+  const sum = (key) => report.pages.reduce((total, page) => total + page[key], 0);
+  const parts = [];
+  if (report.unchanged) parts.push('Nothing was added to this PDF.');
+  else {
+    const grew = Math.max(1, Math.round((report.bytes_out - report.bytes_in) / 1e3));
+    parts.push(`Done: ${counted(sum('words'), 'word', 'words')} added on ${count(on('added').length)}, in ${grew} KB.`);
+    const unsure = sum('unsure');
+    if (unsure) parts.push(`The reader was less than 97% sure of ${unsure} of them.`);
+    offer(found, bytes, `${name}-searchable.pdf`);
+  }
+  if (sum('already')) parts.push(`${counted(sum('already'), 'word was', 'words were')} there as text already.`);
+  for (const [outcome, says] of Object.entries(LEFT)) {
+    const pages = on(outcome);
+    if (pages.length) parts.push(`${pages.length === 1 ? 'Page' : 'Pages'} ${pageList(pages)}: ${says}.`);
+  }
+  told(reading, parts.join(' '));
 }
 
 // Drag across a page's picture to draw a box; press a box to remove it.
@@ -355,6 +414,7 @@ function finish() {
   summary.textContent = [count(total), `${seconds} s`, device].filter(Boolean).join(' · ');
   downloadAll.hidden = !texts.some((text) => text.trim() !== '');
   form.hidden = false;
+  searchForm.hidden = false;
   shrinkForm.hidden = false;
   compareForm.hidden = false;
   progress.hidden = true;
@@ -387,6 +447,19 @@ worker.addEventListener('message', ({ data }) => {
   if (data.redactError !== undefined) {
     make.disabled = false;
     told(outcome, `No PDF was made: ${data.redactError}.`, true);
+    return;
+  }
+  if (data.reading !== undefined) {
+    if (data.of) told(reading, `Reading the scanned pages: ${data.reading} of ${data.of} done…`);
+    return;
+  }
+  if (data.searchable) {
+    searchable(data);
+    return;
+  }
+  if (data.searchError !== undefined) {
+    read.disabled = false;
+    told(reading, `No PDF was made: ${data.searchError}.`, true);
     return;
   }
   if (data.shrunk) {
@@ -440,6 +513,8 @@ async function load(file) {
   form.hidden = true;
   form.reset();
   changed();
+  searchForm.hidden = true;
+  unsearched();
   shrinkForm.hidden = true;
   resized();
   compareForm.hidden = true;

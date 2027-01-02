@@ -1,8 +1,8 @@
 //! pdfworks for JavaScript: `new Pdf(bytes)`, then each page's `text(i)` and `thumbnail(i, width, height)`,
-//! `redact({boxes, find})` for a new PDF without them, `shrink()` for a smaller one, and `compare(newer)` for what is
-//! different in another.
-use js_sys::JSON;
-use pdfworks::{Choice, Ran, Redaction, Shrinking};
+//! `redact({boxes, find})` for a new PDF without them, `shrink()` for a smaller one, `compare(newer)` for what is
+//! different in another, and `unread()`, `scan(i)` and `searchable(read)` to put the words of scanned pages on them.
+use js_sys::{JSON, Uint8Array};
+use pdfworks::{Choice, PageWords, Ran, Redaction, Shrinking};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::str::FromStr;
@@ -75,6 +75,33 @@ impl Pdf {
         NewPdf::new(new.pdf, &new.report, &ran)
     }
 
+    /// The pages (0-based) whose words are only in a picture or drawing: give `scan(i)` of each to a reader (OCR), and
+    /// what it read to `searchable`. Throws an Error if the file can't be added to: protected, signed or damaged.
+    pub fn unread(&self) -> Result<Vec<u32>, JsError> {
+        Ok(self.0.unread()?.into_iter().map(|i| i as u32).collect())
+    }
+
+    /// Page `index` (0-based) as pixels for a reader, as sharp as the scan on it.
+    pub fn scan(&self, index: u32) -> Result<Scan, JsError> {
+        let scan = self.0.scan(index as usize)?;
+        Ok(Scan {
+            width: scan.width,
+            height: scan.height,
+            rgba: Uint8Array::from(&scan.rgba[..]),
+        })
+    }
+
+    /// The same PDF with these words added where they are printed, invisible (see pdfworks::Document::searchable):
+    /// `[{page, width, height, lines: [{words: [{text, confidence, corners}]}]}]`, which is what OCRWorks' `readRgba`
+    /// returns for a `scan(page)`, with its `page`. Every byte of the original stays. Look at `report.pages[i].outcome`:
+    /// a page on which nothing was read is not searchable.
+    pub fn searchable(&self, read: JsValue, device: Option<String>) -> Result<NewPdf, JsError> {
+        let ran = pdfworks::searching_device(choice(device)?).map_err(|e| JsError::new(&e))?;
+        let read: Vec<PageWords> = from_js(&read)?.unwrap_or_default();
+        let new = self.0.searchable(&read)?;
+        NewPdf::new(new.pdf, &new.report, &ran)
+    }
+
     /// What is different in `newer`, a later version of this PDF (see pdfworks::Comparison), and a PDF that shows it.
     /// Both stay open.
     pub fn compare(&self, newer: &Pdf, device: Option<String>) -> Result<Compared, JsError> {
@@ -109,7 +136,7 @@ fn to_js(value: &impl Serialize) -> Result<JsValue, JsError> {
     JSON::parse(&serde_json::to_string(value)?).map_err(|_| JsError::new("not JSON"))
 }
 
-/// A redacted or smaller PDF.
+/// A redacted, smaller or searchable PDF.
 #[wasm_bindgen]
 pub struct NewPdf {
     pdf: Vec<u8>,
@@ -137,7 +164,9 @@ impl NewPdf {
     /// What was done. Redacting (see pdfworks::Report): `{found_on: [pages], pages: [{dpi, boxes, words,
     /// words_left_out, unsearchable, not_drawn}]}`. Shrinking (see pdfworks::ShrinkReport): `{bytes_in, bytes_out,
     /// unchanged, pages, pictures, recoded, exact, resized, small_already, left_alone: {kind: count}, put_back, copies,
-    /// missing, pdf_a, furthest}`.
+    /// missing, pdf_a, furthest}`. Making searchable (see pdfworks::SearchableReport): `{bytes_in, bytes_out, unchanged,
+    /// pages: [{outcome: "added" | "text" | "hidden" | "empty" | "already" | "nothing" | "unread" | "too_large", words,
+    /// already, confidence, unsure, not_drawn}]}`.
     #[wasm_bindgen(getter)]
     pub fn report(&self) -> JsValue {
         self.report.clone()
@@ -145,6 +174,25 @@ impl NewPdf {
     #[wasm_bindgen(getter)]
     pub fn device(&self) -> JsValue {
         self.device.clone()
+    }
+}
+
+/// A page for a reader, as a canvas's `getImageData` gives pixels.
+#[wasm_bindgen]
+pub struct Scan {
+    #[wasm_bindgen(readonly)]
+    pub width: u32,
+    #[wasm_bindgen(readonly)]
+    pub height: u32,
+    rgba: Uint8Array,
+}
+
+#[wasm_bindgen]
+impl Scan {
+    /// Red, green, blue and alpha of each pixel, from the top left. The same array each time.
+    #[wasm_bindgen(getter)]
+    pub fn rgba(&self) -> Uint8Array {
+        self.rgba.clone()
     }
 }
 

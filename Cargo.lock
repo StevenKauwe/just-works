@@ -2531,7 +2531,7 @@ dependencies = [
 
 [[package]]
 name = "ocrworks"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "image",
  "jw-device",
@@ -2544,7 +2544,7 @@ dependencies = [
 
 [[package]]
 name = "ocrworks-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "jw-device",
@@ -2555,7 +2555,7 @@ dependencies = [
 
 [[package]]
 name = "ocrworks-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "js-sys",
  "ocrworks",
@@ -2689,11 +2689,12 @@ dependencies = [
 
 [[package]]
 name = "pdfworks-cli"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "clap",
  "jw-device",
  "jw-store",
+ "ocrworks",
  "pdfworks",
  "serde",
  "serde_json",

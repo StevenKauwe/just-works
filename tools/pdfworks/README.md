@@ -1,7 +1,8 @@
 # PDFWorks
 
-PDFs read, shrunk, redacted and compared on the device. PDFWorks opens a PDF and gives you the text of each page, in lines with
+PDFs read, made searchable, shrunk, redacted and compared on the device. PDFWorks opens a PDF and gives you the text of each page, in lines with
 spaces between words, and a picture of any page as a PNG that fits a box: a thumbnail for a list, or a large preview.
+Give it a scan and the words on it can be searched, selected and copied ([Searchable scans](#searchable-scans)).
 Give it boxes or phrases to black out and it makes a new PDF that doesn't hold what was there
 ([Redaction](#redaction)). Ask it for a smaller file and you get the same PDF in fewer bytes
 ([Shrinking](#shrinking)). Give it a newer version and it says what is different and shows you where
@@ -27,6 +28,29 @@ for (let i = 0; i < pdf.pages; i++) {
 const thumb = pdf.thumbnail(0, 256, 256); // page 1 as a PNG inside 256 × 256
 img.src = URL.createObjectURL(new Blob([thumb.png], { type: 'image/png' }));
 thumb.free();
+pdf.free();
+```
+
+A scan made searchable, with [OCRWorks](../ocrworks) reading it. Any other reader that says where each word is will do:
+
+```js
+import initPdf, { Pdf } from './pkg/pdfworks_wasm.js';
+import initReader, { Engine } from './reader/ocrworks_wasm.js';
+const bytes = async (url) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+await Promise.all([initPdf(), initReader()]);
+const engine = new Engine(await bytes('reader/text-detection.onnx'), await bytes('reader/text-recognition.onnx'));
+
+const pdf = new Pdf(new Uint8Array(await file.arrayBuffer()));
+const read = [];
+for (const page of pdf.unread()) { // throws an Error if the file can't be changed: signed, protected, damaged
+  const { width, height, rgba } = pdf.scan(page);
+  read.push({ page, ...engine.readRgba(width, height, rgba) });
+}
+const made = pdf.searchable(read);
+for (const [i, page] of made.report.pages.entries()) console.log(i + 1, page.outcome, page.words);
+link.href = URL.createObjectURL(new Blob([made.pdf], { type: 'application/pdf' }));
+link.download = 'searchable.pdf';
+made.free();
 pdf.free();
 ```
 
@@ -84,13 +108,13 @@ newer.free();
 pdf.free();
 ```
 
-`just pdfworks wasm` builds `pkg/web/` (7.3 MB of WebAssembly, 2.8 MB gzipped; most of it is
+`just pdfworks wasm` builds `pkg/web/` (7.3 MB of WebAssembly, 2.9 MB gzipped; most of it is
 hayro's decoders and the built-in fonts). Load it only on the page that works with PDFs, in a Web Worker so the page
 stays responsive. `just pdfworks threads` builds `pkg-threaded/`, which redacts or compares several pages, and shrinks several
 pictures, at once on a cross-origin-isolated page: call `await initThreadPool(4)` once after `init()`. Use four
 threads, not every core ([Speed](#speed)). `just pdfworks web` builds a demo page into `dist/`: drop a PDF on it, see
-every page with its text, copy or download the text, make it smaller, type phrases or drag boxes, compare it with a
-newer version, and download the new PDF.
+every page with its text, copy or download the text, make a scan searchable, make it smaller, type phrases or drag boxes, compare it with a
+newer version, and download the new PDF. OCRWorks and its networks (`dist/reader/`, 12 MB) are only fetched to read a scan.
 
 ## On the command line
 
@@ -98,6 +122,7 @@ newer version, and download the new PDF.
 just pdfworks cli text leaflet.pdf                 # every page, a form feed between pages
 just pdfworks cli text leaflet.pdf --page 2 --json
 just pdfworks cli thumbnail leaflet.pdf --page 1 --width 256 --height 256 --out page-1.png --json
+just pdfworks cli searchable scan.pdf --out searchable.pdf --json        # reads it with OCRWorks (fetches 10 MB once)
 just pdfworks cli redact leaflet.pdf --find "magenta kite" --box 1:72,90,200,24 --out redacted.pdf
 just pdfworks cli shrink leaflet.pdf --out smaller.pdf                   # --dpi 150 --target high, or --lossless
 just pdfworks cli compare leaflet.pdf leaflet-2.pdf --out compared       # a folder: report.json and marked.pdf
@@ -105,7 +130,7 @@ just pdfworks cli compare leaflet.pdf leaflet-2.pdf --out compared       # a fol
 
 The input can be a path, store id or `@name`. `--box` is PAGE:X,Y,WIDTH,HEIGHT in points from the top left, pages
 counted from 1; both options can be given many times. `thumbnail` saves the PNG as `pdfworks.thumbnail`, and `redact`
-the PDF as `pdfworks.redacted`, `shrink` as `pdfworks.shrunk`, and `compare` a folder as `pdfworks.comparison`, in the [just-works store](../../docs/store.md),
+the PDF as `pdfworks.redacted`, `shrink` as `pdfworks.shrunk`, `searchable` as `pdfworks.searchable`, and `compare` a folder as `pdfworks.comparison`, in the [just-works store](../../docs/store.md),
 which records how many phrases were given and never what they were; `--no-store --out FILE` only writes the file.
 
 ## In Rust
@@ -121,12 +146,97 @@ std::fs::write("redacted.pdf", &doc.redact(&what)?.pdf)?;
 
 std::fs::write("smaller.pdf", &doc.shrink(&pdfworks::Shrinking::default())?.pdf)?;
 
+for page in doc.unread()? {
+    let scan = doc.scan(page)?; // RGBA for a reader; what it found goes to doc.searchable(&[PageWords { .. }])?.pdf
+}
+
 let newer = pdfworks::open(std::fs::read("leaflet-2.pdf")?)?;
 let found = doc.compare(&newer)?;
 if let Some(pdf) = doc.marked(&newer, &found)? {
     std::fs::write("compared.pdf", pdf)?;
 }
 ```
+
+## Searchable scans
+
+A scanned PDF is pictures of pages: nothing in it can be searched, selected or copied. `searchable` adds the words, where
+they are printed, invisible. PDFWorks doesn't read them itself. It says which pages need it, draws those for a reader
+and takes back words with their corners, so its WebAssembly is hardly larger for it (7,521,137 bytes before, 7,642,558
+after). The command line and the demo page read with [OCRWorks](../ocrworks).
+
+- **Your file is kept, to the byte.** The new file begins with the old one. At its end come a small font, the words, and
+  the dictionary of each page that got some, once more. Pictures aren't coded again, and links, bookmarks, form fields,
+  attached files and metadata aren't touched. A dense page takes some 16 KB.
+- **Only pages that need it.** What became of each page is in the report:
+
+| `outcome` | |
+|---|---|
+| `added` | Words were read on it and are there now: how many, how sure the reader was, and how many words it was less than 97% sure of |
+| `text` | Left alone: its text is real. Words in any picture on it are not searchable |
+| `hidden` | Left alone: it has hidden text, as a scan that was made searchable before does. How good that is wasn't checked |
+| `empty` | Left alone: it is blank, or has nothing but rules and boxes |
+| `already` | It was read, and all that was found is there as text |
+| `nothing` | It was read and nothing was found: **it is not searchable** |
+| `unread` | It needs reading, and no words were given for it: **it is not searchable** |
+| `too_large` | It asks for too much memory to be drawn: **it is not searchable** |
+
+- **Scans with some real text**, such as a stamp or a page number put on later, are read too when pictures cover more than
+  half of the page. Words that are there as text already are left out and counted (`already`), so nothing is found twice.
+  Run it again on its own result and nothing changes.
+- **On the printed words**, on pages that are turned, cropped, shifted or scaled (`UserUnit`), and on scans that lie
+  sideways or upside down. Each word keeps its own two ends. Lines up to 5° off level are written level, in small steps
+  that follow the tilt, as viewers break a line that isn't level after every word or two.
+- **Checked.** The new file is read back before you get it: every page must have the size, text and looks it had, pixel
+  for pixel at 96 dots per inch, and its new words. If not, you get an error and no file.
+
+### How well it works
+
+69 made-up scans with 61,414 words, the ones [OCRWorks](../ocrworks#how-it-compares) is measured with (150 to 300 dots
+per inch, grey and black and white, 8 to 12 points, tilted, noisy, photographed, accented), as one PDF, read back by
+programs that share no code with ours:
+
+| | Words found, in order | Words that are right |
+|---|---|---|
+| OCRWorks alone, before any PDF | 99.31% | 99.30% |
+| The PDF, read by PDFium (Chrome) | 99.30% | 99.30% |
+| The PDF, read by pdf.js (Firefox) | 99.30% | 99.30% |
+
+So a word is lost by misreading, not on its way. The worst kinds are accented text (98.0%) and 1-bit scans at 150 dots per
+inch. A word begins and ends within 0.5 points of the printed one (median; 0.95 for 95 in 100) and sits within 0.7 points
+of its height (1.6). The file grew by 1.1 MB, from 93.2 MB. qpdf finds nothing wrong with it. Lines also come out whole,
+in order and with their spaces in Apple's PDFKit, pypdf and pdfminer.six, which we tried on pages that are turned, cropped,
+scaled and tilted.
+
+| Making one page searchable | Time |
+|---|---|
+| Native, a dense page of 1,323 words (200 dpi) | 1.9 s |
+| Native, 10 such pages | 16 s |
+
+An Apple M2 Max with a load average of 8, the whole command, best of 2. Nearly all of it is reading. It took 1.3 GB of memory for one page and
+1.7 GB for ten. In a browser a page is read on one thread, which takes [several times as long](../ocrworks#speed); the
+demo page reads up to four pages at once. There is no GPU path for the reason [OCRWorks](../ocrworks) gives.
+
+### What it doesn't do
+
+- **It can misread,** and a wrong word isn't found. OCRWorks knows the Latin alphabet, and no handwriting. It is nearly
+  always sure of itself: in 22,300 words of our test scans, those it was less than 97% sure of were 2% of all and held 60%
+  of its mistakes. The other 40% carry no warning.
+- **It doesn't repair old hidden text.** A page that has some is left alone, however bad that is.
+- **Text on a page that isn't mostly picture hides its pictures' words.** A letter with a photo of a sign on it has real
+  text, so the sign isn't read.
+- **Words on a page in the wrong order stay so.** They go in as the reader gives them. OCRWorks follows columns; see what
+  it says about tables.
+- **Refused:** a signed PDF, as any change breaks the signature; a protected one, even if it opens without a password;
+  one whose list of its objects isn't where the file says, or that says a thing twice about a page. Open such a file in
+  another program and save it anew first.
+- **The file only grows.** To make it smaller too, `shrink` the result: it keeps the words.
+- **Tags for screen readers aren't added,** and whether a PDF/A still conforms isn't checked.
+- **Viewers differ.** With lines more than 5° off level, pdf.js gives each word a line of its own, and a very long word can do that to the next one from 4°. On a page that hangs to
+  the right by 1° to 2°, PDFium gives a space where a line ends, and pypdf can mix the words of two lines. PDFium reads the
+  words of a page that is upside down, with nothing to turn it, from last to first. Acrobat, Safari and Firefox are untested.
+
+`crates/pdfworks/tests/searchable.rs` has 96 layouts of a page with words at known places, tilts from -4.9° to 4.9°,
+mixed and hostile files, and broken readers. `just pdfworks browser` reads a scan through the page in Chromium.
 
 ## Redaction
 

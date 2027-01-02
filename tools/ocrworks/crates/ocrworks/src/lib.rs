@@ -34,6 +34,9 @@ use std::fmt;
 
 pub use jw_device::{Choice, Ran};
 
+/// This crate's version: what it reads can change with it, so keep it beside what was read.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// The largest encoded image [`Image::decode`] reads: 64 MiB.
 pub const MAX_BYTES: usize = 64 << 20;
 /// The most pixels an image may have: 40 million (a 7300 × 5470 photo).
