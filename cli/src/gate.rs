@@ -84,6 +84,10 @@ fn call(method: &str, path: &str, fields: &[(&str, &str)], body: Option<&Value>)
             why.trim().replace('\n', " ")
         });
     }
+    // Some writes are answered with no body.
+    if out.stdout.is_empty() {
+        return Ok(Value::Null);
+    }
     serde_json::from_slice(&out.stdout).map_err(|e| format!("gh api {path}: {e}"))
 }
 
