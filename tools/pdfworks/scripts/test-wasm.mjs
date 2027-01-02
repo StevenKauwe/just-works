@@ -3,13 +3,13 @@
 // redaction, on a PDF a browser printed, shrinking, on one with pictures, comparing, and a scan made searchable, with
 // OCRWorks reading it in both.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { inflateSync } from "node:zlib";
-import { pagePdf, photoPdf, scanPdf, textPdf } from "./photo-pdf.mjs";
+import { pagePdf, photoPdf, receiptPdf, scanPdf, textPdf } from "./photo-pdf.mjs";
 
 const require = createRequire(import.meta.url);
 const { Pdf } = require("../pkg/node/pdfworks_wasm.js");
@@ -221,6 +221,12 @@ try {
     for (const each of [none, native, after, made, file]) each.free();
   }
   engine.free();
+  const receipt = new Pdf(receiptPdf()), left = receipt.searchable([]);
+  assert.deepEqual([left.report.pages[0].outcome, left.report.pages[0].pictures_not_read], ["text", true]);
+  writeFileSync(large, receiptPdf());
+  const said = spawnSync(cli, ["searchable", large, "--no-store", "--out", small], { encoding: "utf8" });
+  assert.match(said.stderr, /page 1: left alone: it has real text; its pictures were NOT read, so words in them are not searchable/);
+  for (const each of [left, receipt]) each.free();
 
   const [kite, other] = [new Pdf(pairs[0][0]), new Pdf(pairs[0][1])];
   assert.throws(() => kite.compare(other, "gpu"), /no GPU path/);

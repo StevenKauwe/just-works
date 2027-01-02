@@ -105,6 +105,9 @@ fn said(page: &SearchablePage) -> String {
     if page.already > 0 {
         said += &format!("; {} left out, as the page has text there", page.already);
     }
+    if page.pictures_not_read {
+        said += "; its pictures were NOT read, so words in them are not searchable";
+    }
     if !page.not_drawn.is_empty() {
         let what: Vec<&str> = page.not_drawn.iter().copied().collect();
         said += &format!("; not read: {}", what.join(", "));

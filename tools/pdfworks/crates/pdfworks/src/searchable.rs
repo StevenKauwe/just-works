@@ -20,6 +20,9 @@ use std::collections::{BTreeSet, HashMap};
 
 /// Pictures over this share of a page make it a scan, whatever text it has besides.
 const SCAN: f64 = 0.5;
+/// Pictures over this share of a page that is left alone are reported as not read. A business card is 7% of a letter page,
+/// and a logo of 2 by 3/4 inches 1.6%.
+const WORTH_SAYING: f64 = 0.03;
 /// A page whose pictures are smaller than that is drawn at this many pixels to the inch at least.
 const LEAST_DPI: f64 = 200.0;
 /// The most pixels a page is drawn with: a letter page at 430 to the inch. More doesn't help a reader.
@@ -111,6 +114,10 @@ pub struct SearchablePage {
     pub confidence: Option<f32>,
     /// And of how many it was less than 0.97 sure.
     pub unsure: usize,
+    /// The page was left alone ([`Outcome::Text`] or [`Outcome::Hidden`]) and has pictures large enough to hold words,
+    /// 3% of it or more. **Nobody read them: words in them are not searchable.** With hidden text, only pictures that have
+    /// no text on them count.
+    pub pictures_not_read: bool,
     /// What the page shows that couldn't be drawn for the reader.
     pub not_drawn: BTreeSet<&'static str>,
 }
@@ -121,7 +128,8 @@ pub struct SearchablePage {
 pub enum Outcome {
     /// Words were read on it, and are there now.
     Added,
-    /// Left alone: its text is real. Words in any picture on it are not searchable.
+    /// Left alone: its text is real. Words in any picture on it are not searchable: see
+    /// [`SearchablePage::pictures_not_read`].
     Text,
     /// Left alone: it has hidden text, as a scan that was made searchable before does. How good that is wasn't checked.
     Hidden,
@@ -141,6 +149,8 @@ pub enum Outcome {
 struct Seen {
     /// [`Outcome::Unread`] if it needs reading.
     outcome: Outcome,
+    /// See [`SearchablePage::pictures_not_read`].
+    pictures_not_read: bool,
     drawn: Drawn,
 }
 
@@ -150,19 +160,17 @@ fn sides(picture: &text::Shown) -> Rect {
 }
 
 /// The text a page shows, and the text it holds without showing it: drawn invisibly, or under a picture.
-fn seen(drawn: &Drawn, size: (f32, f32)) -> Outcome {
+fn seen(drawn: Drawn, size: (f32, f32)) -> Seen {
     let page = Rect::new(0.0, 0.0, size.0.into(), size.1.into());
-    let pictures: f64 = drawn
-        .pictures
-        .iter()
-        .map(|p| {
-            let whole = sides(p);
-            let inside = p.at.transform_rect_bbox(whole).intersect(page).area();
-            inside.min(p.at.determinant().abs() * whole.area())
-        })
-        .filter(|area| area.is_finite())
-        .sum();
-    let scan = pictures > SCAN * page.area();
+    // What a picture covers of the page.
+    let share = |p: &text::Shown| {
+        let whole = sides(p);
+        let inside = p.at.transform_rect_bbox(whole).intersect(page).area();
+        let share = inside.min(p.at.determinant().abs() * whole.area()) / page.area();
+        if share.is_finite() { share } else { 0.0 }
+    };
+    let pictures: f64 = drawn.pictures.iter().map(share).sum();
+    let scan = pictures > SCAN;
 
     // A file can have more small pictures than there is time to look at for every letter.
     let covering: Vec<(usize, Affine, Rect)> = drawn
@@ -172,8 +180,9 @@ fn seen(drawn: &Drawn, size: (f32, f32)) -> Outcome {
         .map(|p| (p.after, p.at.inverse(), sides(p)))
         .take(MOST_COVERING)
         .collect();
+    let middle = |g: &Placed| g.start.midpoint(g.end) + 0.3 * g.up;
     let under = |i: usize, g: &Placed| {
-        let middle = g.start.midpoint(g.end) + 0.3 * g.up;
+        let middle = middle(g);
         let over = |(after, back, whole): &(usize, Affine, Rect)| {
             *after > i && whole.contains(*back * middle)
         };
@@ -194,7 +203,7 @@ fn seen(drawn: &Drawn, size: (f32, f32)) -> Outcome {
             }
         }
     }
-    if hidden && (scan || !shown) {
+    let outcome = if hidden && (scan || !shown) {
         Outcome::Hidden
     } else if drawn.glyphs.is_empty() && drawn.unsearchable.is_empty() {
         Outcome::Empty
@@ -202,6 +211,25 @@ fn seen(drawn: &Drawn, size: (f32, f32)) -> Outcome {
         Outcome::Unread
     } else {
         Outcome::Text
+    };
+    let pictures_not_read = match outcome {
+        // All of them together, as a scan can come in strips.
+        Outcome::Text => pictures >= WORTH_SAYING,
+        Outcome::Hidden => {
+            let bare = |p: &text::Shown| {
+                let (back, whole) = (p.at.inverse(), sides(p));
+                let on = |g: &Placed| whole.contains(back * middle(g));
+                !drawn.glyphs.iter().any(on)
+            };
+            let large = drawn.pictures.iter().filter(|p| share(p) >= WORTH_SAYING);
+            large.take(MOST_COVERING).any(bare)
+        }
+        _ => false,
+    };
+    Seen {
+        outcome,
+        pictures_not_read,
+        drawn,
     }
 }
 
@@ -300,6 +328,7 @@ impl Document {
         let Ok(size) = self.size(index) else {
             return Ok(Seen {
                 outcome: Outcome::TooLarge,
+                pictures_not_read: false,
                 drawn: Drawn::default(),
             });
         };
@@ -308,10 +337,7 @@ impl Document {
             self.pdf.xref(),
             page.initial_transform(true).to_kurbo(),
         );
-        Ok(Seen {
-            outcome: seen(&drawn, size),
-            drawn,
-        })
+        Ok(seen(drawn, size))
     }
 
     /// What becomes of a page, and the lines it gets.
@@ -321,13 +347,23 @@ impl Document {
         words: Option<&PageWords>,
         drawable: bool,
     ) -> Result<(SearchablePage, Vec<Line>), Error> {
-        let Seen { outcome, drawn } = self.seen(index)?;
+        let Seen {
+            outcome,
+            pictures_not_read,
+            drawn,
+        } = self.seen(index)?;
         let words = match (outcome, words) {
             (Outcome::Unread, Some(words)) => words,
             (Outcome::Unread, None) if !drawable => {
                 return Ok((SearchablePage::new(Outcome::TooLarge), Vec::new()));
             }
-            _ => return Ok((SearchablePage::new(outcome), Vec::new())),
+            _ => {
+                let page = SearchablePage {
+                    pictures_not_read,
+                    ..SearchablePage::new(outcome)
+                };
+                return Ok((page, Vec::new()));
+            }
         };
         let size = self.size(index)?;
         let scale = (
@@ -490,6 +526,7 @@ impl SearchablePage {
             already: 0,
             confidence: None,
             unsure: 0,
+            pictures_not_read: false,
             not_drawn: BTreeSet::new(),
         }
     }

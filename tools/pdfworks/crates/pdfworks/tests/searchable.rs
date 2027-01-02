@@ -3,10 +3,11 @@
 mod made;
 
 use hayro::hayro_syntax::Pdf as Read;
-use hayro::hayro_syntax::object::Array;
+use hayro::hayro_syntax::object::{Array, ObjectIdentifier, Stream};
 use made::Pdf;
 use pdfworks::{
-    Error, Outcome, PageWords, ReadLine, ReadWord, Redaction, Searchable, SearchablePage, open,
+    Error, Outcome, PageWords, ReadLine, ReadWord, Redaction, Searchable, SearchablePage,
+    Shrinking, open,
 };
 
 /// A picture of 85 × 110 pixels, all one grey, as /S. Drawn over a letter page it has 10 to the inch.
@@ -297,6 +298,38 @@ fn a_page_with_a_scan_and_real_text_gets_only_what_it_lacks() {
 }
 
 #[test]
+fn pictures_left_unread_are_reported() {
+    let footer = "BT /F1 9 Tf 72 30 Td (Scanned with a phone) Tj ET";
+    let old = "BT 3 Tr /F1 12 Tf 200 400 Td (Mogenfa) Tj ET";
+    let receipt = "q 380 0 0 472 116 200 cm /S Do Q"; // 37% of the page
+    let strips: String = (0..59)
+        .map(|i| format!("q 380 0 0 8 116 {} cm /S Do Q ", 200 + 8 * i))
+        .collect();
+    let logo = "q 144 0 0 54 72 700 cm /S Do Q"; // 2 by 3/4 inches
+    let card = "q 252 0 0 144 300 600 cm /S Do Q";
+    let cases = [
+        (format!("{receipt} {footer}"), Outcome::Text, true),
+        (format!("{strips} {footer}"), Outcome::Text, true),
+        (format!("{card} {footer}"), Outcome::Text, true),
+        (format!("{logo} {footer}"), Outcome::Text, false),
+        (footer.into(), Outcome::Text, false),
+        // Hidden text on the scan is for the scan. One beside it is not.
+        (format!("{WHOLE} {old}"), Outcome::Hidden, false),
+        (format!("{receipt} {old}"), Outcome::Hidden, false),
+        (format!("{card} {old}"), Outcome::Hidden, true),
+        (format!("{logo} {old}"), Outcome::Hidden, false),
+        // Read, or said to need it.
+        (WHOLE.into(), Outcome::Unread, false),
+    ];
+    let contents: Vec<&str> = cases.iter().map(|c| c.0.as_str()).collect();
+    let made = searchable(&scans(&contents, "").bytes(), &[]);
+    for (page, (content, outcome, pictures)) in made.report.pages.iter().zip(&cases) {
+        let found = (page.outcome, page.pictures_not_read);
+        assert_eq!(found, (*outcome, *pictures), "{content}");
+    }
+}
+
+#[test]
 fn a_second_run_changes_nothing() {
     let pdf = scans(&[WHOLE, WHOLE], "").bytes();
     let once = searchable(&pdf, &[two_lines(0), two_lines(1)]);
@@ -564,6 +597,120 @@ fn files_that_cannot_be_added_to_are_refused_before_anything_is_read() {
         if expected != "Unsure" {
             assert_eq!(format!("{:?}", doc.unread().unwrap_err()), expected);
         }
+    }
+}
+
+/// The same file with its list as a stream, as most are since PDF 1.5.
+fn with_stream(pdf: &[u8]) -> Vec<u8> {
+    let at = pdf.windows(5).rposition(|w| w == b"xref\n").unwrap();
+    let at = pdf[..at].windows(6).rposition(|w| w == b"endobj").unwrap() + 7;
+    let mut out = pdf[..at].to_vec();
+    let places: Vec<usize> = (0..at)
+        .filter(|&i| i > 0 && pdf[i - 1] == b'\n' && number_at(pdf, i).is_some())
+        .collect();
+    let size = places.len() + 2;
+    let mut rows = vec![0; 6];
+    for place in places.iter().chain([&at]) {
+        rows.push(1);
+        rows.extend((*place as u32).to_be_bytes());
+        rows.push(0);
+    }
+    let dict = format!("/Type /XRef /Size {size} /W [1 4 1] /Root 1 0 R");
+    made::put(&mut out, size - 1, &made::stream(&dict, &rows));
+    out.extend(format!("startxref\n{at}\n%%EOF\n").bytes());
+    out
+}
+
+/// The number of the object that is exactly here.
+fn number_at(pdf: &[u8], at: usize) -> Option<usize> {
+    let line = pdf[at..].split(|&b| b == b'\n').next()?;
+    let number = line.strip_suffix(b" 0 obj")?;
+    std::str::from_utf8(number).ok()?.parse().ok()
+}
+
+/// The number a file says after the last `what`.
+fn said(pdf: &[u8], what: &str) -> usize {
+    let at = pdf.windows(what.len()).rposition(|w| w == what.as_bytes());
+    let rest = pdf[at.unwrap() + what.len()..].trim_ascii_start();
+    let end = rest.iter().position(|b| !b.is_ascii_digit()).unwrap();
+    std::str::from_utf8(&rest[..end]).unwrap().parse().unwrap()
+}
+
+#[test]
+fn places_are_counted_from_the_header() {
+    let table = scans(&[WHOLE], "").bytes();
+    let stream = with_stream(&table);
+    for (kind, old) in [("table", &table), ("stream", &stream)] {
+        for junk in ["", "junk line\n", &"mail header\r\n".repeat(70)] {
+            let pdf = [junk.as_bytes(), old].concat();
+            let made = searchable(&pdf, &[two_lines(0)]);
+            assert_eq!(text(&made.pdf, 0), "Magenta kites\nfly.", "{kind} {junk}");
+            // From here on as a program that counts from the header reads it.
+            let new = &made.pdf[junk.len()..];
+            assert_eq!(said(new, "/Prev"), said(old, "startxref"), "{kind}");
+            let list = &new[said(new, "startxref")..];
+            let mut places = Vec::new();
+            if kind == "table" {
+                let list = list.strip_prefix(b"xref\n").unwrap();
+                let end = list.windows(7).position(|w| w == b"trailer").unwrap();
+                let mut number = 0;
+                for line in std::str::from_utf8(&list[..end]).unwrap().lines() {
+                    let parts: Vec<&str> = line.split_whitespace().collect();
+                    if let [place, _, "n"] = parts[..] {
+                        places.push((number, place.parse().unwrap()));
+                        number += 1;
+                    } else {
+                        number = parts[0].parse().unwrap();
+                    }
+                }
+            } else {
+                // The file hayro reads best is the one without the junk.
+                let doc = Read::new(new.to_vec()).unwrap();
+                let holder = number_at(new, said(new, "startxref")).unwrap();
+                let id = ObjectIdentifier::new(holder as u32, 0);
+                let list = doc.xref().get::<Stream<'_>>(id).unwrap();
+                let index = list.dict().get::<Array<'_>>("Index").unwrap();
+                let index: Vec<u32> = index.iter::<u32>().collect();
+                let numbers = index.chunks(2).flat_map(|s| s[0]..s[0] + s[1]);
+                for (number, row) in numbers.zip(list.decoded().unwrap().chunks(7)) {
+                    let place = u32::from_be_bytes(row[1..5].try_into().unwrap());
+                    places.push((number as usize, place as usize));
+                }
+            }
+            assert!(places.len() >= 4, "{kind}: {places:?}");
+            for (number, place) in places {
+                assert_eq!(number_at(new, place), Some(number), "{kind} {junk}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_list_that_is_only_near_is_not_added_to() {
+    let table = scans(&[WHOLE], "").bytes();
+    let stream = with_stream(&table);
+    for old in [table, stream] {
+        let end = old.windows(9).rposition(|w| w == b"startxref").unwrap();
+        let at = said(&old, "startxref");
+        for off in [-10, -3, -1, 1, 3, 10] {
+            let to = at as i64 + off;
+            let pdf = [&old[..end], format!("startxref\n{to}\n%%EOF\n").as_bytes()].concat();
+            let error = refused(pdf.clone(), &[two_lines(0)]);
+            assert!(matches!(error, Error::NoIndex), "{off}: {error:?}");
+            // Shrinking writes a list of its own, and takes such a file.
+            open(pdf).unwrap().shrink(&Shrinking::default()).unwrap();
+        }
+        // Counted from the first byte, with something before the header.
+        let junk = b"junk line\n";
+        let to = at + junk.len();
+        let pdf = [
+            junk,
+            &old[..end],
+            format!("startxref\n{to}\n%%EOF\n").as_bytes(),
+        ]
+        .concat();
+        let error = refused(pdf, &[two_lines(0)]);
+        assert!(matches!(error, Error::NoIndex), "{error:?}");
     }
 }
 

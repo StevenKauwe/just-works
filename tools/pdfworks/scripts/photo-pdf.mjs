@@ -64,6 +64,17 @@ export function scanPdf() {
   ]);
 }
 
+// A grey picture on a third of the page above a line of real text, as a phone's scanning app leaves a receipt.
+export function receiptPdf() {
+  return file([
+    ["/Type /Catalog /Pages 2 0 R"],
+    ["/Type /Pages /Kids [3 0 R] /Count 1"],
+    ["/Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /XObject << /A 5 0 R >> /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >>"],
+    ["", Buffer.from("q 380 0 0 472 116 200 cm /A Do Q BT /F1 9 Tf 72 30 Td (Scanned with a phone) Tj ET")],
+    ["/Type /XObject /Subtype /Image /Width 300 /Height 400 /BitsPerComponent 8 /ColorSpace /DeviceGray", Buffer.alloc(300 * 400, 220)],
+  ]);
+}
+
 export function textPdf(png) {
   // A PNG's own rows are what a PDF calls a predictor.
   const data = [];

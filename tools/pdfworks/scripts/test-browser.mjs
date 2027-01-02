@@ -9,7 +9,7 @@ import http from "node:http";
 import { createRequire } from "node:module";
 import { extname, resolve, sep } from "node:path";
 import { inflateSync } from "node:zlib";
-import { pagePdf, photoPdf, scanPdf, textPdf } from "./photo-pdf.mjs";
+import { pagePdf, photoPdf, receiptPdf, scanPdf, textPdf } from "./photo-pdf.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || "playwright");
@@ -206,6 +206,12 @@ try {
   await page.setInputFiles("#picker", { name: "notice-searchable.pdf", mimeType: "application/pdf", buffer: readable });
   await page.waitForSelector("#search:not([hidden])");
   assert.match(await page.getByLabel("Text of page 1", { exact: true }).textContent(), /^Open daily 9 am to 5 pm\n/);
+
+  // A page that is left alone for its one typed line: it says that nobody read the picture.
+  await page.setInputFiles("#picker", { name: "receipt.pdf", mimeType: "application/pdf", buffer: receiptPdf() });
+  await page.waitForSelector("#search:not([hidden])");
+  await search.click();
+  await page.getByText("Nothing was added to this PDF. Page 1: left alone, as the text is real. The pictures on page 1 were NOT read: words in them are not searchable.").waitFor();
 
   // A phone.
   await page.setViewportSize({ width: 375, height: 800 });

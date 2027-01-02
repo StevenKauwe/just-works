@@ -161,7 +161,7 @@ if let Some(pdf) = doc.marked(&newer, &found)? {
 
 A scanned PDF is pictures of pages: nothing in it can be searched, selected or copied. `searchable` adds the words, where
 they are printed, invisible. PDFWorks doesn't read them itself. It says which pages need it, draws those for a reader
-and takes back words with their corners, so its WebAssembly is hardly larger for it (7,521,137 bytes before, 7,642,558
+and takes back words with their corners, so its WebAssembly is hardly larger for it (7,521,137 bytes before, 7,645,137
 after). The command line and the demo page read with [OCRWorks](../ocrworks).
 
 - **Your file is kept, to the byte.** The new file begins with the old one. At its end come a small font, the words, and
@@ -172,7 +172,7 @@ after). The command line and the demo page read with [OCRWorks](../ocrworks).
 | `outcome` | |
 |---|---|
 | `added` | Words were read on it and are there now: how many, how sure the reader was, and how many words it was less than 97% sure of |
-| `text` | Left alone: its text is real. Words in any picture on it are not searchable |
+| `text` | Left alone: its text is real. Words in any picture on it are not searchable (see `pictures_not_read`) |
 | `hidden` | Left alone: it has hidden text, as a scan that was made searchable before does. How good that is wasn't checked |
 | `empty` | Left alone: it is blank, or has nothing but rules and boxes |
 | `already` | It was read, and all that was found is there as text |
@@ -180,6 +180,9 @@ after). The command line and the demo page read with [OCRWorks](../ocrworks).
 | `unread` | It needs reading, and no words were given for it: **it is not searchable** |
 | `too_large` | It asks for too much memory to be drawn: **it is not searchable** |
 
+- **Pictures nobody read are reported.** When a page is left alone and its pictures cover 3% of it or more, as a receipt
+  above a typed line does, `pictures_not_read` is true, and the command line and the demo page say so. A small logo doesn't
+  set it off. On a page with hidden text only pictures with no text on them count.
 - **Scans with some real text**, such as a stamp or a page number put on later, are read too when pictures cover more than
   half of the page. Words that are there as text already are left out and counted (`already`), so nothing is found twice.
   Run it again on its own result and nothing changes.
@@ -223,12 +226,13 @@ demo page reads up to four pages at once. There is no GPU path for the reason [O
   of its mistakes. The other 40% carry no warning.
 - **It doesn't repair old hidden text.** A page that has some is left alone, however bad that is.
 - **Text on a page that isn't mostly picture hides its pictures' words.** A letter with a photo of a sign on it has real
-  text, so the sign isn't read.
+  text, so the sign isn't read; the report says so if it is 3% of the page or larger. Words drawn as shapes, or in a font
+  that doesn't say what its letters are, aren't read or reported on such a page.
 - **Words on a page in the wrong order stay so.** They go in as the reader gives them. OCRWorks follows columns; see what
   it says about tables.
 - **Refused:** a signed PDF, as any change breaks the signature; a protected one, even if it opens without a password;
-  one whose list of its objects isn't where the file says, or that says a thing twice about a page. Open such a file in
-  another program and save it anew first.
+  one whose list of its objects isn't exactly where the file says (counted from its header, whatever comes before), or
+  that says a thing twice about a page. Open such a file in another program and save it anew first.
 - **The file only grows.** To make it smaller too, `shrink` the result: it keeps the words.
 - **Tags for screen readers aren't added,** and whether a PDF/A still conforms isn't checked.
 - **Viewers differ.** With lines more than 5° off level, pdf.js gives each word a line of its own, and a very long word can do that to the next one from 4°. On a page that hangs to

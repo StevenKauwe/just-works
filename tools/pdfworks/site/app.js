@@ -281,6 +281,10 @@ function searchable({ searchable: bytes, report }) {
     const pages = on(outcome);
     if (pages.length) parts.push(`${pages.length === 1 ? 'Page' : 'Pages'} ${pageList(pages)}: ${says}.`);
   }
+  const pictures = report.pages.flatMap((page, i) => (page.pictures_not_read ? [i + 1] : []));
+  if (pictures.length) {
+    parts.push(`The pictures on ${pictures.length === 1 ? 'page' : 'pages'} ${pageList(pictures)} were NOT read: words in them are not searchable.`);
+  }
   told(reading, parts.join(' '));
 }
 

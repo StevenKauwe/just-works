@@ -166,7 +166,7 @@ impl NewPdf {
     /// unchanged, pages, pictures, recoded, exact, resized, small_already, left_alone: {kind: count}, put_back, copies,
     /// missing, pdf_a, furthest}`. Making searchable (see pdfworks::SearchableReport): `{bytes_in, bytes_out, unchanged,
     /// pages: [{outcome: "added" | "text" | "hidden" | "empty" | "already" | "nothing" | "unread" | "too_large", words,
-    /// already, confidence, unsure, not_drawn}]}`.
+    /// already, confidence, unsure, pictures_not_read, not_drawn}]}`.
     #[wasm_bindgen(getter)]
     pub fn report(&self) -> JsValue {
         self.report.clone()

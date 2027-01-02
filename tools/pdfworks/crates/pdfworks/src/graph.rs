@@ -31,6 +31,9 @@ pub(crate) struct Graph<'a> {
 
 /// Where a file's newest list of objects is, and what it says.
 struct Index<'a> {
+    /// Where the file's header is. Every place in a PDF is counted from it, whatever comes before.
+    start: usize,
+    /// Where the list is, from there.
     at: usize,
     /// A table, as all files had before PDF 1.5, and not a stream.
     table: bool,
@@ -38,39 +41,70 @@ struct Index<'a> {
     dict: Dict<'a>,
 }
 
-/// The first dictionary after `at`, if it names a catalog.
-fn dict_after(data: &[u8], at: usize) -> Option<Dict<'_>> {
-    let rest = data.get(at..)?;
-    let dict = rest.windows(2).take(4096).position(|w| w == b"<<")?;
-    Dict::from_bytes(&rest[dict..]).filter(|d| d.contains_key("Root"))
-}
-
 fn last(data: &[u8], what: &[u8]) -> Option<usize> {
     data.windows(what.len()).rposition(|w| w == what)
 }
 
-/// The list the end of the file points to. hayro reads it but doesn't show it, and makes its own when it is damaged.
-fn index(data: &[u8]) -> Option<Index<'_>> {
-    let digits = data[last(data, b"startxref")? + 9..].trim_ascii_start();
-    let end = digits.iter().position(|b| !b.is_ascii_digit());
-    let digits = &digits[..end.unwrap_or(digits.len())];
-    let at = std::str::from_utf8(digits).ok()?.parse::<usize>().ok()?;
-    let rest = data.get(at..)?;
-    let table = rest.trim_ascii_start().starts_with(b"xref");
-    let skip = match table {
-        true => rest.windows(7).position(|w| w == b"trailer")?,
-        false => 0,
-    };
-    let dict = dict_after(data, at + skip)?;
-    let is_list = table || dict.get::<Name<'_>>("Type").as_deref() == Some(b"XRef");
-    is_list.then_some(Index { at, table, dict })
+/// The digits that `data` starts with, and what comes after them.
+fn digits(data: &[u8]) -> Option<(usize, &[u8])> {
+    let end = data.iter().position(|b| !b.is_ascii_digit());
+    let (number, rest) = data.split_at(end.unwrap_or(data.len()));
+    Some((std::str::from_utf8(number).ok()?.parse().ok()?, rest))
 }
 
-/// The last trailer dictionary, even if nothing points to it.
+/// Where the end of the file says its list is.
+fn said(data: &[u8]) -> Option<usize> {
+    let (at, _) = digits(data[last(data, b"startxref")? + 9..].trim_ascii_start())?;
+    Some(at)
+}
+
+/// The dictionary `data` starts with, if it names a catalog.
+fn names_root(data: &[u8]) -> Option<Dict<'_>> {
+    let data = data.trim_ascii_start();
+    let dict = data.starts_with(b"<<").then(|| Dict::from_bytes(data))??;
+    dict.contains_key("Root").then_some(dict)
+}
+
+/// The list the end of the file points to, if it is exactly there. hayro reads it but doesn't show it, and makes its own
+/// when it is damaged.
+fn index(data: &[u8]) -> Option<Index<'_>> {
+    // Programs look for the header in the first 1,024 bytes.
+    let head = &data[..data.len().min(1024)];
+    let start = head.windows(5).position(|w| w == b"%PDF-").unwrap_or(0);
+    let at = said(data)?;
+    let list = data.get(start.checked_add(at)?..)?;
+    let table = list.starts_with(b"xref");
+    let dict = if table {
+        let trailer = list.windows(7).position(|w| w == b"trailer")?;
+        names_root(&list[trailer + 7..])?
+    } else {
+        let (_, rest) = digits(list)?;
+        let (_, rest) = digits(rest.trim_ascii_start())?;
+        names_root(rest.trim_ascii_start().strip_prefix(b"obj")?)?
+    };
+    let is_list = table || dict.get::<Name<'_>>("Type").as_deref() == Some(b"XRef");
+    is_list.then_some(Index {
+        start,
+        at,
+        table,
+        dict,
+    })
+}
+
+/// What the file says about the document, for reading it: also from a list that is only near where it should be, or a
+/// trailer that nothing points to.
 fn trailer(data: &[u8]) -> Option<Dict<'_>> {
+    // The first dictionary after `at`.
+    let near = |at: usize| {
+        let rest = data.get(at..)?;
+        let dict = rest.windows(2).take(4096).position(|w| w == b"<<")?;
+        names_root(&rest[dict..])
+    };
+    let is_list = |dict: &Dict<'_>| dict.get::<Name<'_>>("Type").as_deref() == Some(b"XRef");
     index(data)
         .map(|index| index.dict)
-        .or_else(|| last(data, b"trailer").and_then(|at| dict_after(data, at)))
+        .or_else(|| said(data).and_then(near).filter(is_list))
+        .or_else(|| last(data, b"trailer").and_then(near))
 }
 
 /// The two halves of a file's identifier.
@@ -411,14 +445,15 @@ impl<'a> Appended<'a> {
         if out.last() != Some(&b'\n') {
             out.push(b'\n');
         }
+        let start = self.index.start;
         let mut places: Vec<((usize, i32), usize)> = Vec::new();
         for (id, object) in std::mem::take(&mut self.objects) {
-            places.push((id, out.len()));
+            places.push((id, out.len() - start));
             out.extend(format!("{} {} obj\n", id.0, id.1).bytes());
             out.extend(object);
             out.extend(b"\nendobj\n");
         }
-        let at = out.len();
+        let at = out.len() - start;
         if !self.index.table {
             places.push(((holder, 0), at));
         }
